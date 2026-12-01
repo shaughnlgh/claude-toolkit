@@ -958,8 +958,10 @@ want "site/index.html prose counts $ncmd slash commands" "$(cat "$ROOT/site/inde
 want "site/index.html tally counts $ncmd slash commands" "$(cat "$ROOT/site/index.html")" "<span class=\"tally__n\">$ncmd</span> <span class=\"tally__label\"><a href=\"commands.html\">"
 want "site/commands.html description counts $ncmd slash commands" "$(cat "$ROOT/site/commands.html")" "The $ncmd slash commands claude-toolkit ships"
 want "site/commands.html lead counts $ncmd slash commands" "$(cat "$ROOT/site/commands.html")" "ships $ncmd slash commands in two groups"
-want "site/commands.html jump counts sum to $ncmd" "jumpsum=$(awk -F'jump__n">' '/jump__n/{split($2,a,"<"); t+=a[1]} END{print t+0}' "$ROOT/site/commands.html")" "jumpsum=$ncmd"
-want "site/commands.html eyebrow counts sum to $ncmd" "eyebrowsum=$(awk -F'eyebrow">' '/class="eyebrow">[0-9]+ commands/{split($2,a," "); t+=a[1]} END{print t+0}' "$ROOT/site/commands.html")" "eyebrowsum=$ncmd"
+jumpsum="$(awk -F'jump__n">' '/jump__n/{split($2,a,"<"); t+=a[1]} END{print t+0}' "$ROOT/site/commands.html")"
+eyebrowsum="$(awk -F'eyebrow">' '/class="eyebrow">[0-9]+ commands/{split($2,a," "); t+=a[1]} END{print t+0}' "$ROOT/site/commands.html")"
+want "site/commands.html jump counts sum to $ncmd" "jumpsum=$jumpsum" "jumpsum=$ncmd"
+want "site/commands.html eyebrow counts sum to $ncmd" "eyebrowsum=$eyebrowsum" "eyebrowsum=$ncmd"
 want "VERIFY.md carries a manual check for /toolkit:report-bug" "$(cat "$ROOT/VERIFY.md")" "/toolkit:report-bug"
 
 echo "== REVIEW.md high-risk paths =="
