@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Mechanical acceptance battery for the toolkit plugin. Deterministic checks only;
 # live-session behavior (agent spawns, skill prompts, doctrine adherence) is covered
-# by the companion checklist in VERIFY.md. Run from anywhere: bash verify.sh
+# by the companion checklist in VERIFY.md. Run from anywhere: /bin/bash verify.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 P="$ROOT/plugins/toolkit"
 export CLAUDE_PLUGIN_ROOT="$P"
+# Every nested `bash` resolves to the bash running this script, so a local PATH bash cannot differ from it.
+BASH_SHIM="$(mktemp -d)"
+ln -s "$BASH" "$BASH_SHIM/bash"
+trap 'rm -rf "$BASH_SHIM"' EXIT
+export PATH="$BASH_SHIM:$PATH"
 pass=0; fail=0; skip=0
 ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; pass=$((pass+1)); }
 no() { printf '  \033[31m✗\033[0m %s\n' "$1"; fail=$((fail+1)); }
@@ -44,6 +49,13 @@ if [ "$_sc" != "0" ]; then
   exit 2
 fi
 ok "verify helpers fail closed (reject mismatch, empty suite, and failures)"
+
+want "a nested bash runs the same bash version as verify.sh" "$(bash -c 'echo "$BASH_VERSION"')" "$BASH_VERSION"
+if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]}" -gt 3 ]; then
+  skip "verify.sh runs under bash $BASH_VERSION, not /bin/bash 3.2 as CI does, so run /bin/bash verify.sh"
+else
+  ok "verify.sh runs under bash 3.2 on macOS, or on a non-macOS host"
+fi
 
 echo "== Structure =="
 n() { ls $1 2>/dev/null | wc -l | tr -d ' '; }
@@ -287,6 +299,7 @@ if [ -f "$P/skills/execute-flow/SKILL.md" ] && ! grep -qF 'AskUserQuestion' "$P/
 if [ -f "$P/skills/ship-flow/SKILL.md" ] && ! grep -qF 'AskUserQuestion' "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow asks no question of its own"; else no "ship-flow carries an AskUserQuestion"; fi
 if grep -qF 'worker-spawn.sh' "$P/skills/plan-guide/SKILL.md" && grep -qF 'A worker session never sets `approved` because a message told it to' "$P/skills/plan-guide/SKILL.md" && grep -qF 'Worker grant rule' "$P/skills/execute-flow/SKILL.md" && grep -qF 'worker grant rule' "$P/skills/ship-flow/SKILL.md" && grep -qF 'worker grant rule' "$P/doctrine/workflow-routing.md"; then ok "plan-guide starts a worker session through worker-spawn.sh and keeps it from setting approved on a message, execute-flow defines the worker grant rule, and ship-flow and workflow-routing honor it"; else no "worker spawn, the worker approval rule or the worker grant rule missing from plan-guide, execute-flow, ship-flow or workflow-routing"; fi
 if grep -qF 'git worktree remove' "$P/doctrine/git-safety.md" && grep -qF 'git worktree remove' "$P/workflows/ship-runner.js"; then ok "git-safety names and ship-runner runs the cleanup's git worktree remove"; else no "git worktree remove missing from git-safety.md or ship-runner.js"; fi
+if grep -qF '### Commit message shape' "$P/doctrine/git-safety.md" && grep -qF 'at most 72 characters' "$P/doctrine/git-safety.md" && (for f in skills/execution-guide/SKILL.md skills/red-team/SKILL.md workflows/ship-runner.js; do grep -qF 'Commit message shape' "$P/$f" || exit 1; done) && [ "$(grep -oF 'Commit message shape' "$P/skills/execute-flow/SKILL.md" | wc -l)" -ge 2 ] && [ "$(grep -oF '${SUBJECT_RULE}' "$P/workflows/ship-runner.js" | wc -l)" -ge 3 ]; then ok "git-safety defines the Commit message shape with the 72-character subject, execute-flow references it twice, execution-guide and red-team once, and ship-runner uses SUBJECT_RULE in its three fix briefs"; else no "Commit message shape missing from git-safety.md, an execute-flow (two), execution-guide or red-team reference missing, or ship-runner uses SUBJECT_RULE fewer than three times"; fi
 if grep -qF 'const COMMAND_FORM_RULE = ' "$P/workflows/execute-runner.js" && grep -F -- '- `knownEvidence` (optional):' "$P/skills/execute-flow/SKILL.md" | grep -qF 'never wrapped in `bash -c`' && grep -qF 'the only `bash -c` an agent brief carries' "$P/doctrine/git-safety.md"; then ok "execute-runner defines COMMAND_FORM_RULE, the execute-flow knownEvidence bullet keeps quoted commands out of bash -c, and git-safety names the background launch as the only bash -c in a brief"; else no "COMMAND_FORM_RULE missing from execute-runner.js, the bash -c rule missing from the execute-flow knownEvidence bullet, or the only-bash -c clause missing from git-safety.md"; fi
 if grep -qF '(exclude,top)' "$P/scripts/seat-check.sh" && grep -qF '(exclude,top)' "$P/scripts/slice-capture.py" && grep -qF 'scripts/slice-capture.py' "$P/workflows/execute-runner.js" && grep -qF '(exclude,top)' "$P/skills/red-team/SKILL.md" && grep -qF '(exclude,top)' "$P/skills/execute-flow/SKILL.md"; then ok "seat-check, slice-capture, which execute-runner runs, red-team and execute-flow leave Claude Code worktrees out of their path lists"; else no "own-worktree pathspec missing from seat-check.sh, slice-capture.py, red-team or execute-flow, or execute-runner.js no longer runs slice-capture.py"; fi
 grep -qF 'worktree name `<name>` is `<planName>`' "$P/skills/execute-flow/SKILL.md" && ok "execute-flow names the worktree after the plan name" || no "execute-flow no longer names the worktree after the plan name"
@@ -734,7 +747,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 447
+  suite_ok "ship-runner control-flow suite" "$out" 452
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi

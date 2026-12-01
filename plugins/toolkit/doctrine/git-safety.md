@@ -64,6 +64,10 @@ EOF
 
 A push, tag, switch, or merge handoff follows the same header with its own paste-ready block: `cd "<absolute dir>"` on its own line, then the single command (`git push`, `git tag`, `git switch -c <branch>`, or `git merge <branch>`).
 
+### Commit message shape
+
+A commit subject is at most 72 characters and follows the form the repo's history uses, such as `type(scope): summary`, and the detail goes in a body after one blank line, as one or more paragraphs. The ship flow takes the PR or MR title from the subject and the description from the body. The repo's observed convention governs type, scope, tense and body style, never the 72-character cap or the body rule. A one-line message with no body is allowed only when the subject says everything.
+
 ## Authorization covers one operation
 
 One instruction to commit, push, merge, or tag covers that one operation. The next operation needs its own instruction, in the same session or a later one.

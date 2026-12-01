@@ -16,7 +16,7 @@ Outside pull requests are by invitation. Before you write code, open an issue th
 
 ## Checks
 
-A change must pass `bash verify.sh`. The last line must read `RESULT:` with 0 failed. [`VERIFY.md`](VERIFY.md) explains what the script proves and lists the manual checks that only a live Claude Code session can show.
+A change must pass `/bin/bash verify.sh`. The last line must read `RESULT:` with 0 failed. [`VERIFY.md`](VERIFY.md) explains what the script proves and lists the manual checks that only a live Claude Code session can show.
 
 ## Releases
 
