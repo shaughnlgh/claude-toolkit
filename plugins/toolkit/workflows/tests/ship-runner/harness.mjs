@@ -34,6 +34,7 @@ const PR = { url: PR_URL, number: 7 }
 // The rule's forbidden list comes from the script under test, so a wording change there needs no edit here.
 const FORBIDDEN = /^const FORBIDDEN = '(.*)'$/m.exec(source)[1]
 const NO_TRAILER = 'The commit message carries no Co-Authored-By trailer.'
+const SUBJECT_RULE_PART = 'at most 72 characters (Commit message shape in the git-safety doctrine)'
 const rule = (allowed, dir = '/repo') => `SHIP GIT RULE. In ${dir} run only these commands: ${allowed}. ${FORBIDDEN}`
 const GH_THREADS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:50){nodes{databaseId body author{login __typename}}}}}}}}'
 const GH_REPLY = "gh api graphql -f query='mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}' -f id=T1 -f body='Fixed in <short sha>: <what changed>', then gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -f id=T1"
@@ -478,6 +479,25 @@ const cases = [
     const { prompts } = await run({ ...RED, ...BOT_THREAD })
     return same(['commit:paths', 'pipeline:fix:1', 'threads:fix:1'].map((k) => prompts[k].includes(NO_TRAILER)), [true, true, true])
   }],
+  ['the pipeline fix and thread fix prompts carry the 72-character commit subject rule', async () => {
+    const { prompts } = await run({ ...RED, ...BOT_THREAD })
+    return same(['pipeline:fix:1', 'threads:fix:1'].map((k) => prompts[k].includes(SUBJECT_RULE_PART)), [true, true])
+  }],
+  ['the thread fix prompt keeps the thread summary out of the commit subject and puts it in the body', async () => {
+    const { prompts } = await run({ ...RED, ...BOT_THREAD })
+    const p = prompts['threads:fix:1']
+    return same({ subject: p.includes('with the subject fix(review): <short summary of the change> (ship-flow), a blank line, and the THREAD DATA summary as the body'), inSubject: p.includes(`fix(review): ${BOT.summary}`) }, { subject: true, inSubject: false })
+  }],
+  ['the pipeline fix prompt puts the failing check full name and cause in the body', async () => {
+    const { prompts } = await run({ ...RED, ...BOT_THREAD })
+    return prompts['pipeline:fix:1'].includes("with the subject fix(ci): <short failing check name> (ship-flow), a blank line, and the failing check's full name and cause as the body")
+  }],
+  ['each fix prompt asks for a blank line between the commit subject and the body', async () => {
+    const live = await run({ ...RED, ...BOT_THREAD })
+    const carried = await run(CARRIED_RUN, CARRY_V)
+    const blank = (p) => /\(ship-flow\), a blank line, and /.test(p || '')
+    return same([live.prompts['pipeline:fix:1'], live.prompts['threads:fix:1'], carried.prompts['carried:fix']].map(blank), [true, true, true])
+  }],
   ['every stage prompt says blockers holds only work the worker could not do', async () => {
     const { prompts } = await run({ ...RED, ...BOT_THREAD })
     const missing = labels(prompts).filter((k) => !prompts[k].includes('The runner stops on any blockers entry, so blockers holds only work you could not do and is empty when the work is done.'))
@@ -672,6 +692,10 @@ const cases = [
     const { prompts } = await run(CARRIED_RUN, CARRY_V)
     const p = prompts['carried:fix']
     return same({ msg: p.includes('fix(review): 1 findings the execute flow carried (ship-flow)'), trailer: p.includes(NO_TRAILER), finding: p.includes('- src/a.js: Null widget: The exporter dereferences a null widget.') }, { msg: true, trailer: true, finding: true })
+  }],
+  ['the carried fix prompt carries the 72-character commit subject rule', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    return prompts['carried:fix'].includes(SUBJECT_RULE_PART)
   }],
   ['a passing carried run returns carried with the resolved finding and the verify result, and merges', async () => {
     const { result } = await run(CARRIED_RUN, CARRY_V)

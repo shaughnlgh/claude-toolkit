@@ -80,7 +80,7 @@ After any update, auto or manual, run `/toolkit:setup` to confirm you are curren
 
 ## Verifying
 
-`bash verify.sh` runs the mechanical acceptance battery (structure, manifest, hook fixtures, script guardrails, plan validator, topic recall, vault-fs containment, resolver, docs coverage), free and fast. `bash functional-test.sh <mode>` adds live hermetic probes: real Claude calls, each in a throwaway workspace, with a `self-test` mode that tests the harness itself for free. They prove rules injection, skill contract facts, and event-verified agent spawns against seeded fixtures. [`VERIFY.md`](VERIFY.md) documents what each layer proves and keeps the checklist for what only a real interactive session can show (interview loops, consent gates, live leaf-worker behavior, doctrine adherence, in-session hook enforcement).
+`/bin/bash verify.sh` runs the mechanical acceptance battery (structure, manifest, hook fixtures, script guardrails, plan validator, topic recall, vault-fs containment, resolver, docs coverage), free and fast. `bash functional-test.sh <mode>` adds live hermetic probes: real Claude calls, each in a throwaway workspace, with a `self-test` mode that tests the harness itself for free. They prove rules injection, skill contract facts, and event-verified agent spawns against seeded fixtures. [`VERIFY.md`](VERIFY.md) documents what each layer proves and keeps the checklist for what only a real interactive session can show (interview loops, consent gates, live leaf-worker behavior, doctrine adherence, in-session hook enforcement).
 
 ### Testing a branch
 
