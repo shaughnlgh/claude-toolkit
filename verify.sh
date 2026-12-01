@@ -455,7 +455,21 @@ for t in '`discoveryOnly: true`' '`skipDiscovery: true`' 'add `grill`' 'pass `re
 for t in '- `discoveryOnly` (optional' '- `skipDiscovery` (optional' '- `grill` (optional'; do [[ "$pb_doc" == *"$t"* ]] || tl_miss="${tl_miss} docs/workflows.md plan-builder section:'${t}'"; done
 [[ "$pb_doc" == *'resumeFromRunId'* ]] || tl_miss="${tl_miss} docs/workflows.md plan-builder section:'resumeFromRunId'"
 [ -z "$tl_miss" ] && ok "plan-builder.js, plan-flow section 4 and docs/workflows.md name the two-launch args, and plan-flow and the doc name the resume" || no "two-launch contract missing:${tl_miss}"
-if grep -qF 'Default branch rule' "$P/skills/execute-flow/SKILL.md" && grep -qF '| free | 0 | from approved or start-work | a default branch | worktree |' "$P/skills/execute-flow/SKILL.md" && grep -qF 'default branch rule' "$ROOT/docs/context/context-worktree-seat.md"; then ok "execute-flow opens a worktree on a free, clean main checkout that sits on a default branch"; else no "default branch rule missing from execute-flow or context-worktree-seat.md"; fi
+if grep -qF 'Default branch rule' "$P/skills/execute-flow/SKILL.md" && grep -qF '| free | 0 | from approved or start-work | a default branch, or any branch other than a non-blank `<branch>` when a base branch is named | worktree |' "$P/skills/execute-flow/SKILL.md" && grep -qF 'default branch rule' "$ROOT/docs/context/context-worktree-seat.md"; then ok "execute-flow opens a worktree on a free, clean main checkout that sits on a default branch"; else no "default branch rule missing from execute-flow or context-worktree-seat.md"; fi
+ef_md="$P/skills/execute-flow/SKILL.md"; gs_md="$P/doctrine/git-safety.md"; or_md="$P/doctrine/orchestration.md"
+if grep -qF 'Base branch: ' "$ef_md" && grep -qF 'Base branch: ' "$sf_md"; then ok "execute-flow and ship-flow read the Base branch: line"; else no "Base branch: line missing from execute-flow or ship-flow"; fi
+ef_bound="$(sed -n '/^## Boundary$/,$p' "$ef_md")"; sf_bound="$(sed -n '/^## Boundary$/,$p' "$sf_md")"
+if [[ "$ef_bound" == *'Reviewed by user:'* ]] && [[ "$sf_bound" == *'Reviewed by user:'* ]] && grep -qF 'Reviewed by user:' "$or_md"; then ok "the Boundary sections and orchestration name the Reviewed by user: writer rule"; else no "Reviewed by user: writer rule missing from a Boundary section or orchestration.md"; fi
+if grep -qF -- '--review-status' "$P/scripts/watch-mr.sh" && grep -qF 'all=true' "$P/scripts/watch-mr.sh" && grep -qF -- '--review-status' "$P/workflows/ship-runner.js"; then ok "the pipeline watch and ship-runner carry the review status flag and the all=true statuses read"; else no "--review-status or all=true missing from watch-mr.sh or ship-runner.js"; fi
+or_spawn="$(grep -F -- '- Spawn' "$or_md")"
+if [[ "$or_spawn" == *'Base branch:'* ]]; then ok "orchestration's Spawn bullet names the Base branch: line"; else no "orchestration's Spawn bullet lacks the Base branch: line"; fi
+gs_miss=""; for k in 'Base branch' 'Seat run module sync' 'git switch --detach' 'origin/<base>' 'merge_requests/<n>/pipelines'; do grep -qF -- "$k" "$gs_md" || gs_miss="$gs_miss $k"; done
+if [ -z "$gs_miss" ]; then ok "git-safety names the base branch, the module seat switch, and the merge request pipeline start"; else no "git-safety.md missing:$gs_miss"; fi
+ef_2a="$(sed -n '/^## 2a\. Seat$/,/^## 2b\./p' "$ef_md")"
+if [[ "$ef_2a" == *'when a base branch is named'* ]]; then ok "execute-flow section 2a conditions its table on a named base branch"; else no "execute-flow section 2a lacks the named base branch rule"; fi
+ef_11b="$(sed -n '/^## 11b\./,/^## Boundary$/p' "$ef_md")"
+if [[ "$ef_11b" == *'Seat run module restore point:'* ]] && [[ "$ef_11b" == *'(lock missing)'* ]]; then ok "execute-flow section 11b records the module restore point and the lock comparison"; else no "execute-flow section 11b lacks the module restore point or the (lock missing) case"; fi
+if grep -qF 'ready_for_review' "$P/workflows/ship-runner.js" && grep -qF 'pipeline:start' "$P/workflows/ship-runner.js" && grep -qF -- '--pipeline' "$P/scripts/watch-mr.sh" && grep -qF 'merge_requests/<n>/pipelines' "$gs_md"; then ok "the draft ready step starts and watches a merge request pipeline in ship-runner, watch-mr and git-safety"; else no "draft ready pipeline start missing from ship-runner.js, watch-mr.sh, or git-safety.md"; fi
 # Claude Code truncates a skill's description plus when_to_use at 1,536 characters in the skill listing.
 dl="$(python3 - "$P/skills" <<'PY'
 import glob, os, re, sys
@@ -651,7 +665,7 @@ rm -rf "$onh"
 
 echo "== Plan validator =="
 out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "plan-validator fixture suite" "$out" 56
+suite_ok "plan-validator fixture suite" "$out" 59
 
 echo "== Topic recall =="
 out="$(bash "$P/scripts/tests/topic-recall/run-tests.sh" 2>/dev/null | tail -1)"
@@ -667,11 +681,11 @@ suite_ok "run-checkpoint behavior suite" "$out" 71
 
 echo "== slice-capture =="
 out="$(bash "$P/scripts/tests/slice-capture/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "slice-capture behavior suite" "$out" 18
+suite_ok "slice-capture behavior suite" "$out" 22
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "several-repos commands suite" "$out" 18
+suite_ok "several-repos commands suite" "$out" 43
 
 echo "== git-ro execution boundary =="
 out="$(bash "$P/scripts/tests/git-ro/run-tests.sh" 2>/dev/null | tail -1)"
@@ -685,11 +699,11 @@ suite_ok "seat-check behavior suite" "$out" 21
 
 echo "== seat-queue order and watcher =="
 out="$(bash "$P/scripts/tests/seat-queue/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "seat-queue behavior suite" "$out" 55
+suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 55
+suite_ok "worker-spawn behavior suite" "$out" 56
 out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "worker-watch behavior suite" "$out" 71
 
@@ -699,7 +713,7 @@ suite_ok "resolve-models behavior suite" "$out" 37
 
 echo "== watch-mr watcher =="
 out="$(bash "$P/scripts/tests/watch-mr/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "watch-mr behavior suite" "$out" 95
+suite_ok "watch-mr behavior suite" "$out" 119
 
 echo "== plan-builder control flow =="
 if command -v node >/dev/null 2>&1; then
@@ -712,7 +726,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 362
+  suite_ok "execute-runner control-flow suite" "$out" 384
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
@@ -720,7 +734,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 372
+  suite_ok "ship-runner control-flow suite" "$out" 447
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi

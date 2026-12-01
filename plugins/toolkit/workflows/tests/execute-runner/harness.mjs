@@ -253,6 +253,12 @@ const MULTI_FULL = { ...FULL_RUN, ...MULTI_RUN, 'diff:final': multiDiffOf('bbbbb
 const REPOS_HEAD = 'REPOS (every path in this run is relative to /projects, so /projects/<path> is the file):'
 const BACKEND_LINES = `- shop-backend: ${BACKEND}\n  Rules: ${BACKEND_RULES.join(', ')}\n  Hooks this session does not run: ${BACKEND_HOOKS}\n- shop-pwa: ${PWA}\n- module-x: ${MODULE}\n`
 const onMultiPaths = (paths) => run({ ...MULTI_RUN, 'diff:red-team': multiDiffOf('aaaaaaaaaaaa', paths), 'implement:1': stepOf([]), 'implement:2': stepOf([]), 'implement:3': stepOf([]) }, MULTI_ARGS)
+const SHA40_A = '0123456789abcdef0123456789abcdef01234567'
+const SEAT_MULTI_ARGS = { ...MULTI_ARGS, seatRun: true, baselineFailing: [], diffBases: { [BACKEND]: SHA40_A, [PWA]: SHA40_A, [MODULE]: SHA40_A } }
+const PWA_FILE = 'shop-pwa/.claude/worktrees/widget-export/src/a.js'
+const MODULE_FILE = 'shop-backend/.claude/worktrees/widget-export/vendor/acme/module-x/src/x.php'
+const SYNCS = [{ dir: '/projects/shop-backend', command: 'make sync-modules' }, { dir: '/projects/shop-pwa', command: 'make sync-dist' }]
+const SYNC_LINES = SYNCS.map((x) => `cd '${x.dir}' && ${x.command}`).join('\n')
 const BUDGET_SPENT = (step) => `Validation step failed with the plan's fix budget spent: ${step}.`
 const BLOCKED_BY_STEP_2 = { 'implement:2': stepOf(['src/b.js'], { blockers: ['The edit was denied.'] }) }
 const throwsOn = async (args, text) => {
@@ -1720,7 +1726,64 @@ const cases = [
   ['a duplicate repos name throws', async () => throwsOn({ ...MULTI_ARGS, repos: [REPOS[0], { name: 'shop-backend', root: PWA }] }, 'names and roots must be unique')],
   ['a repos rules path with a line break throws', async () => throwsOn({ ...MULTI_ARGS, repos: [{ ...REPOS[0], rules: ['/projects/shop-backend/CLAUDE.md\nx'] }, REPOS[1]] }, 'entry rules must list')],
   ['a repos hooks string over 300 characters throws', async () => throwsOn({ ...MULTI_ARGS, repos: [{ ...REPOS[0], hooks: 'x'.repeat(301) }, REPOS[1]] }, 'entry hooks must be one line')],
-  ['repos with seatRun throws', async () => throwsOn({ ...MULTI_ARGS, seatRun: true, baselineFailing: [], diffBase: '0123abcd4567' }, 'repos and seatRun cannot both be set')],
+  ['repos with seatRun and no diffBases throws', async () => throwsOn({ ...MULTI_ARGS, seatRun: true, baselineFailing: [] }, 'repos with seatRun requires diffBases')],
+  ['repos with seatRun and a diffBases that misses a root throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, diffBases: { [BACKEND]: SHA40_A, [PWA]: SHA40_A } }, 'repos with seatRun requires diffBases')],
+  ['repos with seatRun and a diffBases sha that is not 40 characters throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, diffBases: { ...SEAT_MULTI_ARGS.diffBases, [PWA]: '0123abcd4567' } }, 'repos with seatRun requires diffBases')],
+  ['repos with seatRun and a diffBase throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, diffBase: '0123abcd4567' }, 'diffBase cannot be set with repos and seatRun')],
+  ['diffBases with no seatRun throws', async () => throwsOn({ ...MULTI_ARGS, diffBases: SEAT_MULTI_ARGS.diffBases }, 'diffBases is only valid with seatRun and repos')],
+  ['diffBases with no repos throws', async () => throwsOn({ ...SEAT_ARGS, diffBases: SEAT_MULTI_ARGS.diffBases }, 'diffBases is only valid with seatRun and repos')],
+  ['a several-repos seat run passes one --repo-base per root with --base HEAD', async () => {
+    const { prompts } = await run(MULTI_RUN, SEAT_MULTI_ARGS)
+    const p = prompts['diff:red-team']
+    const flags = REPOS.map((r) => ` --repo '${r.root}' --repo-base '${r.root}=${SEAT_MULTI_ARGS.diffBases[r.root]}'`).join('')
+    return same({ base: p.includes('--base HEAD --root \'/projects\''), flags: p.includes(`${flags}\n`) }, { base: true, flags: true })
+  }],
+  ['a several-repos seat run runs no implementer and says the stack serves the main checkouts and the installed copies', async () => {
+    const { prompts } = await run(MULTI_RUN, SEAT_MULTI_ARGS)
+    const p = prompts['verify:validation']
+    return same({ labels: implementLabels(prompts), rule: p.includes("The running local stack serves the main checkouts under REPOS, and serves each module from its installed copy in the project's main checkout. No worker edits an installed copy, and a module fix goes to that module's root under REPOS. Run every STEP") }, { labels: [], rule: true })
+  }],
+  ['a single-repo seat run keeps its stack sentence and carries no sync text', async () => {
+    const { prompts } = await run({}, SEAT_ARGS)
+    const p = prompts['verify:validation']
+    return same({ rule: p.includes('The running local stack serves /repo. Run every STEP'), sync: p.includes('sync commands') }, { rule: true, sync: false })
+  }],
+  ['the sync commands run before the STEPs in the validation prompt and again in the rerun', async () => {
+    const { prompts } = await run({ ...MULTI_RUN, 'verify:validation': FAIL }, { ...SEAT_MULTI_ARGS, seatSync: SYNCS, priorChangedPaths: [PWA_FILE] })
+    const rule = `Before the first STEP, run each of these sync commands in order, each as its own Bash call, and run them no other time:\n${SYNC_LINES}\nThey write the installed module files by design, so running them edits no file of the slice. If one exits non-zero, run no STEP and return every STEP as fail with the sync output as evidence. `
+    return same(['verify:validation', 'verify:revalidation'].map((l) => prompts[l].includes(rule)), [true, true])
+  }],
+  ['only the first verifier group of a split seat run carries the sync commands', async () => {
+    const { prompts } = await run({ ...MULTI_RUN, 'verify:validation': SPLIT_PASS }, { ...SEAT_MULTI_ARGS, plan: plan(THREE_STEPS, SPLIT_LINES), seatSync: SYNCS, priorChangedPaths: [PWA_FILE] })
+    return same(['verify:validation', 'verify:validation:e2e:2', 'verify:validation:3'].map((k) => prompts[k].includes('sync commands')), [true, false, false])
+  }],
+  ['a panel fix round under a seatCommitRoots root halts with the commit sentence and runs no verify:final', async () => {
+    const { result, prompts } = await run({ ...MULTI_RUN, 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:final': multiDiffOf('bbbbbbbbbbbb'), 'fix:1': stepOf([MODULE_FILE]) }, { ...SEAT_MULTI_ARGS, seatCommitRoots: [MODULE], priorChangedPaths: [PWA_FILE] })
+    return same({ blocked: result.blocked, final: 'verify:final' in prompts }, { blocked: [`A fix round changed ${MODULE}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`], final: false })
+  }],
+  ['a panel fix round under a top-level main checkout root runs verify:final', async () => {
+    const { result, prompts } = await run({ ...MULTI_RUN, 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:final': multiDiffOf('bbbbbbbbbbbb'), 'fix:1': stepOf([PWA_FILE]) }, { ...SEAT_MULTI_ARGS, seatCommitRoots: [MODULE], priorChangedPaths: [PWA_FILE] })
+    return same({ blocked: result.blocked, final: 'verify:final' in prompts }, { blocked: [], final: true })
+  }],
+  ['a run with no seatSync carries no sync text', async () => {
+    const { prompts } = await run(MULTI_RUN, { ...SEAT_MULTI_ARGS, priorChangedPaths: [PWA_FILE] })
+    return !prompts['verify:validation'].includes('sync commands')
+  }],
+  ['seatSync with no seatRun throws', async () => throwsOn({ ...MULTI_ARGS, seatSync: SYNCS }, 'seatSync is only valid with seatRun')],
+  ['a seatSync dir outside repoRoot throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, seatSync: [{ dir: '/elsewhere/shop', command: 'make sync' }] }, 'seatSync must list')],
+  ['a seatSync command over 500 characters throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, seatSync: [{ dir: SYNCS[0].dir, command: 'x'.repeat(501) }] }, 'seatSync must list')],
+  ['a seatSync command with a line break throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, seatSync: [{ dir: SYNCS[0].dir, command: 'make sync\nmake more' }] }, 'seatSync must list')],
+  ['a validation fix under a seatCommitRoots root halts with the commit sentence and runs no verify:revalidation', async () => {
+    const { result, prompts } = await run({ ...MULTI_RUN, 'verify:validation': FAIL, 'fix:validation': stepOf([MODULE_FILE]) }, { ...SEAT_MULTI_ARGS, seatCommitRoots: [MODULE] })
+    return same({ blocked: result.blocked, revalidation: 'verify:revalidation' in prompts, changed: result.changedPaths }, { blocked: [`The validation fix changed ${MODULE}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`], revalidation: false, changed: [MODULE_FILE] })
+  }],
+  ['a validation fix under a top-level main checkout root runs verify:revalidation', async () => {
+    const { result, prompts } = await run({ ...MULTI_RUN, 'verify:validation': FAIL, 'fix:validation': stepOf([PWA_FILE]) }, { ...SEAT_MULTI_ARGS, seatCommitRoots: [MODULE] })
+    return same({ blocked: result.blocked, revalidation: 'verify:revalidation' in prompts }, { blocked: [], revalidation: true })
+  }],
+  ['a seatCommitRoots entry that is not a repos root throws', async () => throwsOn({ ...SEAT_MULTI_ARGS, seatCommitRoots: [`${PWA}/vendor/acme/module-y`] }, 'seatCommitRoots must list repos roots')],
+  ['seatCommitRoots with no seatRun throws', async () => throwsOn({ ...MULTI_ARGS, seatCommitRoots: [MODULE] }, 'seatCommitRoots is only valid with seatRun and repos')],
+  ['seatCommitRoots with no repos throws', async () => throwsOn({ ...SEAT_ARGS, seatCommitRoots: [MODULE] }, 'seatCommitRoots is only valid with seatRun and repos')],
   ['fixBudget as the string "1" throws', async () => throwsOn({ ...ARGS, fixBudget: '1' }, 'fixBudget must be a non-negative integer')],
   ['fixBudget 0 with a failing step starts no fix:validation and blocks with the budget sentence', async () => {
     const { result, prompts } = await run({ 'verify:validation': FAIL }, { ...ARGS, fixBudget: 0 })

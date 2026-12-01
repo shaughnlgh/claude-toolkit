@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]...\n' "$1" >&2
+  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>]\n' "$1" >&2
   exit 2
 }
 # Minutes by default, seconds with a trailing s.
@@ -19,7 +19,7 @@ command -v jq >/dev/null 2>&1 || { echo "watch-mr: jq not found on PATH" >&2; ex
 [ $# -ge 4 ] || usage "missing arguments"
 host=$1 path=$2 num=$3 mode=$4
 shift 4
-sha="" bound=180 stuck=10 settle=2 interval=30 bots='[]' none=""
+sha="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe=""
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage "missing value for $1"
   case $1 in
@@ -30,6 +30,8 @@ while [ $# -gt 0 ]; do
     --none) none=$2 ;;
     --interval) interval=$2 ;;
     --bot) bots=$(jq -cn --argjson a "$bots" --arg b "$2" '$a + [$b]') ;;
+    --review-status) reviews=$(jq -cn --argjson a "$reviews" --arg b "$2" '$a + [$b]') ;;
+    --pipeline) pipe=$2 ;;
     *) usage "unknown option: $1" ;;
   esac
   shift 2
@@ -38,6 +40,8 @@ case $host in github | gitlab) ;; *) usage "unknown host: $host" ;; esac
 case $mode in pipeline | threads | review) ;; *) usage "unknown mode: $mode" ;; esac
 [ -n "$sha" ] || usage "missing --sha"
 [ -z "$none" ] || [ "$mode" = pipeline ] || usage "--none applies to pipeline mode only"
+[ "$reviews" = '[]' ] || [ "$mode" = pipeline ] || usage "--review-status applies to pipeline mode only"
+[ -z "$pipe" ] || { [ "$host$mode" = gitlabpipeline ] && [[ $pipe =~ ^[0-9]+$ ]]; } || usage "--pipeline applies to gitlab pipeline mode and takes a number"
 [ "$host$mode" != gitlabthreads ] || [ "$bots" != '[]' ] || usage "gitlab threads needs --bot, because GitLab notes carry no bot flag"
 [[ $sha =~ ^[0-9a-fA-F]{7,64}$ ]] || usage "bad sha: $sha"
 sha=$(tr 'A-F' 'a-f' <<<"$sha")
@@ -72,7 +76,7 @@ get() {
   raw=$("$@" 2>"$errf") && out=$(printf '%s' "$raw" | jq -cs 'add' 2>"$errf")
 }
 MARK='review in progress by coderabbit.ai'
-q() { jq -r --arg s "$full" --arg mark "$MARK" --argjson bots "$bots" "$TS $1" <<<"$2" 2>"$errf"; }
+q() { jq -r --arg s "$full" --arg mark "$MARK" --argjson bots "$bots" --argjson reviews "$reviews" "$TS $1" <<<"$2" 2>"$errf"; }
 
 stuck_check() {
   if [ "$1" = true ]; then
@@ -107,22 +111,55 @@ github_head() {
 
 gitlab_pipeline() {
   gitlab_mr || return 1
-  local pid st names held
-  pid=$(q 'if .head_pipeline.sha == $s then .head_pipeline.id else "" end' "$mr") || return 1
+  local pid st names jobs own verdict pl failed
+  if [ -n "$pipe" ]; then
+    get glab api "projects/$enc/pipelines/$pipe" || return 1
+    pl=$out
+  else
+    pl=$(q '.head_pipeline // {}' "$mr") || return 1
+  fi
+  pid=$(q 'if .sha == $s then .id else "" end' "$pl") || return 1
   if [ -z "$pid" ]; then at_bound=none stuck_at=""; return 0; fi
   at_bound=bound
-  st=$(q '.head_pipeline.status' "$mr") || return 1
+  st=$(q '.status' "$pl") || return 1
   case $st in
     success) finish 0 "GREEN $sha" ;;
     skipped) finish 13 "NONE $sha" ;;
   esac
   get glab api "projects/$enc/pipelines/$pid/jobs?per_page=100" --paginate || return 1
+  jobs=$out
+  get glab api "projects/$enc/pipelines/$pid/bridges?per_page=100" --paginate || return 1
+  own=$(jq -c --argjson j "$jobs" '[$j[], .[] | select(.stage != "external")]' <<<"$out" 2>"$errf") || return 1
+  failed=false
   if [ "$st" = failed ] || [ "$st" = canceled ]; then
-    names=$(q '[.[] | select((.status == "failed" or .status == "canceled") and .allow_failure == false) | .name | gsub("[\\r\\n]"; " ")] | join(",")' "$out") || return 1
-    finish 10 "RED $sha${names:+ $names}"
+    failed=true
+    names=$(q '[.[] | select((.status == "failed" or .status == "canceled") and .allow_failure == false) | .name | gsub("[\\r\\n]"; " ")] | join(",")' "$own") || return 1
+    [ -z "$names" ] || finish 10 "RED $sha $names"
   fi
-  held=$(q '[.[] | select(.stage != "external")] | length > 0 and all(.status | IN("success", "failed", "canceled", "skipped", "manual"))' "$out") || return 1
-  stuck_check "$held"
+  # The statuses reply also lists the own jobs, so a reply that misses one says nothing sure about the external statuses.
+  get glab api "projects/$enc/repository/commits/$full/statuses?pipeline_id=$pid&all=true&per_page=100" --paginate || return 1
+  # A failed pipeline with no failed own job and no failed unnamed status is RED unless a --review-status status caused it.
+  verdict=$(jq -r --argjson own "$own" --argjson reviews "$reviews" --argjson failed "$failed" '
+    def fin: .status | IN("success", "failed", "canceled", "skipped", "manual");
+    def bad: (.status == "failed" or .status == "canceled") and .allow_failure == false;
+    ($own | map(.name)) as $n
+    | if ($n - map(.name) | length) > 0 then "partial"
+      else ([.[] | select(.name | IN($n[]) | not)] | group_by(.name) | map(max_by(.id))) as $all
+      | ($all | map(select(.name | IN($reviews[]) | not))) as $ext
+      | [$own[], $ext[] | select(fin and bad) | .name | gsub("[\\r\\n]"; " ")] as $red
+      | if $failed and ($red | length) == 0 and ($all | any(.[]; (.name | IN($reviews[])) and fin and bad) | not) then "red"
+        elif ($own | length) == 0 or ($own | all(fin) | not) then "open"
+        elif ($red | length) > 0 then "red " + ($red | join(","))
+        elif ($ext | all(fin) | not) then "held"
+        elif ([$own[], $ext[]] | any(.status == "manual" and .allow_failure == false)) then "held"
+        else "green" end end' <<<"$out" 2>"$errf") || return 1
+  case $verdict in
+    partial) echo "watch-mr: the commit statuses read for pipeline $pid lacks a job or bridge of that pipeline" >"$errf"; return 1 ;;
+    red*) finish 10 "RED $sha${verdict#red}" ;;
+    green) finish 0 "GREEN $sha" ;;
+    held) stuck_check true ;;
+    *) stuck_check false ;;
+  esac
 }
 
 github_pipeline() {

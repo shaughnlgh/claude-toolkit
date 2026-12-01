@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic behavior suite for slice-capture.py. Builds throwaway repos under mktemp -d: one root
 # with odd untracked names and a linked worktree, two sibling roots, and a project with module
-# repos nested under an ignored and a tracked vendor/. No network.
+# repos nested under an ignored and a tracked vendor/, and two repos with their own bases. No network.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -96,6 +96,25 @@ run --scratch "$(scratch)" --base HEAD --root "$P" --repo "$P/app" --repo "$P/ap
 
 run --scratch "$(scratch)" --base 'HEAD~1' --root "$C"
 { [ "$RC" -eq 2 ] && grep -q '^slice-capture: ' "$T/err"; } && ok "a bad --base exits 2" || no "bad base (rc=$RC): $(cat "$T/err")"
+
+B="$T/bases"; repo "$B/left"; repo "$B/right"
+LEFT0="$(git -C "$B/left" rev-parse HEAD)"; RIGHT0="$(git -C "$B/right" rev-parse HEAD)"
+printf 'left-late\n' >> "$B/left/src.txt"; git -C "$B/left" commit -qam l2 --no-verify
+printf 'right-late\n' >> "$B/right/src.txt"; git -C "$B/right" commit -qam r2 --no-verify
+printf 'right-dirty\n' >> "$B/right/src.txt"
+run --scratch "$(scratch)" --base HEAD --root "$B" --repo "$B/left" --repo "$B/right" --repo-base "$B/left=$LEFT0" --repo-base "$B/right=$RIGHT0"
+D="$(field 'd["diffPath"]')"
+{ grep -q '^+left-late$' "$D" && grep -q '^+right-late$' "$D" && grep -q '^+right-dirty$' "$D"; } && ok "two repos with different bases capture each part from its own base" || no "per-repo bases (rc=$RC): $OUT $(cat "$T/err")"
+
+run --scratch "$(scratch)" --base HEAD --root "$B" --repo "$B/left" --repo "$B/right" --repo-base "$B/left=$LEFT0"
+D="$(field 'd["diffPath"]')"
+{ grep -q '^+left-late$' "$D" && ! grep -q '^+right-late$' "$D" && grep -q '^+right-dirty$' "$D"; } && ok "a repo with no --repo-base keeps --base" || no "default base (rc=$RC): $OUT $(cat "$T/err")"
+
+run --scratch "$(scratch)" --base HEAD --root "$B" --repo "$B/left" --repo-base "$B/right=$RIGHT0"
+{ [ "$RC" -eq 2 ] && grep -q '^slice-capture: ' "$T/err"; } && ok "a --repo-base for an unknown dir exits 2" || no "unknown repo-base dir (rc=$RC): $(cat "$T/err")"
+
+run --scratch "$(scratch)" --base HEAD --root "$B" --repo "$B/left" --repo-base "$B/left=HEAD~1"
+{ [ "$RC" -eq 2 ] && grep -q '^slice-capture: ' "$T/err"; } && ok "a --repo-base with a bad sha exits 2" || no "bad repo-base sha (rc=$RC): $(cat "$T/err")"
 
 OUT="$SINGLE"
 [ "$(field '"parts" in d')" = "False" ] && ok "a run with no --repo prints no parts key" || no "parts key present: $OUT"

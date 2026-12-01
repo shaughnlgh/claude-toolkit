@@ -23,6 +23,7 @@ tests:
 e2e:
 tag_merge:
 thread_mode:
+draft_mr:
 modules:
 repos:
 sessions:

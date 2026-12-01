@@ -27,6 +27,12 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$CASE/calls"
 case "$(basename "$0") $*" in
   "glab api projects/g%2Fsub%2Fr/merge_requests/7") k=mr ;;
   "glab api projects/g%2Fsub%2Fr/pipelines/55/jobs?per_page=100 --paginate") k=jobs ;;
+  "glab api projects/g%2Fsub%2Fr/pipelines/55/bridges?per_page=100 --paginate") k=bridges ;;
+  "glab api projects/g%2Fsub%2Fr/repository/commits/$SHA/statuses?pipeline_id=55&all=true&per_page=100 --paginate") k=statuses ;;
+  "glab api projects/g%2Fsub%2Fr/pipelines/77") k=pl77 ;;
+  "glab api projects/g%2Fsub%2Fr/pipelines/77/jobs?per_page=100 --paginate") k=jobs77 ;;
+  "glab api projects/g%2Fsub%2Fr/pipelines/77/bridges?per_page=100 --paginate") k=bridges77 ;;
+  "glab api projects/g%2Fsub%2Fr/repository/commits/$SHA/statuses?pipeline_id=77&all=true&per_page=100 --paginate") k=statuses77 ;;
   "glab api projects/g%2Fsub%2Fr/merge_requests/7/notes?per_page=100 --paginate") k=notes ;;
   "glab api projects/g%2Fsub%2Fr/repository/commits/$SHA") k=commit ;;
   "gh pr view 7 -R o/r --json headRefOid") k=head ;;
@@ -48,7 +54,7 @@ chmod +x "$W/bin/stub"; cp "$W/bin/stub" "$W/bin/gh"; cp "$W/bin/stub" "$W/bin/g
 export PATH="$W/bin:$PATH"
 
 # new: fresh case dir in $C; fx <file> <content>: one fixture file
-new() { C="$(mktemp -d "$W/case.XXXXXX")"; }
+new() { C="$(mktemp -d "$W/case.XXXXXX")"; printf '[]\n' > "$C/bridges"; printf '[]\n' > "$C/statuses"; printf '[]\n' > "$C/bridges77"; printf '[]\n' > "$C/statuses77"; }
 fx() { printf '%s\n' "$2" > "$C/$1"; }
 run() { CASE="$C" bash "$WATCH" "$@" >"$C/out" 2>"$C/err"; rc=$?; cat "$C/out" "$C/err" >> "$W/all"; }
 # expect <name> <exit> <line> <args...>: exit code, exact stdout line, exactly one line
@@ -67,8 +73,11 @@ expect_err() {
 
 GL=(gitlab g/sub/r 7)
 GH=(github o/r 7)
-glmr() { printf '{"sha":"%s","head_pipeline":{"id":55,"sha":"%s","status":"%s","created_at":"2026-10-01T08:00:00.000-02:00"}}' "${3:-$SHA}" "${2:-$SHA}" "$1"; }
+glmr() { printf '{"sha":"%s","head_pipeline":{"id":55,"sha":"%s","status":"%s","ref":"feature","created_at":"2026-10-01T08:00:00.000-02:00"}}' "${3:-$SHA}" "${2:-$SHA}" "$1"; }
+glpl() { printf '{"id":77,"sha":"%s","status":"%s","ref":"feature"}' "${2:-$SHA}" "$1"; }
 job() { printf '{"name":"%s","stage":"%s","status":"%s","allow_failure":%s}' "$1" "$2" "$3" "${4:-false}"; }
+# One entry of the commit statuses reply: it carries no stage, and a retried name appears once per attempt.
+st() { printf '{"id":%s,"name":"%s","status":"%s","allow_failure":%s,"ref":"feature"}' "$1" "$2" "$3" "${4:-false}"; }
 note() { printf '{"system":%s,"created_at":"%s","author":{"username":"%s","bot":%s},"body":"%s"}' "$1" "$2" "$3" "$4" "${5:-}"; }
 ghuser() { printf '{"login":"%s","type":"%s"}' "$1" "$2"; }
 ghcomment() { printf '{"user":%s,"body":"%s"}' "$(ghuser "$1" "$2")" "$3"; }
@@ -95,12 +104,18 @@ new; expect_err "non-numeric bound exits 2" 2 "bad duration" "${GH[@]}" pipeline
 new; expect_err "a non-hex sha exits 2" 2 "bad sha" "${GH[@]}" pipeline --sha zzzzzzz
 new; expect_err "a remotePath with a space exits 2" 2 "bad remotePath" github "o/r r" 7 pipeline --sha "$SHA"
 new; expect_err "--none outside pipeline mode exits 2" 2 "--none applies to pipeline mode only" "${GH[@]}" review --sha "$SHA" --none 2
+new; expect_err "--review-status in threads mode exits 2" 2 "--review-status applies to pipeline mode only" "${GL[@]}" threads --sha "$SHA" --bot review-svc --review-status coderabbit
+new; expect_err "--pipeline in threads mode exits 2" 2 "--pipeline applies" "${GL[@]}" threads --sha "$SHA" --bot review-svc --pipeline 77
+new; expect_err "--pipeline on GitHub exits 2" 2 "--pipeline applies" "${GH[@]}" pipeline --sha "$SHA" --pipeline 77
+new; expect_err "a non-numeric --pipeline exits 2" 2 "--pipeline applies" "${GL[@]}" pipeline --sha "$SHA" --pipeline abc
 
 echo "== gitlab pipeline =="
 new; fx mr "$(glmr success)"
 expect "success is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
-new; fx mr "$(glmr manual)"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"
+new; fx mr "$(glmr manual)"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
 expect "a manual pipeline is not terminal and is BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 2s
+new; fx mr "$(glmr manual)"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
+expect "a pipeline held only by a blocking manual job is STUCK once the window passes" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 30s
 new; fx mr "$(glmr failed)"; fx jobs "[$(job build build failed),$(job lint test failed true),$(job unit test success),$(job deploy deploy canceled)]"
 expect "failed is RED naming failed and cancelled jobs, not allow_failure ones" 10 "RED $SHA build,deploy" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
 new; fx mr.1 "$(glmr skipped)"; fx mr "$(glmr success)"
@@ -109,29 +124,66 @@ new; fx mr "{\"sha\":\"$SHA\",\"head_pipeline\":null}"
 expect "no pipeline is NONE at the bound" 13 "NONE $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 2s
 new; fx mr.1 "{\"sha\":\"$SHA\",\"head_pipeline\":null}"; fx mr "$(glmr success)"
 expect "a pipeline that appears inside the --none window is watched to GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --none 3s --bound 30s
-new; fx mr.1 "$(glmr running)"; fx mr "$(glmr success)"; fx jobs "[$(job unit test running)]"
+new; fx mr.1 "$(glmr running)"; fx mr "$(glmr success)"; fx jobs "[$(job unit test running)]"; fx statuses "[$(st 1 unit running)]"
 expect "running then success is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
-new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped),$(job coderabbit external running)]"
-expect "terminal jobs with a hung external job are STUCK" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s
-new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped),$(job coderabbit external running)]"
-expect "the same jobs inside the stuck window are BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 60 --bound 2s
-new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job e2e test running)]"
+OWN_DONE="$(st 1 unit success),$(st 2 lint skipped)"
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit running)]"
+expect "terminal jobs with a hung external status are STUCK" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit running)]"
+expect "the same statuses inside the stuck window are BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 60 --bound 2s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job e2e test running)]"; fx statuses "[$(st 1 unit success),$(st 2 e2e running)]"
 expect "a running job at the bound is BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 2s
 new; fx mr.1 "$(glmr success "$SHA" "$NEW")"; fx mr "$(glmr success)"
 expect "a different MR sha is MOVED on the first round" 14 "MOVED $SHA $NEW" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
 new; fx mr "$(glmr running)"; fx jobs '[]'
 expect "an empty job list on a running pipeline is BOUND, not STUCK" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 2s
-new; fx mr "$(glmr running)"; fx jobs "[$(job coderabbit external running)]"
-expect "only external-stage jobs on a running pipeline is BOUND, not STUCK" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 2s
+new; fx mr "$(glmr running)"; fx jobs '[]'; fx statuses "[$(st 1 coderabbit running)]"
+expect "only an external status on a running pipeline is BOUND, not STUCK" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 2s
 new; fx mr "$(glmr failed)"; printf '[%s]\n[%s]\n' "$(job build build failed)" "$(job deploy deploy canceled)" > "$C/jobs"
 expect "paginated job pages merge and RED names jobs from both pages" 10 "RED $SHA build,deploy" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
-new; fx mr "$(glmr running)"; fx jobs "[$(job e2e test running)]"
+new; fx mr "$(glmr running)"; fx jobs "[$(job e2e test running)]"; fx statuses "[$(st 1 e2e running)]"
 run "${GL[@]}" pipeline --sha "$SHA" --interval 0 --bound 2s
 { [ "$rc" = 12 ] && [ "$(cat "$C/.n.mr")" -le 4 ]; } && ok "--interval 0 polls at most once a second" || no "--interval 0 polls at most once a second (exit $rc, $(cat "$C/.n.mr") rounds)"
 new; fx mr.1.err "connection reset by peer"; fx mr "$(glmr success)"
 expect "a transient failure then success is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
 new; fx mr.err "HTTP 502 bad gateway"
 expect_err "five failed rounds exit 3 with the last error" 3 "HTTP 502 bad gateway" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job build build failed),$(job unit test success)]"; fx statuses "[$(st 1 build failed),$(st 2 unit success),$(st 3 coderabbit running)]"
+expect "a running pipeline with a finished blocking failure is RED beside a running external status" 10 "RED $SHA build" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job build build failed),$(job e2e test running)]"; fx statuses "[$(st 1 build failed),$(st 2 e2e running)]"
+expect "a failed own job beside a running own job is BOUND, never RED" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 60 --bound 2s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit running)]"
+expect "green own jobs beside a running status named by --review-status are GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit running)]"
+expect "the same pipeline with no --review-status is STUCK, never GREEN" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job build build success)]"; fx statuses "[$(st 1 build failed),$(st 4 build success)]"
+expect "a retried own job's earlier failed entry never counts as external" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job build build failed)]"; fx statuses "[$(st 1 build failed),$(st 4 build failed)]"
+expect "a retried failed own job is named once, never again as an external status" 10 "RED $SHA build" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit failed)]"
+expect "green own jobs beside a failed status named by --review-status are GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
+new; fx mr "$(glmr failed)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 coderabbit failed)]"
+expect "a pipeline failed only by a status named by --review-status is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
+new; fx mr "$(glmr failed)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$OWN_DONE,$(st 3 ext-svc failed)]"
+expect "a pipeline failed by an unnamed external status is RED naming it" 10 "RED $SHA ext-svc" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success)]"; fx statuses "[$(st 1 unit success),$(st 3 ext-svc failed),$(st 5 ext-svc running)]"
+expect "an external status whose earlier attempt failed and whose latest runs is held, never RED" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success)]"; fx statuses "[$(st 1 unit success),$(st 3 ext-svc failed)]"
+expect "a finished failed unlisted external status beside green own jobs is RED naming it" 10 "RED $SHA ext-svc" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job lint test failed true),$(job unit test success)]"; fx statuses "[$(st 1 lint failed true),$(st 2 unit success),$(st 3 coderabbit running)]"
+expect "an allowed own failure with a listed running status is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success)]"; fx bridges "[$(job downstream deploy running)]"; fx statuses "[$(st 1 unit success),$(st 2 downstream running)]"
+expect "a running bridge beside finished green jobs is BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 60 --bound 2s
+new; fx mr "$(glmr failed)"; fx jobs "[$(job unit test success)]"; fx bridges "[$(job downstream deploy failed)]"
+expect "a failed blocking bridge under a failed pipeline is RED naming it" 10 "RED $SHA downstream" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr running)"; fx jobs "[$(job unit test success),$(job lint test skipped)]"; fx statuses "[$(st 1 unit success)]"
+expect_err "a statuses reply that lacks an own job exits 3 and never GREEN" 3 "lacks a job or bridge" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
+new; fx mr "$(glmr success)"; fx pl77 "$(glpl running)"; fx jobs77 "[$(job unit test running)]"; fx statuses77 "[$(st 1 unit running)]"
+expect "--pipeline 77 never reads GREEN from a green head pipeline 55" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --pipeline 77 --interval 1 --stuck 60 --bound 2s
+new; fx mr "$(glmr running)"; fx pl77 "$(glpl success)"; fx jobs77 "[$(job unit test success)]"; fx statuses77 "[$(st 1 unit success)]"
+expect "--pipeline 77 with a success status and green own jobs is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --pipeline 77 --interval 1 --bound 30s
+new; fx mr "$(glmr success)"; fx pl77 "$(glpl success "$NEW")"
+expect "--pipeline 77 on another sha is NONE at the bound" 13 "NONE $SHA" "${GL[@]}" pipeline --sha "$SHA" --pipeline 77 --interval 1 --bound 2s
 
 echo "== github pipeline =="
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks '[{"name":"ci","bucket":"pass"},{"name":"docs","bucket":"skipping"}]'
@@ -162,6 +214,9 @@ new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks.1 '[]'; fx checks.2 '[]'; fx
 expect "no checks is NONE once --none passes, before a later check" 13 "NONE $SHA" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 2s --bound 30s
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks '[{"name":"ci","bucket":"pending"}]'; fx runs '[{"status":"in_progress","conclusion":""}]'
 expect "a pending check seen before --none runs on to BOUND" 12 "BOUND $SHA 0" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 1s --bound 3s
+
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks '[{"name":"ci","bucket":"pass"}]'
+expect "github pipeline mode accepts --review-status and ignores it" 0 "GREEN $SHA" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s --review-status coderabbit
 
 echo "== gitlab threads =="
 new; expect_err "gitlab threads without --bot exits 2" 2 "gitlab threads needs --bot" "${GL[@]}" threads --sha "$SHA" --interval 1

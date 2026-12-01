@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Captures the uncommitted diff of one or several repo roots into one file and prints it as JSON. Usage: slice-capture.py --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]...
+# Captures the uncommitted diff of one or several repo roots into one file and prints it as JSON. Usage: slice-capture.py --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]... [--repo-base '<dir>=<sha>']...
 # Exit 2: a bad argument or a failed git call, with one "slice-capture: <reason>" line on stderr.
 import hashlib
 import json
@@ -23,16 +23,19 @@ def fail(reason):
 def parse(argv):
     opts = {"--scratch": None, "--base": None, "--root": None}
     repos = []
+    repo_bases = []
     i = 0
     while i < len(argv):
         flag = argv[i]
-        if flag not in opts and flag != "--repo":
+        if flag not in opts and flag not in ("--repo", "--repo-base"):
             fail("unknown argument " + repr(flag))
         if i + 1 >= len(argv):
             fail(flag + " needs a value")
         value = argv[i + 1]
         if flag == "--repo":
             repos.append(value)
+        elif flag == "--repo-base":
+            repo_bases.append(value)
         elif opts[flag] is not None:
             fail(flag + " given twice")
         else:
@@ -55,7 +58,18 @@ def parse(argv):
             fail("--repo " + repr(r) + " is not --root or under it")
         if repos.count(r) > 1:
             fail("--repo " + repr(r) + " is given twice")
-    return opts["--scratch"], opts["--base"], root, repos
+    bases = {}
+    for spec in repo_bases:
+        d, eq, sha = spec.rpartition("=")
+        d = os.path.normpath(d) if d else d
+        if not eq or d not in repos:
+            fail("--repo-base " + repr(spec) + " must be '<dir>=<sha>' with <dir> equal to a --repo")
+        if not BASE.match(sha):
+            fail("--repo-base sha must be HEAD or a 7 to 40 character lowercase hex sha, got " + repr(sha))
+        if d in bases:
+            fail("--repo-base " + repr(d) + " is given twice")
+        bases[d] = sha
+    return opts["--scratch"], opts["--base"], root, repos, bases
 
 
 def git(repo, *args, ok=(0,)):
@@ -78,19 +92,19 @@ def listed(out, prefix):
 
 
 def main():
-    scratch, base, root, given = parse(sys.argv[1:])
+    scratch, base, root, given, bases = parse(sys.argv[1:])
     multi = bool(given)
     repos = []
     for repo in given or [root]:
         rel = os.path.relpath(repo, root)
         prefix = "" if rel == "." else rel + "/"
         nested = [os.path.relpath(o, repo) for o in given if o != repo and os.path.commonpath([repo, o]) == repo]
-        repos.append((repo, prefix, nested))
+        repos.append((repo, prefix, nested, bases.get(repo, base)))
     os.makedirs(scratch, exist_ok=True)
     out = bytearray()
     paths = []
     parts = []
-    for repo, prefix, nested in repos:
+    for repo, prefix, nested, base in repos:
         flags = ["--src-prefix=a/" + prefix, "--dst-prefix=b/" + prefix] if multi else []
         spec = [OWN_WORKTREES] + [":(exclude,top)" + n + "/" for n in nested]
         tracked = ["--", "."] + spec[1:] if multi else []

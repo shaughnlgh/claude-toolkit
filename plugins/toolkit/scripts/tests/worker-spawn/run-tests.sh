@@ -110,6 +110,11 @@ printf -- '---\nstatus: approved\nceiling: merge\nthread_mode: automatic\n---\n'
 case_; run "${BASE[@]}" --type ship --note "$THREADED"
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, thread_mode: automatic. " "$CASE/prompt"; } \
   && ok "a note's thread_mode reaches the template's run options" || no "thread_mode (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
+DRAFTED="$T/drafted/plan - proj-12.md"; mkdir -p "$T/drafted"
+printf -- '---\nstatus: approved\nceiling: mr\ndraft_mr: true\n---\n' > "$DRAFTED"
+case_; run "${BASE[@]}" --type ship --note "$DRAFTED"
+{ [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: mr, draft_mr: true. " "$CASE/prompt"; } \
+  && ok "a note's draft_mr reaches the template's run options" || no "draft_mr (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 
 case_ default; run "${BASE[@]}"
 [ "$(argv_pair --permission-mode)" = manual ] && ok "a default record spawns with --permission-mode manual" || no "default mode: $(argv_pair --permission-mode) rc=$RC"

@@ -57,6 +57,7 @@ const threadFixOf = (changedPaths) => ({ sha: E, shortSha: 'eeeeeee', pushed: tr
 
 // A green run through release with no fix. The fix labels run only when an override makes the pipeline red or a bot thread fixable.
 const DEFAULTS = {
+  'prep:fetch': { fetched: true, ...ok },
   'prep:state': PREP,
   'commit:paths': { sha: C, ...ok },
   'push:branch': { localSha: C, remoteSha: C, ...ok },
@@ -82,6 +83,10 @@ const DEFAULTS = {
   'pipeline:watch:threads:3': watchOf('green', G3),
   'threads:fetch:4': threadsOf(),
   'pipeline:watch:merge': watchOf('none', C),
+  'mr:ready': { ready: true, flipped: true, ...ok },
+  'pipeline:start': { id: 77, noJobs: false, ...ok },
+  'pipeline:watch:ready': watchOf('green', C),
+  'mr:reviewer': { added: true, ...ok },
   'merge:paths': { fixPaths: [D, E, G2, G3].map((sha) => ({ sha, paths: ['src/a.js'] })), ...ok },
   'merge:mr': { state: 'MERGED', mergedSha: M, kind: 'merge', ...ok },
   'release:tag': { tagged: true, pushed: true, ...ok },
@@ -111,9 +116,9 @@ const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, 
 const GL = { 'mr:create': { url: MR_URL, number: 7, reviewDecision: '', ...ok }, ...glMerge('merge') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V,'mr:create': I, 'pipeline:fix:1': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:threads': V, 'prep:state': V, 'push:branch': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
-const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge','mr:create': 'MR', 'pipeline:fix:1': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
-const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'cleanup', 'handoff', 'blocked', 'incomplete']
+const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
+const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
+const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
 const GL_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 pipeline --sha ${C} --bound 9`
@@ -135,6 +140,14 @@ const STALE = { ...BOT_THREAD, 'threads:fetch:2': threadsOf(BOT), 'threads:fetch
 const falseOn = (evidence) => ({ ...BOT_THREAD, 'threads:verdict:1': verdictsOf(verdictOf('T1', 'false', evidence)) })
 const PUSHED = { ...falseOn('src/a.js:4 already returns early on a null widget.'), 'threads:pushback:1': { missing: false, replied: true, resolved: true, ...ok } }
 const MANUAL = { ...ARGS, threadMode: 'manual' }
+const DRAFT = { ...ARGS, draft: true, reviewer: 'bob' }
+const GL_DRAFT = { ...GL_ARGS, draft: true, reviewer: 'bob' }
+const skipped = (state, sha) => ({ ...watchOf(state, sha), allSkipped: true })
+const readyOf = (ready, flipped) => ({ 'mr:ready': { ready, flipped, ...ok } })
+const SKIPPED_SENTENCE = `Every check on ${C} was skipped after the draft was marked ready, so no CI ran on the ready PR. A workflow that skips drafts runs on the ready event only when its pull_request types list ready_for_review. When the checks skip for another reason, such as path filters, set draft_mr to false.`
+const NO_READY_PIPELINE = `No pipeline was found for ${C} after the draft was marked ready, so a CI config that skips drafts needs a push or a pipeline started by hand.`
+const after = (order, first, second) => order.indexOf(first) >= 0 && order.indexOf(first) < order.indexOf(second)
+const GH_CHECKS = 'gh pr checks 7 --json name,bucket'
 const reasons = (r) => r.threads.pushedBackNeeded.map((t) => t.reason)
 const before = (order, first, second) => order.indexOf(first) + 1 === order.indexOf(second)
 
@@ -195,15 +208,17 @@ const PREP_GIT = 'git -c core.quotePath=false status --porcelain -uall, git bran
 const GL_LOOKUP = 'glab mr list --source-branch feat/x -F json'
 const FIX_GIT = 'git add -- "src/a.js", git commit -F -, git push origin feat/x, git rev-parse HEAD, git rev-parse --short HEAD'
 const STAGES = [
+  { label: 'prep:fetch', who: 'implementer', stage: 'prep', overrides: prepWith({ headSha: C, remoteSha: C, porcelain: [], logShas: [C] }), args: { startAt: 'merge', mr: PR, recordedSha: A }, before: [], own: [],
+    allowed: 'git fetch origin main', gl: {} },
   { label: 'prep:state', who: 'verifier', stage: 'prep', overrides: {}, before: [], own: [],
-    allowed: `${PREP_GIT}, gh auth status, and gh pr view feat/x --json number,url,state,reviewDecision`,
+    allowed: `${PREP_GIT}, gh auth status, and gh pr view feat/x --json number,url,state,reviewDecision,baseRefName`,
     gl: { allowed: `${PREP_GIT}, glab api user, and ${GL_LOOKUP}` } },
   { label: 'commit:paths', who: 'implementer', stage: 'commit', overrides: {}, before: ['prep:state'], own: ['git add --', 'git commit -F -'],
     allowed: 'git add -- with the listed paths, git commit -F -, git rev-parse HEAD, and git status --porcelain', gl: {} },
   { label: 'push:branch', who: 'implementer', stage: 'push', overrides: {}, before: ['prep:state', 'commit:paths'], own: ['git push -u origin'],
     allowed: 'git push -u origin feat/x, git rev-parse HEAD, and git ls-remote origin refs/heads/feat/x', gl: {} },
   { label: 'mr:create', who: 'implementer', stage: 'mr', overrides: {}, before: ['prep:state', 'commit:paths', 'push:branch'], own: ['gh pr create'],
-    allowed: 'gh pr view feat/x --json number,url,state,reviewDecision, and gh pr create --base main --head feat/x --title --body-file',
+    allowed: 'gh pr view feat/x --json number,url,state,reviewDecision,baseRefName, and gh pr create --base main --head feat/x --title --body-file',
     gl: { allowed: `${GL_LOOKUP}, glab mr create --source-branch feat/x --target-branch main --title --description --yes, and glab mr view -F json`, own: ['glab mr create'] } },
   { label: 'pipeline:watch:1', who: 'verifier', stage: 'pipeline', overrides: {}, before: BASE, own: [],
     allowed: `${GH_WATCH}, gh run list --commit ${C} --json databaseId,status,conclusion, and gh run view <id> --log-failed`,
@@ -228,7 +243,7 @@ const STAGES = [
     allowed: `edits inside src/a.js only, ${FIX_GIT}, ${GH_REPLY}`,
     gl: { allowed: `edits inside src/a.js only, ${FIX_GIT}, ${GL_REPLY}`, own: ['git add --', 'git commit -F -', 'git push origin feat/x', '--method POST', '--method PUT'] } },
   { label: 'merge:mr', who: 'implementer', stage: 'merge', overrides: {}, before: FETCHED, own: ['gh pr merge'],
-    allowed: `gh pr view feat/x --json number,url,state,reviewDecision, ${MERGE_CMD(C)}, and gh pr view 7 --json state,mergeCommit`,
+    allowed: `gh pr view feat/x --json number,url,state,reviewDecision,baseRefName, ${MERGE_CMD(C)}, and gh pr view 7 --json state,mergeCommit`,
     gl: { allowed: `glab mr merge 7 --sha ${C} --auto-merge=false --yes, and ${GL_API}`, own: ['glab mr merge'] } },
   { label: 'release:tag', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr'], own: ['git tag -a', 'git push origin v1.2.0'],
     allowed: `git fetch origin main, git tag -a v1.2.0 -m <tag message> ${M}, and git push origin v1.2.0`, gl: {} },
@@ -244,6 +259,10 @@ const CI_PATHS = ['.gitlab-ci.yml', '.circleci/config.yml']
 const HOOK = 'plugins/toolkit/hooks/x.sh'
 const MERGE_START = { ...ARGS, startAt: 'merge', mr: PR, recordedSha: A }
 const mergeStartPrep = prepWith({ headSha: C, remoteSha: C, porcelain: [], logShas: [C] })
+// The user reviewed C, a commit on HEAD that the shipping record never saw.
+const REVIEWED = { ...MERGE_START, knownShas: [A, C], userReviewedShas: [C] }
+const NOT_READ = `the files the commit ${C} the user reviewed changed were not read`
+const reviewedRead = (entry) => ({ 'merge:paths': { fixPaths: [], reviewedPaths: entry ? [{ sha: entry[0], paths: entry[1], parents: entry[2] }] : [], ...ok } })
 const NO_CI = { ...ARGS, noCiConfig: true }
 const NONE = { 'pipeline:watch:1': watchOf('none', C) }
 const COPILOT = 'copilot-pull-request-reviewer[bot]'
@@ -406,7 +425,10 @@ const cases = [
     const clean = await run()
     const waited = await run({}, BOTS)
     const cleaned = await run(WT_RAN, CLEANUP_ARGS)
-    const all = { ...fixPath.agents, ...clean.agents, ...waited.agents, ...cleaned.agents }
+    const drafted = await run({}, DRAFT)
+    const glDrafted = await run(GL, GL_DRAFT)
+    const fetched = await run(mergeStartPrep, MERGE_START)
+    const all = { ...fixPath.agents, ...clean.agents, ...waited.agents, ...cleaned.agents, ...drafted.agents, ...glDrafted.agents, ...fetched.agents }
     const pick = (field) => Object.fromEntries(Object.keys(all).sort().map((k) => [k, all[k][field]]))
     return same({ types: pick('agentType'), phases: pick('phase') }, { types: AGENT_TYPES, phases: PHASES })
   }],
@@ -439,6 +461,15 @@ const cases = [
     const { prompts } = await run(GL, GL_ARGS)
     return prompts['pipeline:watch:1'].includes(`Run ${GL_WATCH} as one Bash call with the timeout parameter set to 600000.`)
   }],
+  ['each reviewStatuses name lands single-quoted on the pipeline watch call', async () => {
+    const { prompts } = await run({}, { ...ARGS, reviewStatuses: ['review-bot', 'ci/review check'] })
+    return prompts['pipeline:watch:1'].includes(`Run ${GH_WATCH} --review-status 'review-bot' --review-status 'ci/review check' as one Bash call`)
+  }],
+  ['reviewStatuses put no --review-status flag on the threads:wait call', async () => {
+    const { prompts } = await run({}, { ...BOTS, reviewStatuses: ['review-bot'] })
+    return !prompts['threads:wait'].includes('--review-status')
+  }],
+  ['a reviewStatuses name that holds a quote throws', () => throwsWith({ ...ARGS, reviewStatuses: ["x' ; rm"] }, 'ship-runner reviewStatuses must be an array of commit status names, got ["x\' ; rm"]')],
   ["the watch prompt's SHIP GIT RULE names the watch-mr.sh call first", async () => {
     const { prompts } = await run()
     return prompts['pipeline:watch:1'].includes(`SHIP GIT RULE. In /repo run only these commands: ${GH_WATCH}, `)
@@ -1146,12 +1177,56 @@ const cases = [
   }],
   ['a merge start refuses when HEAD holds a commit outside knownShas', async () => {
     const { result, prompts } = await run(mergeStartPrep, { ...MERGE_START, knownShas: [A] })
-    return same({ log: prompts['prep:state'].includes(`git log --format=%H ${A}..HEAD`), blocked: result.blocked, merge: 'merge:mr' in prompts },
+    return same({ log: prompts['prep:state'].includes(`git log --format=%H ${A}..HEAD --not origin/main`), blocked: result.blocked, merge: 'merge:mr' in prompts },
       { log: true, blocked: [`HEAD holds commits the shipping record never saw: ${C}.`], merge: false })
   }],
   ['a merge start merges when every commit on HEAD is in knownShas', async () => {
     const { result } = await run(mergeStartPrep, { ...MERGE_START, knownShas: [A, C.slice(0, 7)] })
     return same({ blocked: result.blocked, merged: result.merged }, { blocked: [], merged: { sha: M, kind: 'merge' } })
+  }],
+  ['the prep:fetch prompt names git fetch origin <target> and runs before prep:state', async () => {
+    const { prompts } = await run(mergeStartPrep, MERGE_START)
+    return same({ order: labels(prompts).slice(0, 2), fetch: prompts['prep:fetch'].includes('run git fetch origin main once') }, { order: ['prep:fetch', 'prep:state'], fetch: true })
+  }],
+  ['the prep:fetch prompt and the log base follow baseBranch', async () => {
+    const { prompts } = await run(mergeStartPrep, { ...MERGE_START, baseBranch: 'develop' })
+    return same({ fetch: prompts['prep:fetch'].includes('git fetch origin develop'), log: prompts['prep:state'].includes(`${A}..HEAD --not origin/develop`) }, { fetch: true, log: true })
+  }],
+  ['the prep:state prompt names --not origin/<target> and no git fetch', async () => {
+    const { prompts } = await run(mergeStartPrep, MERGE_START)
+    return same({ not: prompts['prep:state'].includes('--not origin/main'), fetch: prompts['prep:state'].includes('git fetch') }, { not: true, fetch: false })
+  }],
+  ['no prep:fetch runs without a recorded sha', async () => {
+    const { prompts } = await run(mergeStartPrep, { ...MERGE_START, recordedSha: undefined })
+    return !('prep:fetch' in prompts)
+  }],
+  ['a prep:fetch that did not fetch blocks and runs no prep:state', async () => {
+    const { result, prompts } = await run({ 'prep:fetch': { fetched: false, ...ok } }, MERGE_START)
+    return same({ blocked: result.blocked, labels: labels(prompts) }, { blocked: ['The implementer prep:fetch did not fetch origin main.'], labels: ['prep:fetch'] })
+  }],
+  ['a reviewed merge commit with two parents and an empty path read passes', async () => {
+    const { result, prompts } = await run({ ...mergeStartPrep, ...reviewedRead([C, [], 2]) }, REVIEWED)
+    return same({ blocked: result.blocked, merged: result.merged, cmds: [`diff-tree --no-commit-id --name-only -r --cc ${C}`, `git rev-list --parents -n 1 ${C}`].map((c) => prompts['merge:paths'].includes(c)) }, { blocked: [], merged: { sha: M, kind: 'merge' }, cmds: [true, true] })
+  }],
+  ['a reviewed sha with one parent and an empty path read refuses the merge', async () => {
+    const { result } = await run({ ...mergeStartPrep, ...reviewedRead([C, [], 1]) }, REVIEWED)
+    return same(result.blocked, [`The merge was refused because ${NOT_READ}, and the merge command is ${MERGE_CMD(C)}.`])
+  }],
+  ['a reviewed sha with no returned entry refuses the merge', async () => {
+    const { result } = await run({ ...mergeStartPrep, ...reviewedRead() }, REVIEWED)
+    return same(result.blocked, [`The merge was refused because ${NOT_READ}, and the merge command is ${MERGE_CMD(C)}.`])
+  }],
+  ['a reviewed sha on a hands-off path refuses the merge', async () => {
+    const { result } = await run({ ...mergeStartPrep, ...reviewedRead([C, ['.gitlab-ci.yml'], 2]) }, REVIEWED)
+    return same(result.blocked, [`The merge was refused because the commit ${C} the user reviewed changed .gitlab-ci.yml, on a hands-off path, and the merge command is ${MERGE_CMD(C)}.`])
+  }],
+  ['a reviewed sha outside the plan paths passes, because the user read the commit', async () => {
+    const { result } = await run({ ...mergeStartPrep, ...reviewedRead([C, ['docs/other.md'], 1]) }, REVIEWED)
+    return same(result.blocked, [])
+  }],
+  ['an unreviewed sha in logShas still blocks beside a reviewed one', async () => {
+    const { result, prompts } = await run({ ...prepWith({ headSha: C, remoteSha: C, porcelain: [], logShas: [C, D] }), ...reviewedRead([C, [], 2]) }, REVIEWED)
+    return same({ blocked: result.blocked, merge: 'merge:mr' in prompts }, { blocked: [`HEAD holds commits the shipping record never saw: ${D}.`], merge: false })
   }],
   ['a red pipeline never merges', async () => {
     const { result, prompts } = await run(RED, { ...ARGS, maxFixRounds: 0 })
@@ -1422,6 +1497,231 @@ const cases = [
   }],
   ['a mainRoot with a single quote throws', () => throwsWith({ ...CLEANUP_ARGS, mainRoot: "/ma'in", worktree: undefined }, 'ship-runner mainRoot must be an absolute path with no single quote')],
   ['a worktree outside <mainRoot>/.claude/worktrees/ throws', () => throwsWith({ ...CLEANUP_ARGS, worktree: '/elsewhere/widget-export' }, 'ship-runner worktree must sit under <mainRoot>/.claude/worktrees/, got "/elsewhere/widget-export"')],
+  ['baseBranch develop makes the GitHub MR create prompt name --base develop', async () => {
+    const { prompts } = await run({}, { ...ARGS, baseBranch: 'develop' })
+    return prompts['mr:create'].includes('--base develop') && !prompts['mr:create'].includes('--base main')
+  }],
+  ['baseBranch develop makes the GitLab MR create prompt name --target-branch develop', async () => {
+    const { prompts } = await run(GL, { ...GL_ARGS, baseBranch: 'develop' })
+    return prompts['mr:create'].includes('--target-branch develop') && !prompts['mr:create'].includes('--target-branch main')
+  }],
+  ['baseBranch develop makes the cleanup switch and pull name develop', async () => {
+    const cmds = [`git switch 'develop'`, `git pull --ff-only origin 'develop'`, BRANCH_D, PUSH_DELETE]
+    const { prompts } = await run({ ...stateWith(ON_PLAN), ...cleanupRun(...cmds.map((c) => resultOf(c))) }, { ...MAIN_ARGS, baseBranch: 'develop' })
+    return same(cleanupCmds(prompts), cmds)
+  }],
+  ['baseBranch develop makes the tag fetch name develop', async () => {
+    const { prompts } = await run({}, { ...ARGS, baseBranch: 'develop' })
+    return prompts['release:tag'].includes('git fetch origin develop')
+  }],
+  ['baseBranch develop blocks a run on develop', async () => {
+    const { result } = await run(prepWith({ branch: 'develop' }), { ...ARGS, branch: 'develop', baseBranch: 'develop' })
+    return same(result.blocked, ['The branch develop is the default or a protected branch, so the ship flow does not run on it.'])
+  }],
+  ['baseBranch develop still blocks a run on the default branch', async () => {
+    const { result } = await run(prepWith({ branch: 'main' }), { ...ARGS, branch: 'main', baseBranch: 'develop' })
+    return same(result.blocked, ['The branch main is the default or a protected branch, so the ship flow does not run on it.'])
+  }],
+  ['a baseBranch with shell syntax throws', () => throwsWith({ ...ARGS, baseBranch: '$(id)' }, 'ship-runner baseBranch must be a ref name, got "$(id)"')],
+  ['a draft that is not a boolean throws', () => throwsWith({ ...ARGS, draft: 'yes' }, 'ship-runner draft must be a boolean, got "yes"')],
+  ['a reviewer that is not a host login throws', () => throwsWith({ ...ARGS, reviewer: '-bob' }, 'ship-runner reviewer must be a host login, got "-bob"')],
+  ['a GitHub create under draft carries --draft and no --reviewer', async () => {
+    const { prompts } = await run({}, { ...DRAFT, ceiling: 'mr' })
+    return prompts['mr:create'].includes('--head feat/x --draft --title') && !prompts['mr:create'].includes('--reviewer')
+  }],
+  ['a GitLab create under draft carries --draft and no --reviewer', async () => {
+    const { prompts } = await run(GL, { ...GL_DRAFT, ceiling: 'mr' })
+    return prompts['mr:create'].includes('--target-branch main --draft --title') && !prompts['mr:create'].includes('--reviewer')
+  }],
+  ['a GitHub create with a reviewer and no draft carries --reviewer', async () => {
+    const { prompts } = await run({}, { ...ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return prompts['mr:create'].includes('--head feat/x --reviewer bob --title') && !prompts['mr:create'].includes('--draft')
+  }],
+  ['a GitLab create with a reviewer and no draft carries --reviewer', async () => {
+    const { prompts } = await run(GL, { ...GL_ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return prompts['mr:create'].includes('--target-branch main --reviewer bob --title') && !prompts['mr:create'].includes('--draft')
+  }],
+  ['a draft run enters mr:ready after a green pipeline:watch:1 and before threads:wait', async () => {
+    const { prompts } = await run({}, { ...BOTS, draft: true })
+    const order = labels(prompts)
+    return before(order, 'pipeline:watch:1', 'mr:ready') && after(order, 'mr:ready', 'threads:wait')
+  }],
+  ['a red pipeline runs no mr:ready', async () => {
+    const { prompts, result } = await run(RED, { ...DRAFT, maxFixRounds: 0 })
+    return same({ ran: labels(prompts).includes('mr:ready'), blocked: result.blocked }, { ran: false, blocked: ['Pipeline fix rounds are exhausted at maxFixRounds 0.'] })
+  }],
+  ['mr:ready runs under ceiling mr', async () => {
+    const { prompts } = await run({}, { ...DRAFT, ceiling: 'mr' })
+    return labels(prompts).includes('mr:ready')
+  }],
+  ['a ready that flipped the draft runs pipeline:watch:ready before threads:wait', async () => {
+    const { prompts } = await run({}, { ...BOTS, draft: true })
+    const order = labels(prompts)
+    return before(order, 'mr:ready', 'pipeline:watch:ready') && after(order, 'pipeline:watch:ready', 'threads:wait')
+  }],
+  ['a red ready watch enters pipeline:fix:1', async () => {
+    const { prompts } = await run({ 'pipeline:watch:ready': watchOf('red', C) }, DRAFT)
+    return before(labels(prompts), 'pipeline:watch:ready', 'pipeline:fix:1')
+  }],
+  ['a ready that did not flip runs no ready watch and no pipeline:start', async () => {
+    const { prompts } = await run({ ...GL, ...readyOf(true, false) }, GL_DRAFT)
+    return !labels(prompts).some((l) => l === 'pipeline:start' || l === 'pipeline:watch:ready')
+  }],
+  ['a draft whose first watch read none on a repo with CI config runs the ready stage and then the ready watch', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:1': watchOf('none', C) }, DRAFT)
+    return same({ order: before(labels(prompts), 'pipeline:watch:1', 'mr:ready') && before(labels(prompts), 'mr:ready', 'pipeline:watch:ready'), blocked: result.blocked }, { order: true, blocked: [] })
+  }],
+  ['a none ready watch blocks with the ready sentence and runs no threads:wait', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:ready': watchOf('none', C) }, { ...BOTS, draft: true })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait') }, { blocked: [NO_READY_PIPELINE], waited: false })
+  }],
+  ['a draft whose first watch read none and whose PR was already ready blocks with the plain none sentence', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:1': watchOf('none', C), ...readyOf(true, false) }, { ...BOTS, draft: true })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait') }, { blocked: [`No pipeline was found for ${C}.`], waited: false })
+  }],
+  ['a pending ready watch blocks and runs no threads:wait', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:ready': watchOf('pending', C) }, { ...BOTS, draft: true })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait') }, { blocked: [`The pipeline for ${C} was still pending at the watch bound.`], waited: false })
+  }],
+  ['a ready watch still red after the fix rounds blocks and runs no threads:wait', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:ready': watchOf('red', C) }, { ...BOTS, draft: true, maxFixRounds: 0 })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait') }, { blocked: ['Pipeline fix rounds are exhausted at maxFixRounds 0.'], waited: false })
+  }],
+  ['on GitLab a flipped ready runs pipeline:start before the ready watch, which carries --pipeline with the id', async () => {
+    const { prompts } = await run(GL, GL_DRAFT)
+    return before(labels(prompts), 'mr:ready', 'pipeline:start') && before(labels(prompts), 'pipeline:start', 'pipeline:watch:ready') && prompts['pipeline:watch:ready'].includes(`Run ${GL_WATCH} --pipeline 77 as one Bash call`)
+  }],
+  ['a GitLab ready watch reads the jobs of the pipeline it started when it is red', async () => {
+    const { prompts } = await run(GL, GL_DRAFT)
+    return prompts['pipeline:watch:ready'].includes('run glab api projects/g%2Fr/pipelines/77/jobs, then') && !prompts['pipeline:watch:ready'].includes('head_pipeline.id') && prompts['pipeline:watch:1'].includes('head_pipeline.id')
+  }],
+  ['on GitHub no pipeline:start runs and the ready watch carries no --pipeline', async () => {
+    const { prompts } = await run({}, DRAFT)
+    return !labels(prompts).includes('pipeline:start') && !prompts['pipeline:watch:ready'].includes('--pipeline')
+  }],
+  ['a pipeline:start that returns noJobs runs the ready watch with no --pipeline', async () => {
+    const { prompts } = await run({ ...GL, 'pipeline:start': { id: 0, noJobs: true, ...ok } }, GL_DRAFT)
+    return labels(prompts).includes('pipeline:watch:ready') && !prompts['pipeline:watch:ready'].includes('--pipeline')
+  }],
+  ['the pipeline:start prompt names the workflow rules refusal as a noJobs refusal', async () => {
+    const { prompts } = await run(GL, GL_DRAFT)
+    return prompts['pipeline:start'].includes('Pipeline filtered out by workflow rules') && prompts['pipeline:start'].includes('The rules configuration prevented any jobs from being added') && prompts['pipeline:start'].includes(rule('glab api -X POST projects/g%2Fr/merge_requests/7/pipelines'))
+  }],
+  ['a pipeline:start that returns neither an id nor noJobs blocks and runs no ready watch', async () => {
+    const { prompts, result } = await run({ ...GL, 'pipeline:start': { id: 0, noJobs: false, ...ok } }, GL_DRAFT)
+    return same({ blocked: result.blocked, watched: labels(prompts).includes('pipeline:watch:ready') }, { blocked: ['The implementer pipeline:start returned no pipeline id.'], watched: false })
+  }],
+  ['a denied pipeline:start returns the denied command', async () => {
+    const { result } = await run({ ...GL, 'pipeline:start': { id: 0, noJobs: false, blockers: [], deniedCommand: DENIED } }, GL_DRAFT)
+    return same({ handoff: result.handoff, blocked: result.blocked }, { handoff: { stage: 'pipeline', command: DENIED }, blocked: [`The implementer pipeline:start was denied the command: ${DENIED}.`] })
+  }],
+  ['a GitHub ready watch that returns green with allSkipped blocks with the ready_for_review sentence and runs no threads:wait', async () => {
+    const { prompts, result } = await run({ 'pipeline:watch:ready': skipped('green', C) }, { ...BOTS, draft: true })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait') }, { blocked: [SKIPPED_SENTENCE], waited: false })
+  }],
+  ['a later ask on a PR that mr:ready finds already ready blocks on an all-skipped green watch', async () => {
+    const { prompts, result } = await run({ ...mergeStartPrep, ...readyOf(true, false), 'pipeline:watch:1': skipped('green', C) }, { ...MERGE_START, ...BOTS, draft: true })
+    return same({ blocked: result.blocked, waited: labels(prompts).includes('threads:wait'), watched: labels(prompts).includes('pipeline:watch:ready') }, { blocked: [SKIPPED_SENTENCE], waited: false, watched: false })
+  }],
+  ['the schema of a GitHub draft watch carries allSkipped as a boolean and any other watch does not', async () => {
+    const draft = await run({}, DRAFT)
+    const plain = await run()
+    const has = (r, label) => r.agents[label].schema.properties.allSkipped && r.agents[label].schema.properties.allSkipped.type === 'boolean' && r.agents[label].schema.required.includes('allSkipped')
+    return has(draft, 'pipeline:watch:1') && has(draft, 'pipeline:watch:ready') && !plain.agents['pipeline:watch:1'].schema.properties.allSkipped
+  }],
+  ['a GitHub draft watch prompt reads gh pr checks and lists it in its git rule', async () => {
+    const { prompts } = await run({}, DRAFT)
+    const allowed = `${GH_WATCH}, gh run list --commit ${C} --json databaseId,status,conclusion, gh run view <id> --log-failed, and ${GH_CHECKS}`
+    return prompts['pipeline:watch:1'].includes(`run ${GH_CHECKS} and return allSkipped true only when`) && prompts['pipeline:watch:1'].includes(rule(allowed))
+  }],
+  ['a GitHub ready watch that returns green without allSkipped reaches threads:wait', async () => {
+    const { prompts } = await run({}, { ...BOTS, draft: true })
+    return labels(prompts).includes('threads:wait')
+  }],
+  ['a GitHub draft whose first watch read green from skipped checks runs pipeline:watch:ready after the flip', async () => {
+    const { prompts } = await run({ 'pipeline:watch:1': skipped('green', C) }, DRAFT)
+    return before(labels(prompts), 'mr:ready', 'pipeline:watch:ready')
+  }],
+  ['the reviewer stage runs after the thread fetch and before the merge', async () => {
+    const { prompts } = await run({}, DRAFT)
+    const order = labels(prompts)
+    return after(order, 'threads:fetch:1', 'mr:reviewer') && after(order, 'mr:reviewer', 'merge:mr') && prompts['mr:reviewer'].includes(rule('gh pr view 7 --json reviewRequests,latestReviews, gh pr edit 7 --add-reviewer bob'))
+  }],
+  ['the GitLab reviewer stage adds to the MR reviewers with a + prefix', async () => {
+    const { prompts } = await run(GL, GL_DRAFT)
+    return prompts['mr:reviewer'].includes(rule(`${GL_API}, glab mr update 7 --reviewer +bob`))
+  }],
+  ['the reviewer stage does not run with an open bot thread', async () => {
+    const { prompts } = await run(BOT_THREAD, { ...DRAFT, threadMode: 'manual' })
+    return !labels(prompts).includes('mr:reviewer')
+  }],
+  ['the reviewer stage runs with only a human thread open', async () => {
+    const { prompts } = await run({ 'threads:fetch:1': threadsOf(HUMAN) }, DRAFT)
+    return labels(prompts).includes('mr:reviewer')
+  }],
+  ['no reviewer runs without a reviewer arg or without draft', async () => {
+    const noReviewer = await run({}, { ...ARGS, draft: true })
+    const noDraft = await run({}, { ...ARGS, reviewer: 'bob' })
+    return !labels(noReviewer.prompts).includes('mr:reviewer') && !labels(noDraft.prompts).includes('mr:reviewer')
+  }],
+  ['the ready stage git rule names only its view and ready commands', async () => {
+    const gh = await run({}, DRAFT)
+    const gl = await run(GL, GL_DRAFT)
+    return gh.prompts['mr:ready'].includes(rule('gh pr view 7 --json isDraft, gh pr ready 7')) && gl.prompts['mr:ready'].includes(rule(`${GL_API}, glab mr update 7 --ready`))
+  }],
+  ['a denied ready returns the denied command', async () => {
+    const { result, prompts } = await run({ 'mr:ready': { ready: false, flipped: false, blockers: [], deniedCommand: DENIED } }, DRAFT)
+    return same({ handoff: result.handoff, blocked: result.blocked, watched: labels(prompts).includes('pipeline:watch:ready') }, { handoff: { stage: 'ready', command: DENIED }, blocked: [`The implementer mr:ready was denied the command: ${DENIED}.`], watched: false })
+  }],
+  ['a draft that mr:ready leaves a draft blocks by name and runs no merge', async () => {
+    const { result, prompts } = await run(readyOf(false, false), DRAFT)
+    return same(result.blocked, [`The implementer mr:ready left ${PR_URL} a draft.`]) && !labels(prompts).includes('merge:mr')
+  }],
+  ['a draft run at ceiling mr returns the ready outcome and the reviewer it added', async () => {
+    const { result } = await run({}, { ...DRAFT, ceiling: 'mr' })
+    return same({ ready: result.ready, reviewer: result.reviewer }, { ready: { ready: true, flipped: true }, reviewer: { login: 'bob', added: true } })
+  }],
+  ['an open bot thread under manual mode leaves the reviewer reported as not added', async () => {
+    const { result } = await run(BOT_THREAD, { ...DRAFT, threadMode: 'manual' })
+    return same(result.reviewer, { login: 'bob', added: false })
+  }],
+  ['a reviewer stage that adds nothing blocks by name', async () => {
+    const { result } = await run({ 'mr:reviewer': { added: false, ...ok } }, DRAFT)
+    return same(result.blocked, [`The implementer mr:reviewer did not add the reviewer bob to ${PR_URL}.`])
+  }],
+  ['a denied reviewer stage returns the denied command', async () => {
+    const { result } = await run({ 'mr:reviewer': { added: false, blockers: [], deniedCommand: DENIED } }, DRAFT)
+    return same(result.handoff, { stage: 'reviewer', command: DENIED })
+  }],
+  ['a reused open PR with a reviewer and no draft runs the reviewer stage', async () => {
+    const { prompts } = await run(prepWith({ existingMr: { url: PR_URL, number: 7, reviewDecision: '', baseBranch: 'main' } }), { ...ARGS, reviewer: 'bob' })
+    return labels(prompts).includes('mr:reviewer')
+  }],
+  ['a new PR with a reviewer and no draft runs no reviewer stage', async () => {
+    const { prompts } = await run({}, { ...ARGS, reviewer: 'bob' })
+    return !labels(prompts).includes('mr:reviewer')
+  }],
+  ['an existing PR whose base is not the target blocks the run', async () => {
+    const { result } = await run(prepWith({ existingMr: { url: PR_URL, number: 7, reviewDecision: '', baseBranch: 'release' } }), ARGS)
+    return same(result.blocked, [`The open PR or MR ${PR_URL} targets release, not main.`])
+  }],
+  ['a thread fix watch that reads green with every check skipped blocks the merge', async () => {
+    const { prompts, result } = await run({ ...BOT_THREAD, 'pipeline:watch:threads': skipped('green', E) }, { ...DRAFT, threadMode: 'automatic' })
+    return result.blocked.includes(SKIPPED_SENTENCE.replace(C, E)) && !labels(prompts).includes('merge:mr')
+  }],
+  ['the result carries the started GitLab pipeline id for the ready watch and none for a later watch', async () => {
+    const ready = await run(GL, { ...GL_DRAFT, ceiling: 'mr' })
+    return ready.result.pipeline.pipelineId === 77
+  }],
+  ['a pipelineId arg makes the first GitLab watch read that pipeline', async () => {
+    const { prompts } = await run(GL, { ...GL_DRAFT, pipelineId: 99 })
+    return prompts['pipeline:watch:1'].includes(`Run ${GL_WATCH} --pipeline 99 as one Bash call`)
+  }],
+  ['a pipelineId that is not a positive integer throws', () => throwsWith({ ...ARGS, pipelineId: 'abc' }, 'ship-runner pipelineId must be a positive integer, got "abc"')],
+  ['a reviewed commit missing from knownShas passes the unrecorded guard', async () => {
+    const { result } = await run(mergeStartPrep, { ...MERGE_START, knownShas: [A], userReviewedShas: [C] })
+    return !result.blocked.some((b) => b.startsWith('HEAD holds commits'))
+  }],
 ]
 
 let passed = 0

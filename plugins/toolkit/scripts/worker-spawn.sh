@@ -69,7 +69,7 @@ if [ "$note" != - ]; then
     printf '%s' "$v"
   }
   ceiling=$(fmv ceiling)
-  for k in ceiling nits tests e2e tag_merge thread_mode worker_model verifier_model verifier_effort session_model session_effort; do
+  for k in ceiling nits tests e2e tag_merge thread_mode draft_mr worker_model verifier_model verifier_effort session_model session_effort; do
     v=$(fmv "$k"); [ -n "$v" ] && run_opts+="${run_opts:+, }$k: $v"
   done
 fi
