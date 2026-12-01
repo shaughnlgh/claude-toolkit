@@ -46,6 +46,8 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0015`](decisions/0015-lead-and-worker-sessions.md): Lead and worker sessions.
 - [`0016`](decisions/0016-opus-model-ceiling.md): Opus model ceiling.
 - [`0017`](decisions/0017-bot-thread-modes.md): Bot thread modes. Amends [`0006`](decisions/0006-ship-flow-merges-unattended.md).
+- [`0018`](decisions/0018-seat-run-covers-several-repos.md): Seat run covers several repos. Amends [`0010`](decisions/0010-plans-span-several-repos.md).
+- [`0019`](decisions/0019-draft-mr-opens-at-first-push.md): Draft MR opens at first push. Amends [`0006`](decisions/0006-ship-flow-merges-unattended.md).
 
 ## Context notes
 

@@ -4,7 +4,7 @@ summary: The ship flow asks nothing after it reads the run options, works bot re
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-01
 ---
 
 # 0006. Ship flow merges unattended
@@ -16,6 +16,8 @@ Status: Accepted
 Amended by [0015](0015-lead-and-worker-sessions.md), which replaces the bullet that opens "The user's child launch prompt grants", so the grant sits in a worker session's first prompt up to the recorded ceiling and a lead's continue message only continues inside it.
 
 Amended by [0017](0017-bot-thread-modes.md), which runs the bot thread fix rounds only under `thread_mode: automatic`, so a note with no `thread_mode` stops at the open MR or PR while a bot thread is open.
+
+Amended by [0019](0019-draft-mr-opens-at-first-push.md), which opens the MR as a draft when the plan asks for one, then marks it ready and adds the reviewer.
 
 ## Context
 

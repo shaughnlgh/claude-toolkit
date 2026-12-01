@@ -168,7 +168,7 @@ Status lines and exit codes:
 
 `/toolkit:setup` check 6 offers a prompt-free allow rule for the script, because the seat run calls `join`, `list` and `leave` in the foreground and `wait` in the background.
 
-Tests: `bash plugins/toolkit/scripts/tests/seat-queue/run-tests.sh` (55 behavior cases against its own repo with two linked worktrees, with a stub `claude` on the `PATH` for the cases whose session list changes between rounds; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/seat-queue/run-tests.sh` (57 behavior cases against its own repo with two linked worktrees, with a stub `claude` on the `PATH` for the cases whose session list changes between rounds; also run by `verify.sh`).
 
 ## worker-spawn.sh
 
@@ -188,7 +188,7 @@ bash "$PLUGIN_ROOT/scripts/worker-spawn.sh" --scratchpad <dir> --type <investiga
 
 Templates. The first prompt is `templates/worker-<type>.md` from the plugin root, one file per type: `worker-investigate.md`, `worker-plan.md`, `worker-execute.md`, `worker-ship.md` and `worker-chain.md`. The script fills `{{worker_name}}`, `{{lead_name}}`, `{{lead_session_id}}`, `{{key}}`, `{{plan_name}}`, `{{plan_note}}`, `{{ceiling}}`, `{{run_options}}`, `{{plugin_root}}` and `{{task}}`, and exits 2 on any `{{...}}` placeholder left after the fill, because no filled value may hold `{{`.
 
-Run options. The script reads the plan note's frontmatter, strips and unquotes each value as `validate-plan.py` does, puts every one of the eleven run option keys that holds a value into `{{run_options}}`, and takes `ceiling` for `{{ceiling}}`. A plan or investigate worker session with no ceiling gets `none`. An execute, ship or chain worker session whose note records no ceiling of `none`, `mr` or `merge` exits 2, because the ceiling is the user's permission given in advance.
+Run options. The script reads the plan note's frontmatter, strips and unquotes each value as `validate-plan.py` does, puts every one of the twelve run option keys that holds a value into `{{run_options}}`, and takes `ceiling` for `{{ceiling}}`. A plan or investigate worker session with no ceiling gets `none`. An execute, ship or chain worker session whose note records no ceiling of `none`, `mr` or `merge` exits 2, because the ceiling is the user's permission given in advance.
 
 Mode. The script reads `<scratchpad>/worker-spawn-mode`, which the `worker-spawn-mode.sh` hook writes when the spawn command runs, and passes its mode as `--permission-mode`, with `default` passed as `manual`. A missing record, a record older than the task file, or an unknown mode stops the spawn with `NOMODE`, because the lead writes the task file before each spawn call, so an older record came from an earlier spawn.
 
@@ -207,7 +207,7 @@ Status lines and exit codes:
 | none | 2 | error: a bad or missing argument, a missing `--model` or `--effort`, a note with no ceiling, `--plan -` for an execute, ship or chain worker session, an unfilled placeholder, or a missing `jq`, `scripts/lib/agents-list.sh` or `hooks/lib/session-scratchpad.sh`, with one `error:` line on stderr |
 | none | 3 | failure: a missing template, three failed agents reads, no free name after `-9`, or a non-zero `claude --bg` exit with its first line, with one `error:` line on stderr |
 
-Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (55 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (56 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
 
 ## worker-watch.sh
 
@@ -295,7 +295,7 @@ Waits on one MR or PR until a terminal condition and prints one status line to s
 Invoke:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]...
+bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>]
 ```
 
 - `remotePath` is `owner/repo` or `group/sub/repo`. The script URL-encodes the whole path once for the GitLab API. `glab` resolves the GitLab host from the git remote of the working directory, or uses its default host when run elsewhere, so run the script from the repo.
@@ -305,27 +305,29 @@ bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <p
 - `--none` ends a pipeline watch early. Once it elapses while the last read showed no check or pipeline for `<sha>`, the script exits 13 `NONE` without waiting out `--bound`. A check or pipeline in the last read keeps the wait polling to `--bound`.
 - `--interval` is the number of seconds between polling rounds and defaults to 30, with a floor of 1. The first round runs at once.
 - `--bot` names a login whose review or note counts and can repeat. With one or more `--bot` logins, only those logins count, compared with any trailing `[bot]` removed from both sides, so `coderabbitai` matches `coderabbitai[bot]`. Without `--bot`, GitHub threads and review modes count an author whose `user.type` is `Bot`. GitLab threads mode requires `--bot`, because the GitLab notes API carries no bot flag on its basic user object. GitLab review mode without `--bot` counts the in-progress marker from any author and never reads `LANDED`, so the ship runner passes its `botAuthors` as `--bot` to review mode.
+- `--review-status` names an external commit status that a GitLab pipeline watch does not wait on, and can repeat. It applies to pipeline mode only, and GitHub pipeline mode accepts and ignores it.
+- `--pipeline` names a GitLab pipeline id that the pipeline watch reads in place of the MR's head pipeline. It applies to GitLab pipeline mode only and takes a number. A pipeline whose `sha` is not `--sha` reads as no pipeline.
 - Review mode is busy while a comment carries the marker `review in progress by coderabbit.ai`: on GitHub an issue comment by a bot, and on GitLab a non-system note, from a `--bot` login when any are given. Issue comments count only in review mode.
 
 | Exit | Line | Meaning |
 |---|---|---|
-| 0 | `GREEN <sha>` | pipeline mode: the pipeline for `<sha>` is `success` on GitLab, or every check passed or was skipped on GitHub |
+| 0 | `GREEN <sha>` | pipeline mode: on GitLab the pipeline for `<sha>` is `success`, or every own job and bridge finished green and every external commit status finished too, except the names given with `--review-status`. External statuses come from the commit statuses API filtered by pipeline with `all=true`, as the latest entry per name that matches no own job or bridge. On GitHub every check passed or was skipped |
 | 0 | `LANDED <sha> <author>` | threads mode, and review mode while no comment carries the marker: on GitHub, the first bot review whose commit is `<sha>` and whose body does not say it did not review; on GitLab, a non-system note from a `--bot` login created at or after the anchor, which is the head pipeline's creation time or, without a pipeline, the commit date. A note with a `position.head_sha`, such as a diff note, counts only when that sha is the head, and a note that carries the marker never counts. In review mode on GitLab only a `--bot` login lands. |
-| 10 | `RED <sha> <names>` | pipeline mode: a job failed, was cancelled, or timed out; `<names>` is the comma-joined list of those jobs |
-| 11 | `STUCK <sha> <minutes>` | pipeline mode: for `--stuck`, at least one job exists and every job is terminal while the pipeline status is not. On GitHub the jobs are the Actions runs for `<sha>`, so a repo whose checks come only from another CI never reads as stuck. On GitLab the jobs are those outside the `external` stage, so an empty job list while the pipeline is being created never reads as stuck. |
+| 10 | `RED <sha> <names>` | pipeline mode: a job or bridge failed, was cancelled, or timed out; on GitLab a finished blocking failure among the own jobs and bridges reads RED once every own job finished, whatever an external status shows, and a finished failed unlisted external status reads RED too; a failed pipeline whose only failed status is one named with `--review-status` reads GREEN. `<names>` is the comma-joined list of those entries |
+| 11 | `STUCK <sha> <minutes>` | pipeline mode: for `--stuck`, at least one job exists and every job is terminal while the pipeline status is not. On GitHub the jobs are the Actions runs for `<sha>`, so a repo whose checks come only from another CI never reads as stuck. On GitLab the entries are the own jobs and bridges plus the unlisted external statuses, so an empty list while the pipeline is being created never reads as stuck, and an unlisted external status that still runs holds the watch. |
 | 12 | `BOUND <sha> <minutes>` | `--bound` elapsed in any mode, unless the last read showed no pipeline for `<sha>` (13) or a refusal on `<sha>` with no review in progress (16) |
 | 13 | `NONE <sha>` | pipeline mode: the last read showed no pipeline for `<sha>` when `--none` elapsed or at the bound, or the pipeline for `<sha>` is `skipped` |
 | 14 | `MOVED <sha> <newHeadSha>` | the MR or PR head is no longer `<sha>`; exits on the first round that sees it |
 | 15 | `QUIET <sha> <minutes>` | review mode: for the whole `--settle` window no comment carried the marker, no review landed, and no bot review on `<sha>` said it did not review |
 | 16 | `UNREVIEWED <sha> <author> <text>` | threads and review modes: no bot review on `<sha>` landed and one said it did not review, on GitHub a Copilot refusal review and on GitLab a listed bot's note that carries CodeRabbit's `rate limited by coderabbit.ai` marker. Threads mode exits on the round that reads a refusal from every `--bot` login, else at the bound. Review mode exits when the settle window ends, or at the bound after a round with no marker. `<author>` is the first refusing bot and `<text>` its refusal sentence: for Copilot the sentence that opens its body, with whitespace joined to single spaces, cut at the first period after `this pull request`, and for CodeRabbit the sentence that holds `has exceeded the limit for the number of commits or files that can be reviewed`. |
 | 2 | (stderr message) | usage error: missing arguments, unknown host, unknown mode, bad number, missing or bad `--sha`, bad remotePath, bad duration, bad interval, unknown option, missing option value, `--none` outside pipeline mode, or GitLab threads mode without `--bot` |
-| 3 | (stderr message) | tool error: `jq` is not on PATH, checked before any API call, or `gh` or `glab` failed five rounds in a row; the last error text goes to stderr |
+| 3 | (stderr message) | tool error: `jq` is not on PATH, checked before any API call, or `gh` or `glab` failed five rounds in a row, which includes a GitLab commit statuses reply that lacks an own job or bridge of the pipeline; the last error text goes to stderr |
 
 The script never exits 1. Codes 0 and 10 to 16 are outcomes, and codes 2 and 3 are failures of the script itself. `<minutes>` is the whole minutes elapsed: since the start for `BOUND`, since the stuck condition first held for `STUCK`, and for `QUIET` since the first round with no marker, counted again after any round that sees one.
 
 The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and the ship-flow conductor runs it as a background command with `--bound 180` to wait out a pending pipeline or review.
 
-Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (95 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (119 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
 
 ## override.sh
 
@@ -372,7 +374,7 @@ Exit codes: `0` valid, `1` contract violation(s) (each printed as `VIOLATION: ..
 
 When it runs: the `plan-guide` skill requires a passing validation after every plan-note write, before presenting a plan for approval, before starting execution, and at session closure.
 
-Tests: `bash plugins/toolkit/scripts/tests/validate-plan/run-tests.sh` (56 behavior cases over 53 fixture notes plus a direct nonexistent-path case; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/validate-plan/run-tests.sh` (59 behavior cases over 56 fixture notes plus a direct nonexistent-path case; also run by `verify.sh`).
 
 ## topic-recall.py
 
@@ -450,17 +452,18 @@ Captures the uncommitted diff of one or several repo roots into one file, so the
 Invoke:
 
 ```bash
-python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]...
+python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]... [--repo-base '<dir>=<sha>']...
 ```
 
 - `--scratch` is an absolute directory, created when missing, that receives `slice-<hash12>.diff`.
 - `--base` is `HEAD` or a 7 to 40 character lowercase hex sha, the commit each root's tracked diff starts from.
 - `--root` is the run root, an existing absolute directory. With no `--repo`, it is the one repo captured, and the capture is `git diff <base>` plus one `git diff --no-index -- /dev/null <file>` per untracked file, with `.claude/worktrees/` excluded.
 - Each `--repo` is an existing absolute directory equal to `--root` or under it, given once. With one or more, the script captures each in the order given, prefixes each diff header and each listed path with the repo's path relative to `--root`, and excludes from each repo every other `--repo` nested inside it, so a nested module is captured once.
+- Each `--repo-base '<dir>=<sha>'` gives one repo its own base in place of `--base`. The script splits it at the last `=`, `<dir>` must equal a given `--repo`, `<sha>` takes the same form as `--base`, and a dir is given once. A repo with no `--repo-base` keeps `--base`.
 
 Output: one JSON line with `diffPath`, `hash12` (the first 12 hex characters of the sha256 of the whole capture), `empty`, and `paths` (each changed and untracked path, relative to `--root`, read with `core.quotePath=false`). With `--repo`, it adds `parts`: one `{root, hash12, empty}` per repo for the bytes that repo added, so a change in one repo leaves the other parts' hashes unchanged. Exit `2` with one `slice-capture: <reason>` line on stderr for a bad argument, a failed git call, or a failed write. [context-git-tree-state-capture.md](context/context-git-tree-state-capture.md) lists the git quirks it handles.
 
-Tests: `bash plugins/toolkit/scripts/tests/slice-capture/run-tests.sh` (18 behavior cases over fixture repos: one root byte for byte as the single-repo capture, sibling and nested roots, odd file names, part hashes, and bad arguments). `bash plugins/toolkit/scripts/tests/several-repos/run-tests.sh` (18 cases) runs the execute-flow section 2b command forms, each checked verbatim against the skill, on fixture repos with no network, and ends with a five-root capture. `verify.sh` runs both.
+Tests: `bash plugins/toolkit/scripts/tests/slice-capture/run-tests.sh` (22 behavior cases over fixture repos: one root byte for byte as the single-repo capture, sibling and nested roots, per-repo bases, odd file names, part hashes, and bad arguments). `bash plugins/toolkit/scripts/tests/several-repos/run-tests.sh` (43 cases) runs the execute-flow section 2a, 2b and 11b command forms, each checked verbatim against the skill, on fixture repos with no network, and ends with a five-root capture. `verify.sh` runs both.
 
 ## vault-index.py
 

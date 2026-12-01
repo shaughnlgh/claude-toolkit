@@ -4,7 +4,7 @@ summary: A plan note whose repo set holds two or more repos runs from a session 
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-01
 ---
 
 # 0010. Plans span several repos
@@ -12,6 +12,8 @@ last_reviewed: 2026-11-10
 Date: 2026-11-10
 
 Status: Accepted
+
+Amended by [0018](0018-seat-run-covers-several-repos.md), which has the seat run cover every repo.
 
 ## Context
 
@@ -27,8 +29,8 @@ Status: Accepted
 - A nested module checkout comes from `composer reinstall --prefer-source` in the project worktree, then a switch to the module's branch, and the flow reads `.git` after the install, never its exit code. A project whose `CLAUDE.md` carries a `Module checkout path:` line gets a worktree of each module's existing checkout under the projects root instead. The flow never clones a module.
 - One runner run implements, validates and reviews every repo, and one combined capture from `slice-capture.py` feeds one panel, so a contract break across repos is one finding. Every path is relative to the run root, the deepest directory that holds every root. The shipping record keeps one hash per repo, from the capture's part hashes.
 - The ship flow's first pass takes every repo to an open PR or MR through the pipeline watch and the thread stage, and reads whether each one would merge. Its second pass merges in ship order only when every repo was ready. A project with modules stops at mr, because the owner releases each module and moves the project's constraint by hand.
-- The seat run stays single-repo. A several-repos note's steps that need the running local stack stay deferred, and the user accepts each one by hand.
+- The seat run covers every repo of a several-repos note, as [0018](0018-seat-run-covers-several-repos.md) defines.
 
 ## Consequences
 
-A several-repos run starts from the projects root, and the ship flow's note lines carry a `<repo>: ` prefix. A repo's own hooks do not run during the edits, and the flow does not verify the `Several-repos hooks:` line. When the harness refuses the first edit, the run stops at `edit:check`. The classifier judges every later write again, so a later refusal blocks the run at that stage, and a journal resume continues it once the refusal is settled ([0011](0011-execute-flow-caps-runs-per-plan.md)). A module install that falls back to the dist archive, and a project hook that refuses edits under a module path, each stop the run by name. The second pass merges one repo at a time, so when a later merge fails, an earlier repo stays merged, and the report names the Revert action on its PR or MR, because an automatic revert would push to a default branch with no review. A repo whose pipeline needs an earlier repo merged first goes red in the first pass, so nothing merges and the owner merges that pair by hand. No seat run covers such a note, so the user runs its stack steps and records each one as accepted. The several-repos path is proven by the several-repos and slice-capture fixture suites and the runner suites, and has not yet run live in a session.
+A several-repos run starts from the projects root, and the ship flow's note lines carry a `<repo>: ` prefix. A repo's own hooks do not run during the edits, and the flow does not verify the `Several-repos hooks:` line. When the harness refuses the first edit, the run stops at `edit:check`. The classifier judges every later write again, so a later refusal blocks the run at that stage, and a journal resume continues it once the refusal is settled ([0011](0011-execute-flow-caps-runs-per-plan.md)). A module install that falls back to the dist archive, and a project hook that refuses edits under a module path, each stop the run by name. The second pass merges one repo at a time, so when a later merge fails, an earlier repo stays merged, and the report names the Revert action on its PR or MR, because an automatic revert would push to a default branch with no review. A repo whose pipeline needs an earlier repo merged first goes red in the first pass, so nothing merges and the owner merges that pair by hand. The seat run covers such a note through each repo's plan branch and each module's plan commit ([0018](0018-seat-run-covers-several-repos.md)). The several-repos path is proven by the several-repos and slice-capture fixture suites and the runner suites, and has not yet run live in a session.

@@ -3,6 +3,10 @@
 
 ## Glossary
 
+### Base branch
+
+The branch a repo's work starts from and its MR targets, named by the repo's `Base branch:` line or a plan's override, which may differ from the host's default branch.
+
 ### Brief
 
 The verbatim planning input: the user's words plus any ticket content, captured exactly and never paraphrased. Every piece of new work enters the planning workflow as a brief, whatever its source.
@@ -10,6 +14,10 @@ The verbatim planning input: the user's words plus any ticket content, captured 
 ### Ceiling
 
 The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally. `merge` also runs the ship runner's cleanup after the merge, which removes the plan's worktree, returns the main checkout to the default branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
+
+### Draft MR
+
+An MR or PR the ship flow opens as a draft when the plan asks for one, marks ready once the pipeline is green, and assigns to its reviewer once the bot threads are settled. See [ADR 0019](decisions/0019-draft-mr-opens-at-first-push.md).
 
 ### Flow
 
@@ -51,13 +59,17 @@ The `remember-guard.sh` Stop hook. It warns the user when a reply has a line tha
 
 The once-per-slice step that routes the durable facts a slice surfaced. One `implementer` stages shareable facts about the repo as proposed `docs/context/` content behind the conductor's consent gate, and folds every other fact into vault topic notes. `red-team` step 7b or the execute flow runs it after the doc pass, or `plan-guide` Session Closure runs it if neither has. A `Remember:` line records that it ran. A `Remember pass owed:` line with no `Remember:` line after it records that the execute flow could not finish the pass and a later session's Session Closure owes it. The Doc Update Pass keeps existing docs accurate about what changed. The remember pass records what the slice learned.
 
+### Reviewed by user
+
+A `Reviewed by user: <sha>` plan note line naming a commit the user read, which the ship flow's merge check accepts as part of the shipping record. Only the user writes it, or the lead on the user's typed word.
+
 ### Seat queue
 
 The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. When that session is the waiting run's own lead and the only live session with the lead's name, the run starts no watcher and stops at once with `LEAD`, and tells the lead to run the seat run itself or to move into a linked worktree. Otherwise the run waits for it as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
 
 ### Seat run
 
-Section 11 of the `execute-flow` skill. It runs the Validation Steps that a worktree run deferred, against the running local stack, from a session in the main checkout, which a session inside the plan's worktree reaches by waiting in the seat queue for its turn and then leaving it with ExitWorktree keep. It checks the committed plan branch out in a free and clean main checkout, runs the steps through the execute runner's fix round, panel, and cold read with the worktree run's baseline, commits its own fixes under `mr` or `merge`, and restores the branch the main checkout was on. A pass records `Seat run passed:` with the plan branch tip, which lifts the ship flow's cap at `mr`. An `[e2e]` step is a Validation Step that carries `[e2e]` directly after its number, which marks it as needing the running local stack. A worktree run defers it, and the `e2e` run option and the seat run read the same marker.
+Section 11 of the `execute-flow` skill. It runs the Validation Steps that a worktree run deferred, against the running local stack, from a session in the main checkout, which a session inside the plan's worktree reaches by waiting in the seat queue for its turn and then leaving it with ExitWorktree keep. It checks the committed plan branch out in a free and clean main checkout, runs the steps through the execute runner's fix round, panel, and cold read with the worktree run's baseline, commits its own fixes under `mr` or `merge`, and restores the branch the main checkout was on. A pass records `Seat run passed:` with the plan branch tip, which lifts the ship flow's cap at `mr`. On a several-repos note it covers every repo, after the execute flow's panel and before the merge, and points each module's installed copy at the module's plan commit. See [ADR 0018](decisions/0018-seat-run-covers-several-repos.md). An `[e2e]` step is a Validation Step that carries `[e2e]` directly after its number, which marks it as needing the running local stack. A worktree run defers it, and the `e2e` run option and the seat run read the same marker.
 
 ### Thread mode
 

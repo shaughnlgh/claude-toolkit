@@ -1,6 +1,6 @@
 export const meta = {
   name: 'execute-runner',
-  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then runs it through a baseline check, one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
+  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then runs it through a baseline check, one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, or from the diffBases entry of each repo when repos is set, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
   phases: [
     { title: 'Prep', detail: 'a verifier indexes the plan note by path, with repos one implementer per top-level root writes and removes one file as the edit check, then a verifier records the branch, the tree status and the baseline verify result' },
     { title: 'Implement', detail: 'one implementer per Implementation Step, in order' },
@@ -24,7 +24,7 @@ if (typeof a === 'string') {
 if (REPLAY && a) a = { ...REPLAY.args, scratchDir: a.scratchDir, ...(a.fixBudget != null ? { fixBudget: a.fixBudget } : {}) }
 const REQUIRED = ['planName', 'repoRoot', 'repoName', 'planPath', 'recallHits', 'scratchDir', 'pluginRoot', 'vaultRoot']
 if (!a || REQUIRED.some((k) => typeof a[k] !== 'string' || !a[k])) {
-  throw new Error('execute-runner requires args: {planName, repoRoot, repoName, planPath, recallHits, scratchDir, pluginRoot, vaultRoot, knownEvidence?, verifyCommand?, baselineFailing?, priorChangedPaths?, maxFixRounds?, fixBudget?, reviewRules?, reviewMr?, inWorktree?, models, e2e?, nits?, seatRun?, diffBase?, repos?}')
+  throw new Error('execute-runner requires args: {planName, repoRoot, repoName, planPath, recallHits, scratchDir, pluginRoot, vaultRoot, knownEvidence?, verifyCommand?, baselineFailing?, priorChangedPaths?, maxFixRounds?, fixBudget?, reviewRules?, reviewMr?, inWorktree?, models, e2e?, nits?, seatRun?, diffBase?, repos?, diffBases?, seatSync?, seatCommitRoots?}')
 }
 if (a.maxFixRounds != null && !(Number.isInteger(a.maxFixRounds) && a.maxFixRounds >= 0)) {
   throw new Error(`execute-runner maxFixRounds must be a non-negative integer, got ${JSON.stringify(a.maxFixRounds)}`)
@@ -45,7 +45,7 @@ if (a.nits != null && a.nits !== 'fix' && a.nits !== 'skip') throw new Error(`ex
 if (a.seatRun != null && typeof a.seatRun !== 'boolean') throw new Error(`execute-runner seatRun must be a boolean when given, got ${JSON.stringify(a.seatRun)}`)
 if (a.seatRun && a.inWorktree) throw new Error('execute-runner seatRun and inWorktree cannot both be true')
 if (a.seatRun && !a.baselineFailing) throw new Error('execute-runner seatRun requires baselineFailing, the failing names the worktree run recorded before the slice')
-if (a.seatRun && !(typeof a.diffBase === 'string' && SHA.test(a.diffBase))) throw new Error(`execute-runner seatRun requires diffBase, the commit sha the seat run reviews from, got ${JSON.stringify(a.diffBase)}`)
+if (a.seatRun && !a.repos && !(typeof a.diffBase === 'string' && SHA.test(a.diffBase))) throw new Error(`execute-runner seatRun requires diffBase, the commit sha the seat run reviews from, got ${JSON.stringify(a.diffBase)}`)
 if (a.diffBase != null && !a.seatRun) throw new Error('execute-runner diffBase is only valid with seatRun')
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 // A root is a normalized absolute path, so its prefix matches the one slice-capture.py derives.
@@ -63,7 +63,27 @@ if (a.repos != null) {
   }
   if (new Set(rs.map((r) => r.name)).size < rs.length || new Set(rs.map((r) => r.root)).size < rs.length) bad('entry names and roots must be unique')
 }
-if (a.repos != null && a.seatRun) throw new Error('execute-runner repos and seatRun cannot both be set, because a seat run switches one main checkout')
+const SHA40 = /^[0-9a-f]{40}$/
+if (a.diffBases != null && !(a.repos && a.seatRun)) throw new Error('execute-runner diffBases is only valid with seatRun and repos')
+if (a.repos && a.seatRun) {
+  if (a.diffBase != null) throw new Error('execute-runner diffBase cannot be set with repos and seatRun, which take diffBases')
+  const bases = a.diffBases
+  const roots = a.repos.map((r) => r.root)
+  if (!bases || typeof bases !== 'object' || Array.isArray(bases) || Object.keys(bases).length !== roots.length || !roots.every((r) => typeof bases[r] === 'string' && SHA40.test(bases[r]))) {
+    throw new Error(`execute-runner repos with seatRun requires diffBases, an object mapping every repos root to a 40 character sha, got ${JSON.stringify(bases)}`)
+  }
+}
+if (a.seatSync != null) {
+  const syncs = a.seatSync
+  const okSync = (x) => !!x && typeof x === 'object' && typeof x.dir === 'string' && ROOT.test(x.dir) && (x.dir === a.repoRoot || x.dir.startsWith(`${a.repoRoot}/`))
+    && typeof x.command === 'string' && x.command.length > 0 && x.command.length <= 500 && !/[\n\r]/.test(x.command)
+  if (!a.seatRun) throw new Error('execute-runner seatSync is only valid with seatRun')
+  if (!Array.isArray(syncs) || !syncs.every(okSync)) throw new Error(`execute-runner seatSync must list {dir, command} entries, each dir an absolute path equal to repoRoot or under it with no single quote or line break and each command one line of at most 500 characters, got ${JSON.stringify(syncs)}`)
+}
+if (a.seatCommitRoots != null) {
+  if (!(a.seatRun && a.repos)) throw new Error('execute-runner seatCommitRoots is only valid with seatRun and repos')
+  if (!isStrList(a.seatCommitRoots) || !a.seatCommitRoots.every((r) => a.repos.some((x) => x.root === r))) throw new Error(`execute-runner seatCommitRoots must list repos roots, got ${JSON.stringify(a.seatCommitRoots)}`)
+}
 const MULTI = Array.isArray(a.repos)
 const relRoot = (r) => (r.root === a.repoRoot ? '' : `${r.root.slice(a.repoRoot.length + 1)}/`)
 const PREFIXES = MULTI ? a.repos.map(relRoot).sort((x, y) => y.length - x.length) : ['']
@@ -71,7 +91,9 @@ const rootOf = (p) => PREFIXES.find((x) => p.startsWith(x))
 const underNoRoot = (list) => (list || []).filter((p) => rootOf(p) === undefined)
 const EDIT_ROOTS = MULTI ? a.repos.filter((r) => !a.repos.some((o) => o !== r && r.root.startsWith(`${o.root}/`))) : []
 const SEAT_RUN = a.seatRun === true
-const DIFF_BASE = SEAT_RUN ? a.diffBase : 'HEAD'
+const DIFF_BASE = SEAT_RUN && !MULTI ? a.diffBase : 'HEAD'
+const SEAT_SYNC = a.seatSync || []
+const COMMIT_ROOTS = (a.seatCommitRoots || []).map((root) => a.repos.find((r) => r.root === root))
 const VAULT_DIR = `${a.vaultRoot.replace(/\/+$/, '')}/`
 // vault-fs.sh takes the vault-relative path inside a single-quoted shell word and refuses any `..`.
 const PLAN_REL = a.planPath.startsWith(VAULT_DIR) ? a.planPath.slice(VAULT_DIR.length) : ''
@@ -245,7 +267,9 @@ const shotsOf = (r, n) => (shotSteps.includes(n) && r.status !== 'manual' && r.s
   ? r.screenshots.filter((p) => typeof p === 'string' && p.trim() && !/['\n\r]/.test(p)).slice(0, MAX_SHOTS) : [])
 const E2E_OUTCOME = a.e2e === 'skip' ? { status: 'manual', evidence: 'e2e: skip' } : a.inWorktree ? { status: 'deferred', evidence: 'needs the seat' } : null
 const E2E_RULE = E2E_OUTCOME && e2eSteps.length ? `End-to-end STEPs: ${e2eSteps.join(', ')}. Do not run them. Report each as ${E2E_OUTCOME.status} with ${E2E_OUTCOME.evidence} as evidence. ` : ''
-const SEAT_RUN_RULE = SEAT_RUN ? `The running local stack serves ${a.repoRoot}. Run every STEP against it${E2E_RULE ? ' apart from the end-to-end STEPs named above' : ', the end-to-end STEPs included'}, and report manual only for a step that needs a human. An end-to-end STEP is never pre-existing. ` : ''
+const SEAT_STACK = MULTI ? 'The running local stack serves the main checkouts under REPOS, and serves each module from its installed copy in the project\'s main checkout. No worker edits an installed copy, and a module fix goes to that module\'s root under REPOS. ' : `The running local stack serves ${a.repoRoot}. `
+const SEAT_RUN_RULE = SEAT_RUN ? `${SEAT_STACK}Run every STEP against it${E2E_RULE ? ' apart from the end-to-end STEPs named above' : ', the end-to-end STEPs included'}, and report manual only for a step that needs a human. An end-to-end STEP is never pre-existing. ` : ''
+const SEAT_SYNC_RULE = SEAT_RUN && SEAT_SYNC.length ? `Before the first STEP, run each of these sync commands in order, each as its own Bash call, and run them no other time:\n${SEAT_SYNC.map((x) => `cd '${x.dir}' && ${x.command}`).join('\n')}\nThey write the installed module files by design, so running them edits no file of the slice. If one exits non-zero, run no STEP and return every STEP as fail with the sync output as evidence. ` : ''
 const settleE2E = (v) => (v ? { ...v, results: v.results.map((r, i) => {
   const s = { ...r, screenshots: isStop(r) ? [] : shotsOf(r, i + 1) }
   if (!e2eSteps.includes(i + 1) || isStop(r)) return s
@@ -336,7 +360,7 @@ const HOOK_RULE = `The dangerous-commands hook refuses any command text, includi
 const COMMAND_FORM_RULE = "Run a repo command in its plain form, such as <tool> exec <service> scripts/check <paths>, never wrapped in bash -c or sh -c, because the permission checks cannot read a wrapped script. The one exception is the background launch form bash -c 'set -m; <launch> ...' for a long-running local process."
 const HOOK_WRITE_RULE = "If a file you create must hold a command the hook refuses, such as a script's recursive delete of a variable, create it with the Write tool, never through a heredoc."
 const EXTERNAL_PROMPT = 'You are CodeRabbit, Copilot, or a senior engineer on another team seeing this diff with no context. List what you would flag that a panel briefed by the author would rationalize away: naming that hides intent, a test that proves nothing, a comment that contradicts the code, a config value that belongs elsewhere, a public surface with no doc.'
-const REPO_FLAGS = (a.repos || []).map((r) => ` --repo '${r.root}'`).join('')
+const REPO_FLAGS = (a.repos || []).map((r) => ` --repo '${r.root}'${SEAT_RUN ? ` --repo-base '${r.root}=${a.diffBases[r.root]}'` : ''}`).join('')
 const CAPTURE_PROMPT = `Run exactly this command and nothing else, and change no file:
 python3 ${a.pluginRoot}/scripts/slice-capture.py --scratch '${S}' --base ${DIFF_BASE} --root '${a.repoRoot}'${REPO_FLAGS}
 It prints one JSON object. Return its diffPath, hash12, empty and paths${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths empty. Return raw structured data only. ${GIT_RULE}`
@@ -548,7 +572,7 @@ Implement YOUR STEP in ${a.repoRoot} and nothing beyond it. STEPS lists every st
 
 phase('Verify')
 const SEAT_RULE = a.inWorktree ? `${MULTI ? "This run sits in git worktrees, and the running local stack serves each repo's main checkout, not the trees under REPOS." : `This run sits in a git worktree, and the running local stack serves the main checkout, not ${a.repoRoot}.`} Do not run a STEP that needs the running local stack: the site's URL, a browser check, a request to the local stack, or anything else that the main checkout's running services serve. Report such a STEP as deferred with needs the seat as evidence, and run every other STEP. Create nothing outside ${a.repoRoot}: no container, no database clone, no media mount, no hostname. ` : ''
-const validateGroup = (label, phaseName, ns, prior) => call(`${CONTEXT}
+const validateGroup = (label, phaseName, ns, prior, sync) => call(`${CONTEXT}
 
 ${planRead(FAIL)}
 
@@ -558,13 +582,13 @@ ${blockOf(ns)}
 BASELINE VERIFY RESULT:
 ${baseline ? JSON.stringify(baseline.verify) : 'none, the baseline check did not run'}
 
-Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. status is pre-existing when a step fails only on a check that the baseline failing list already names. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file. ${GIT_RULE} Return raw structured data only.`,
+Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. status is pre-existing when a step fails only on a check that the baseline failing list already names. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
   { label, phase: phaseName, schema: VALIDATION, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
-// Groups run in written order. A stop or a short count in one group runs no later group, and a null group is recorded dead under its own label.
+// Groups run in written order. A stop or a short count in one group runs no later group, and a null group is recorded dead under its own label. Only the first group syncs, so a run syncs once.
 const runValidation = async (label, phaseName) => {
   const merged = []
   for (const [l, ns] of groupsOf(label)) {
-    const v = await validateGroup(l, phaseName, ns, merged)
+    const v = await validateGroup(l, phaseName, ns, merged, merged.length === 0)
     if (!v) {
       dead('verifier', l)
       return null
@@ -612,6 +636,12 @@ Fix only what makes these steps pass, in ${a.repoRoot}. ${RETURN_STEP}`,
     planChanges.push(`Validation fix: ${fix.result}`)
     for (const d of fix.deviations || []) planChanges.push(`Validation fix deviation: ${d}`)
     if (blockersOf('implementer', 'fix:validation', fix)) return await finish()
+    // A commit root's installed copy is switched to a commit, so an uncommitted fix there reaches the stack only through the seat run's commit.
+    const held = COMMIT_ROOTS.filter((r) => (fix.changedPaths || []).some((p) => rootOf(p) === relRoot(r)))
+    if (held.length) {
+      held.forEach((r) => halt(`The validation fix changed ${r.root}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`))
+      return await finish()
+    }
     v = await runValidation('verify:revalidation', 'Verify')
     if (!v) return await finish()
     setValidation(v, 2)
@@ -809,7 +839,10 @@ Read the section headed Doc Update Pass in ${a.pluginRoot}/skills/execution-guid
       if (stray.length) return await finish()
     }
   }
-  if (hasValidation && validation && (rounds.length || (docPass && docPass.changedPaths && docPass.changedPaths.length))) {
+  // A commit root's installed copy runs its recorded commit, so a panel fix there reaches the stack only after the seat run commits it.
+  const heldRounds = COMMIT_ROOTS.filter((r) => rounds.some((x) => (x.changedPaths || []).some((p) => rootOf(p) === relRoot(r))))
+  if (heldRounds.length) heldRounds.forEach((r) => halt(`A fix round changed ${r.root}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`))
+  else if (hasValidation && validation && (rounds.length || (docPass && docPass.changedPaths && docPass.changedPaths.length))) {
     const vf = await runValidation('verify:final', 'Doc pass')
     if (vf && readStop(vf)) halt(stopped('verify:final', readStop(vf)))
     else if (vf) {

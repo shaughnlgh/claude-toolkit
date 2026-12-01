@@ -244,6 +244,28 @@ OUT="$(PATH="$D:$PATH" DROP="$Q/1000000000-me" bash "$SQ" join "$MAIN" --self me
 reset; enter 1000000000 me seated; chmod 444 "$Q/1000000000-me"; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s1 "$MAIN")"; qe join "$MAIN" --self me; chmod 644 "$Q/1000000000-me"
 { [ "$RC" -eq 2 ] && [ "$(tail -1 "$T/e")" = "error: cannot clear the seated mark on $(cd "$Q" && pwd -P)/1000000000-me" ]; } && ok "55 a WAIT verdict that cannot clear its own seated mark exits 2 and names the entry file" || no "55 clear mark failed (rc=$RC): $(tr '\n' '|' < "$T/e")"
 
+# Two main checkouts: a session that left the first queue on a WAIT in the second blocks nobody in the first and keeps waiting in the second.
+MAIN2="$T/main2"
+git -C "$T" init -q -b trunk main2
+git -C "$MAIN2" config user.email t@t.invalid
+git -C "$MAIN2" config user.name t
+git -C "$MAIN2" config commit.gpgsign false
+git -C "$MAIN2" commit -q --allow-empty -m c1 --no-verify >/dev/null
+Q2="$MAIN2/.git/toolkit-seat-queue"
+reset; rm -rf "$Q2"
+agents "$(row "$LIVE" me "$T")" "$(row "$L2" s1 "$MAIN2")" "$(row "$L3" s3 "$T")"
+q join "$MAIN" --self me; R1=$RC
+q join "$MAIN2" --self me; R2=$RC; O2="$OUT"
+q leave "$MAIN" --self me; R3=$RC
+q join "$MAIN" --self s3; R4=$RC; O4="$OUT"
+{ [ "$R1" -eq 0 ] && [ "$R2" -eq 10 ] && [ "$O2" = "WAIT 0 1 1 0" ] && [ "$R3" -eq 0 ] && [ "$R4" -eq 0 ] && [ "$O4" = TURN ]; } \
+  && ok "56 a session that left the first queue on a WAIT in the second leaves a third session a TURN in the first" || no "56 two queues ($R1 $R2 '$O2' $R3 $R4 '$O4')"
+
+stub agents.1.json "$(row "$LIVE" me "$T")" "$(row "$L2" s1 "$MAIN2")" "$(row "$L3" s3 "$T")"
+stub agents.last.json "$(row "$LIVE" me "$T")" "$(row "$L3" s3 "$T")"
+qs wait "$MAIN2" --self me --interval 1 --bound 30s
+{ [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "57 the session's wait on the second queue prints no LEFT and ends in TURN once the holder leaves" || no "57 wait on the second queue (rc=$RC): $OUT"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

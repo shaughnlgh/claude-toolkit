@@ -23,6 +23,9 @@ tests: required
 e2e: skip
 tag_merge: true
 thread_mode: automatic
+draft_mr: true
+base_branch: develop
+mr_reviewer: bob
 modules:
 repos:
 sessions:

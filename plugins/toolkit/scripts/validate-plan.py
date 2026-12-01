@@ -65,6 +65,7 @@ RUN_OPTION_VALUES = {
     "e2e": {"required", "skip"},
     "tag_merge": {"true", "false"},
     "thread_mode": {"manual", "automatic"},
+    "draft_mr": {"true", "false"},
 }
 MODEL_KEYS = ("worker_model", "verifier_model")
 # Mirrors the model value regex in scripts/resolve-models.sh.
@@ -75,7 +76,12 @@ RUN_OPTION_KEYS = list(RUN_OPTION_VALUES) + list(MODEL_KEYS) + ["verifier_effort
 # Keys whose structure the validator actually checks. Anything else is unknown
 # metadata (another tool that writes plan notes may add e.g. worklogs, tracking, mockups): its indented
 # block is consumed opaquely and tolerated, however it is shaped.
-VALIDATED_KEYS = set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS)
+# Per-plan overrides of the repo's `Base branch:` and `MR reviewer:` lines (plan-guide SKILL.md, Repo overrides).
+REPO_OVERRIDE_RES = {
+    "base_branch": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$"),
+    "mr_reviewer": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$"),
+}
+VALIDATED_KEYS = set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS) | set(REPO_OVERRIDE_RES)
 
 
 def die(msg):
@@ -226,6 +232,12 @@ def check_run_options(fm, violations):
                 violations.append(f"session_effort: must be one of {', '.join(sorted(SESSION_EFFORTS))}, got {v!r}")
         elif v not in EFFORTS:
             violations.append(f"verifier_effort: must be blank or one of {', '.join(sorted(EFFORTS))}, got {v!r}")
+    for key, pattern in REPO_OVERRIDE_RES.items():
+        v = fm.get(key, "")
+        if v == "":
+            continue
+        if not isinstance(v, str) or not pattern.match(v) or ".." in v:
+            violations.append(f"{key}: must match {pattern.pattern} with no '..', got {v!r}")
 
 
 def main():
