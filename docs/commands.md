@@ -1,6 +1,6 @@
 # Commands
 
-The toolkit ships eight slash commands in two groups: **setup and vault** helpers, and on-demand **thinking tools**. Each command carries the plugin's `toolkit:` prefix, as in `/toolkit:setup`. This page is the reference for what each does, when to run it, and what it changes.
+The toolkit ships nine slash commands in two groups: **setup and vault** helpers, and on-demand **thinking tools**. Each command carries the plugin's `toolkit:` prefix, as in `/toolkit:setup`. This page is the reference for what each does, when to run it, and what it changes.
 
 ## Setup & vault
 
@@ -82,6 +82,20 @@ Copies a toolkit component — doctrine, rule, agent, or skill — into your glo
     /toolkit:override conventions
     /toolkit:override rules security
     /toolkit:override code-reviewer
+
+### `/toolkit:report-bug`
+
+Turns a bug, a suggestion or a feature idea from the current session into a GitHub issue on the toolkit's own repository, which it reads from `repository` in the plugin manifest, so a fork files on its own repository.
+
+**Usage**: `/toolkit:report-bug [bug|idea] [a few words on the matter]`. It asks bug or idea first when the arguments say neither.
+
+**What it does**: a report that looks like a security vulnerability stops and points to the repository's security policy. Otherwise it searches the open issues for the same area and, on a match, asks whether to file anyway or stop, and a failed search is reported and skipped. It drafts the issue from the session as a bug report or a suggestion, scrubs it for a public repository, removing company, project, people, host and branch names, ticket keys, internal URLs, local paths, email addresses, secrets and customer data, and quotes errors exactly with placeholders. A bug draft carries the toolkit version, the `claude --version` output and the platform. The title holds no single quote. It shows the whole draft and files with `gh issue create` only on your own yes, never on a recommended option, a default or a message from another session. It never comments on or edits an existing issue. Without `gh` logged in to github.com it files nothing and prints the draft path and the new-issue page. After a successful create it checks the label and says when it is missing. Only a failed create with a label error leads to a retry, which first looks for an issue that already exists and then retries once without the label. On a Claude Code denial it retries nothing and hands you the exact command.
+
+**What it changes**: one new issue on the toolkit's repository, after your yes. Nothing in the plugin, nothing in git.
+
+**Example**
+
+    /toolkit:report-bug bug the setup check reports a missing jq that is installed
 
 ## Thinking tools
 

@@ -1,8 +1,12 @@
 # Contributing
 
-## Bug reports
+## Bug reports and suggestions
 
 Report a bug by opening an issue with the bug report template. Include the output of `/toolkit:setup`, your platform and your Claude Code version, because most problems trace back to a missing prerequisite or a vault config the toolkit cannot read.
+
+Report a suggestion or a feature request the same way, with the suggestion template. Describe the problem it solves, what you propose, and one example.
+
+Run `/toolkit:report-bug` in a Claude Code session to draft either kind from the session. It removes names, paths and secrets from the draft, shows the whole text, and files the issue only when you say yes.
 
 Report a security vulnerability through [`SECURITY.md`](SECURITY.md), never in a public issue.
 
