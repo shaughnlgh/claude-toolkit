@@ -8,7 +8,7 @@ description: >-
   a verbatim brief in conversation: metadata, full description, comments, and issue
   links, never paraphrased. Creates a ticket only on the user's yes to a draft it was
   shown, never transitions, comments on, or edits a ticket, and never writes vault or
-  repo files. Do not fire for GitLab issues or MRs (glab handles those) or when the user
+  repo files. Do not fire for GitLab issues or MRs (glab handles those), GitHub issues (gh handles those) or when the user
   has already pasted the ticket body.
 ---
 

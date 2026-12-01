@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Slash commands - claude-toolkit</title>
-<meta name="description" content="The 8 slash commands claude-toolkit ships, how to run each and what it changes.">
+<meta name="description" content="The 9 slash commands claude-toolkit ships, how to run each and what it changes.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,10 +32,10 @@
 <div class="wrap">
 <p class="crumbs"><a href="index.html">Home</a> / Reference / Commands</p>
 <h1>Slash commands</h1>
-<p class="lead">The toolkit ships 8 slash commands in two groups: setup and vault helpers, and thinking tools you run on demand. You type a command in a Claude Code session, with or without arguments. Each command carries the plugin's <code>toolkit:</code> prefix, as in <code>/toolkit:setup</code>.</p>
+<p class="lead">The toolkit ships 9 slash commands in two groups: setup and vault helpers, and thinking tools you run on demand. You type a command in a Claude Code session, with or without arguments. Each command carries the plugin's <code>toolkit:</code> prefix, as in <code>/toolkit:setup</code>.</p>
 <nav aria-label="On this page">
 <ul class="jump">
-<li><a href="#setup-vault">Setup and vault <span class="jump__n">4</span></a></li>
+<li><a href="#setup-vault">Setup and vault <span class="jump__n">5</span></a></li>
 <li><a href="#thinking">Thinking tools <span class="jump__n">4</span></a></li>
 </ul>
 </nav>
@@ -45,9 +45,9 @@
 <section class="section" id="setup-vault">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">4 commands</p>
+<p class="eyebrow">5 commands</p>
 <h2>Setup and vault</h2>
-<p class="section-note">Machine setup, topic notes in the vault, and your own copies of toolkit components.</p>
+<p class="section-note">Machine setup, topic notes in the vault, your own copies of toolkit components, and reports to the toolkit's repository.</p>
 </div>
 <dl class="ref">
 <div id="setup">
@@ -86,6 +86,15 @@
 <p class="ref__example">/toolkit:override rules security</p>
 <p class="ref__example">/toolkit:override code-reviewer</p>
 <p class="ref__line"><a class="text-link" href="overrides.html">How overrides work</a></p>
+</dd>
+</div>
+<div id="report-bug">
+<dt><code>/toolkit:report-bug</code></dt>
+<dd>
+<p>Turns a bug, a suggestion or a feature idea from your session into a GitHub issue on the toolkit's own repository. A report that looks like a security vulnerability stops and points to private reporting. Otherwise it searches the open issues for the same area, drafts the issue with a bug or suggestion layout, removes names, paths, ticket keys and secrets for a public repo, and shows the whole draft. It files only when you say yes. Without <code>gh</code> logged in to github.com it still drafts and prints the draft for you to paste. It says when the label did not land, and hands you the command when Claude Code denies the create.</p>
+<p class="ref__line"><span class="step-label">Run</span><code>/toolkit:report-bug [bug|idea] [a few words]</code>, when the toolkit misbehaves or you want it to do more. It asks bug or idea when you give neither.</p>
+<p class="ref__line"><span class="step-label">Changes</span>One new issue on the toolkit's repository, after your yes. Nothing in the plugin, nothing in git.</p>
+<p class="ref__example">/toolkit:report-bug bug the setup check reports a missing jq that is installed</p>
 </dd>
 </div>
 </dl>

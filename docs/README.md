@@ -8,7 +8,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`skills.md`](skills.md): the skills, what each does and when it fires.
 - [`brief-template.md`](brief-template.md): the shape of the brief that opens a piece of work.
 - [`agents.md`](agents.md): the 14 worker agents and the conductor and leaf-worker model.
-- [`commands.md`](commands.md): the eight slash commands, among them `/toolkit:setup`, `/toolkit:topic`, `/toolkit:override` and the thinking tools.
+- [`commands.md`](commands.md): the nine slash commands, among them `/toolkit:setup`, `/toolkit:topic`, `/toolkit:override`, `/toolkit:report-bug` and the thinking tools.
 - [`hooks.md`](hooks.md): the thirteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
 - [`rules.md`](rules.md): the write-time rules injected into every session and every worker.
 - [`scripts.md`](scripts.md): the shipped scripts and their guardrails.
@@ -53,6 +53,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 
 - [`context-execute-flow-adjudication.md`](context/context-execute-flow-adjudication.md): Execute flow adjudication.
 - [`context-git-tree-state-capture.md`](context/context-git-tree-state-capture.md): Git tree state capture.
+- [`context-github-issue-commands.md`](context/context-github-issue-commands.md): GitHub issue commands.
 - [`context-macos-script-portability.md`](context/context-macos-script-portability.md): macOS script portability.
 - [`context-model-routing.md`](context/context-model-routing.md): Model routing.
 - [`context-plan-note-section-checks.md`](context/context-plan-note-section-checks.md): Plan note section checks.
