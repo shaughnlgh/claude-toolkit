@@ -97,3 +97,4 @@ The `review-mr` workflow scores each finding, verifies it in batches, and routes
 ## Source
 
 - The tags, the verification of each finding, the no-repeats rule, the loop cap, and the four outcome words follow the post Solving code review at Anthropic on the Claude blog, and the cut at 80 follows the README of the `code-review` plugin in the `anthropics/claude-code` repo. That cut applies to a reviewer whose prompt does not say a scorer follows, which includes the execute runner's cold read.
+- `REVIEW.md` follows the Code Review customization page of the Claude Code docs: a freeform file at the repo root that the finding and verifying agents read beside their own guidance, taken from the default branch and never from the change under review. The `## High-risk paths` section, which the execute runner parses, is the toolkit's own addition.
