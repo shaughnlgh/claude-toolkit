@@ -196,7 +196,7 @@ if [ -n "$vp_ceil" ] && [ "$vp_ceil" = "$sr_ceil" ] && [ "$vp_ceil" = "$ss_ceil"
 else
   no "ceiling set drift -> validate-plan.py: [${vp_ceil:-<missing>}] ship-runner.js: [${sr_ceil:-<missing>}] session-start.sh: [${ss_ceil:-<missing>}]"
 fi
-# The CI path lists are extracted from CI_CONFIG and ship-flow sections 3 and 6, except .github/, which section 3 must name as .github/workflows.
+# The CI path lists are extracted from CI_CONFIG and ship-flow sections 3 and 6, except .github/, which section 3 must name as .github/workflows. The review-threads skill must name each CI_CONFIG path in backticks.
 sf_md="$P/skills/ship-flow/SKILL.md"
 ci_sr="$(sed -nE "s/^const CI_CONFIG = \[(.*)\]$/\1/p" "$P/workflows/ship-runner.js" | tr -d "' " | tr ',' '\n' | sort | tr '\n' ' ')"
 ci_s6="$(sed -nE 's/.*the protected paths: CI configuration \(([^)]*)\).*/\1/p' "$sf_md" | tr -d '` ' | tr ',' '\n' | sort | tr '\n' ' ')"
@@ -207,10 +207,12 @@ for c in $ci_sr; do
   [ "$c" = ".github/" ] && continue
   [[ " $ci_s3" == *" ${c%/} "* ]] || ci_miss="${ci_miss} ${c%/}"
 done
-if [ -n "$ci_sr" ] && [ "$ci_sr" = "$ci_s6" ] && [ -n "$ci_s3" ] && [ -z "$ci_miss" ] && [[ "$sf_s3" == *'.github/workflows'* ]]; then
-  ok "ship-flow section 6 lists CI_CONFIG, and section 3 names .github/workflows and every other CI_CONFIG path"
+rtci_miss=""
+for c in $ci_sr; do grep -qF "\`$c\`" "$P/skills/review-threads/SKILL.md" || rtci_miss="${rtci_miss} ${c}"; done
+if [ -n "$ci_sr" ] && [ "$ci_sr" = "$ci_s6" ] && [ -n "$ci_s3" ] && [ -z "$ci_miss" ] && [ -z "$rtci_miss" ] && [[ "$sf_s3" == *'.github/workflows'* ]]; then
+  ok "ship-flow section 6 lists CI_CONFIG, section 3 names .github/workflows and every other CI_CONFIG path, and review-threads names each CI_CONFIG path"
 else
-  no "CI path drift -> ship-runner.js CI_CONFIG: [${ci_sr:-<missing>}] ship-flow section 6: [${ci_s6:-<missing>}] ship-flow section 3: [${ci_s3:-<missing>}]"
+  no "CI path drift -> ship-runner.js CI_CONFIG: [${ci_sr:-<missing>}] ship-flow section 6: [${ci_s6:-<missing>}] ship-flow section 3: [${ci_s3:-<missing>}] review-threads missing:${rtci_miss:- none}"
 fi
 nm_sr="$(sed -nE 's/^const NONE_MINUTES = ([0-9]+)$/\1/p' "$P/workflows/ship-runner.js")"
 nm_7b="$(sed -n '/^## 7b\. /,/^## 8\. /p' "$sf_md" | grep -oE -- '--none [0-9]+' | cut -d' ' -f2 | sort -u | tr '\n' ' ')"
@@ -281,6 +283,8 @@ PY
 then ok "run-checkpoint.py's WRITER matches every execute-runner implementer label that edits the tree"; else no "an execute-runner implementer label other than remember:pass is missing from run-checkpoint.py's WRITER"; fi
 if grep -qF "capture('diff:blocked'" "$P/workflows/execute-runner.js" && grep -qF 's["label"] == "diff:blocked"' "$P/scripts/run-checkpoint.py" && grep -qF "lastLabel = 'review'" "$P/workflows/execute-runner.js" && grep -qF 'label == "review"' "$P/scripts/run-checkpoint.py"; then ok "run-checkpoint.py reads the diff:blocked and review labels execute-runner.js writes"; else no "the diff:blocked or review resume label differs between execute-runner.js and run-checkpoint.py"; fi
 if grep -qF 'a.nits' "$P/workflows/execute-runner.js" && grep -qF 'a.nits' "$P/workflows/ship-runner.js" && grep -qF '`nits`: the section 2 `nits` value' "$P/skills/execute-flow/SKILL.md" && grep -qF '`nits`: the note' "$P/skills/ship-flow/SKILL.md"; then ok "both runners take and both flows pass the nits run option"; else no "nits run option missing from a runner or a flow's args"; fi
+sweep_missing=""; for f in workflows/execute-runner.js workflows/ship-runner.js skills/red-team/SKILL.md skills/review-threads/SKILL.md; do grep -qF 'every instance of that class' "$P/$f" || sweep_missing="$sweep_missing $f"; done
+if [ -z "$sweep_missing" ]; then ok "the execute runner, the ship runner, red-team and review-threads carry the class sweep sentence"; else no "the class sweep sentence is missing from$sweep_missing"; fi
 if grep -qF 'a.noCiConfig' "$P/workflows/ship-runner.js" && grep -qF '`noCiConfig`: the section 3' "$P/skills/ship-flow/SKILL.md"; then ok "ship-runner takes and ship-flow passes noCiConfig"; else no "noCiConfig missing from ship-runner.js or the ship-flow args"; fi
 if grep -qF 'toolkit-review-bots.json' "$P/commands/setup.md" && grep -qF 'toolkit-review-bots.json' "$P/skills/ship-flow/SKILL.md"; then ok "setup writes and ship-flow reads the review bot logins file"; else no "review bot logins file missing from setup or ship-flow"; fi
 if grep -qE '^### Ticket$' "$P/skills/plan-guide/SKILL.md" && grep -qF 'On the plan-guide route the set also carries the ticket question' "$P/skills/crawl/SKILL.md" && sed -n '/^## 4\./,/^## Boundary$/p' "$P/skills/crawl/SKILL.md" | grep -qF '`ticket`' && grep -qF 'ticket_work:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'ticket_work:' "$P/skills/testing-gate/SKILL.md" && grep -qF 'ticket_work:' "$P/doctrine/git-safety.md" && grep -qF 'after the type prefix' "$P/skills/plan-flow/SKILL.md" && sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md" | grep -qF 'ask the ticket question in its own AskUserQuestion call' && sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md" | grep -qF 'run the create procedure in that subsection before deriving `planName`'; then ok "plan-guide defines the ticket question and its work-scoped cache lines, crawl asks it and writes it to the scaffold, testing-gate and git-safety honor the cache lines, and plan-flow asks it in section 4 and puts the ticket in the branch"; else no "ticket question, crawl ask or scaffold ticket write, ticket_work line, plan-flow section 4 ask or branch ticket insertion missing"; fi
@@ -747,7 +751,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 452
+  suite_ok "ship-runner control-flow suite" "$out" 494
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
