@@ -106,6 +106,14 @@ lost() {  # $1 case. Prints each thing that rm took and must not have.
   esac
 }
 
+regular_tracked_file() {  # $1 worktree. Prints the first tracked path that is a regular file and not a symlink.
+  local p
+  while IFS= read -r -d '' p; do
+    if [ -f "$1/$p" ] && [ ! -L "$1/$p" ]; then printf '%s' "$p"; return 0; fi
+  done < <(git -C "$1" ls-files -z)
+  return 1
+}
+
 stop_case() { printf 'STOP %s %s\n' "$1" "$2"; STOPPED=1; }
 
 run_case() {  # $1 case: a-clean, b-dirty or e-unpushed
@@ -126,7 +134,7 @@ run_case() {  # $1 case: a-clean, b-dirty or e-unpushed
   wait_idle "$ID" || { claude stop "$ID" >/dev/null 2>&1; stop_case "$c" "session $ID never read idle in 180 s, nothing lost"; return; }
   case $c in
     b-dirty)
-      TRK=$(git -C "$WT" ls-files | head -1)
+      TRK=$(regular_tracked_file "$WT") || { claude stop "$ID" >/dev/null 2>&1; die "no tracked regular file, not a symlink, in $WT to modify for $c"; }
       printf 'rm-probe-changed\n' >> "$WT/$TRK"; printf 'x\n' > "$WT/untracked.txt" ;;
     e-unpushed)
       git -C "$WT" -c user.email=probe@example.invalid -c user.name=probe -c commit.gpgsign=false \
