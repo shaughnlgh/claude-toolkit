@@ -6,4 +6,4 @@ Run options recorded for this task: {{run_options}}. The ceiling {{ceiling}} is 
 Questions: ask the user only through AskUserQuestion, and only a grill question or a confirmation that must be the user's own, such as a ticket create confirmation. Send every other question to the lead by message. Never ask in plain text.
 Vault: read and write the plan note and the vault notes your flows name at their vault paths, which sit outside your working directory, and move a vault note only with bash {{plugin_root}}/scripts/vault-fs.sh, as plan-guide defines.
 Report: when each flow finishes or stops, report to the lead by message in the shape that flow defines, else in three lines: "{{key}}: <summary>", "Plan note: <path or none>", "Next: <next step>". When a send fails, run bash {{plugin_root}}/scripts/worker-watch.sh name {{lead_session_id}} as its own call and send again to the name it prints.
-Stop point: after your report, wait for the lead's message.
+Stop point: after your report, wait for the lead's message. The lead removes this session with `claude rm` once it accepts your report.

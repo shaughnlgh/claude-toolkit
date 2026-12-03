@@ -320,9 +320,9 @@ pf4="$(sed -n '/^## 4\. Launch$/,/^## 5\. Write the plan note$/p' "$P/skills/pla
 if [[ "$c4" == *'run the plan flow'* ]] && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && grep -qF 'run the plan flow' "$P/doctrine/workflow-routing.md"; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
 if grep -qF 'send <own name> the message' "$P/skills/execute-flow/SKILL.md" && grep -qF '`<own name>` is this session' "$P/skills/execute-flow/SKILL.md" && grep -qF 'the name the first prompt gives this worker' "$P/skills/execute-flow/SKILL.md" && grep -qF 'without the bracketed short id after the name' "$P/skills/execute-flow/SKILL.md" && grep -qF 'send <own name> the message' "$P/skills/ship-flow/SKILL.md" && grep -qF '`<own name>` is the name execute-flow section 10 defines' "$P/skills/ship-flow/SKILL.md"; then ok "execute-flow and ship-flow reports name the worker session's own name as the continue recipient"; else no "dispatch recipient in the execute-flow or ship-flow Next line is not the reporting session's own name"; fi
 if [[ "$pa_sec" == *'Start worker-execute-<key> to build it?'* ]] && [[ "$pa_sec" == *'`start the worker` or `yes`'* ]] && [[ "$pa_sec" == *'The ceiling you picked is your permission'* ]] && [[ "$pa_sec" != *'~200k token nudge'* ]] && grep -qF 'types yes to the run-here form' "$P/skills/execute-flow/SKILL.md" && grep -qF 'bare `yes` in the run-here form' "$P/doctrine/workflow-routing.md" && grep -qF 'in the worker form `yes` starts a worker session' "$P/skills/execute-flow/SKILL.md"; then ok "the worker form puts yes on the recommended worker line and states the ceiling as the user's permission, and execute-flow and workflow-routing take a bare yes as the ask only in the run-here form"; else no "worker form of the post-approval question, its ceiling permission line, or the run-here qualifier on a bare yes missing from plan-guide, execute-flow or workflow-routing, or the token nudge remains"; fi
-if grep -qF 'SendMessage' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Deferred to the seat: ' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Left the worktree with keep' "$P/skills/execute-flow/SKILL.md" && grep -qF 'execute-flow section 10' "$P/doctrine/orchestration.md"; then ok "execute-flow reports to a named lead session in the shape orchestration names, then leaves its worktree with keep"; else no "lead report or its ExitWorktree keep step missing from execute-flow or orchestration"; fi
+if grep -qF 'SendMessage' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Deferred to the seat: ' "$P/skills/execute-flow/SKILL.md" && grep -qF 'call no ExitWorktree after the report' "$P/skills/execute-flow/SKILL.md" && grep -qF 'execute-flow section 10' "$P/doctrine/orchestration.md"; then ok "execute-flow reports to a named lead session in the shape orchestration names, then calls no ExitWorktree"; else no "lead report or its no-ExitWorktree step missing from execute-flow or orchestration"; fi
 p10="$(grep -F '`<next step>` is' "$P/skills/execute-flow/SKILL.md")"
-if [[ "$p10" == *'begins `stop <own name>` and `pwd -P` sits under'* ]] && [[ "$p10" == *'stay in the worktree'* ]]; then ok "a worker session leaves its worktree after a lead report only when the report tells the lead to stop it"; else no "execute-flow section 10 leaves the worktree after a continue or rerun report"; fi
+if [[ "$p10" == *'remove <own name> with claude stop and claude rm'* ]] && [[ "$p10" != *'never claude rm'* ]]; then ok "a worker session's report tells the lead to remove it with claude stop and claude rm"; else no "execute-flow section 10 lacks the remove with claude stop and claude rm line or still holds never claude rm"; fi
 sr_step1="$(sed -n '/^## 11\. Seat run$/,$p' "$P/skills/execute-flow/SKILL.md" | grep -F '1. Seat check and location')"
 if [[ "$sr_step1" == *'seat-queue.sh join'* ]] && [[ "$sr_step1" == *'call ExitWorktree with `action` set to `keep`'* ]] && [[ "$sr_step1" == *'before any ExitWorktree call'* ]]; then ok "the seat run joins the seat queue and leaves the worktree with ExitWorktree keep only on its turn"; else no "seat run step 1 does not join the seat queue or leave the worktree with ExitWorktree keep on its turn"; fi
 sr_rel="$(sed -n '/^## 11\. Seat run$/,$p' "$P/skills/execute-flow/SKILL.md" | grep -F -- '- The release.')"
@@ -336,14 +336,14 @@ if [[ "$occ_rule" == *'A held seat, exit 10, does not stop this check'* ]] && [[
 if [[ "$pa_sec" == *'When this session runs in a linked worktree, it does not hold the seat'* ]] && [[ "$pa_sec" == *'seat queue'* ]]; then ok "plan-guide states where a linked-worktree lead's worker session runs and that the seat run waits in the seat queue"; else no "plan-guide After approval lost the linked-worktree lead bullet or the seat queue wait"; fi
 sr_sec="$(sed -n '/^## 11\. Seat run$/,$p' "$P/skills/execute-flow/SKILL.md")"
 if [[ "$sr_sec" == *'seat-queue.sh wait'* ]] && [[ "$sr_sec" == *'seat-queue.sh leave'* ]] && [[ "$sr_sec" == *'seat-run-<planName>.return'* ]] && [[ "$sr_sec" == *'seated entry'* ]] && [[ "$sr_sec" == *'unqueued:'* ]] && [[ "$sr_sec" != *'TODO(seat-run): wait'* ]]; then ok "the seat run waits in the seat queue, names unqueued holders, holds a seated entry, and returns to the worktree it left"; else no "seat run queue wait, unqueued naming, seated entry, leave, or worktree return missing from execute-flow section 11"; fi
-if [[ "$sr_sec" == *'<lead flag>'* ]] && [[ "$sr_sec" == *'LEAD'* ]] && [[ "$sr_sec" == *'starts no watcher'* ]] && [[ "$sr_sec" == *'runs the seat run itself'* ]] && grep -qF 'starts no watcher' "$P/doctrine/orchestration.md" && grep -qF 'starts no watcher' "$P/skills/plan-guide/SKILL.md"; then ok "the seat run starts no watcher and stops when its lead holds the main checkout, and doctrine and plan-guide say so"; else no "the lead stop is missing from execute-flow section 11, orchestration.md or plan-guide"; fi
+if [[ "$sr_sec" == *'<lead flag>'* ]] && [[ "$sr_sec" == *'LEAD'* ]] && [[ "$sr_sec" == *'starts no watcher'* ]] && [[ "$sr_sec" == *'moves into its own worktree'* ]] && grep -qF 'starts no watcher' "$P/doctrine/orchestration.md" && grep -qF 'starts no watcher' "$P/skills/plan-guide/SKILL.md" && grep -qF 'starts a seat worker in the main checkout' "$P/doctrine/orchestration.md" && grep -qF 'starts a seat worker in the main checkout' "$P/skills/plan-guide/SKILL.md"; then ok "the seat run stops with LEAD while its lead holds the main checkout, and the lead moves into its own worktree and starts a seat worker in the main checkout"; else no "the lead stop is missing from execute-flow section 11, orchestration.md or plan-guide"; fi
 or_miss=""
-for t in 'claude stop' '--hold' 'NOSTART' 'second exit 3 in a row' "the user's permission, given in advance" 'templates/worker-<type>.md'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" || or_miss="${or_miss} '${t}'"; done
+for t in 'claude stop' 'claude rm' 'owns-worktree:no' '--discard-unpushed' 'never removes a worker before the cleanup' 'accepted only once the user approves the plan or drops it' '--hold' 'NOSTART' 'second exit 3 in a row' "the user's permission, given in advance" 'templates/worker-<type>.md'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" || or_miss="${or_miss} '${t}'"; done
 for t in 'MAX_WORKING' 'Stop <name> now?'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" && or_miss="${or_miss} still holds '${t}'"; done
-[ -z "$or_miss" ] && ok "orchestration stops worker sessions with claude stop, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
-for w in plan execute ship investigate; do
+[ -z "$or_miss" ] && ok "orchestration removes accepted worker sessions with claude stop and claude rm, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
+for w in plan execute ship investigate chain; do
   tp_miss=""
-  tp_terms=('{{worker_name}}' '{{lead_name}}' '{{lead_session_id}}' '{{plan_note}}' '{{task}}' '{{run_options}}' '{{ceiling}}' "is the user's permission, given in advance through the run options" 'make no other commit, push or pull request when you finish' 'AskUserQuestion' 'Stop point:')
+  tp_terms=('{{worker_name}}' '{{lead_name}}' '{{lead_session_id}}' '{{plan_note}}' '{{task}}' '{{run_options}}' '{{ceiling}}' "is the user's permission, given in advance through the run options" 'make no other commit, push or pull request when you finish' 'AskUserQuestion' 'Stop point:' 'claude rm')
   [ "$w" = execute ] && tp_terms+=('run the ship flow')
   for t in "${tp_terms[@]}"; do grep -qF -- "$t" "$P/templates/worker-$w.md" 2>/dev/null || tp_miss="${tp_miss} '${t}'"; done
   [ -z "$tp_miss" ] && ok "templates/worker-$w.md carries every placeholder, the ceiling as the user's permission, the git sentence, the question routing and the stop point" || no "templates/worker-$w.md missing:${tp_miss}"
@@ -351,13 +351,23 @@ done
 if grep -qF 'templates/worker-' "$P/scripts/worker-spawn.sh" && grep -qF 'unfilled placeholder' "$P/scripts/worker-spawn.sh" && ! grep -qF 'MAX_WORKING' "$P/scripts/worker-spawn.sh"; then ok "worker-spawn.sh fills the plugin's templates, refuses an unfilled placeholder, and sets no worker cap"; else no "worker-spawn.sh lacks the template fill or the unfilled placeholder refusal, or holds MAX_WORKING"; fi
 pg_ro="$(sed -n '/^## Run options$/,/^## [^#]/p' "$P/skills/plan-guide/SKILL.md")"
 if [[ "$pg_ro" == *'session_model'* ]] && [[ "$pg_ro" == *'session_effort'* ]] && [[ "$pg_ro" == *'Which model and effort run the worker sessions?'* ]] && grep -qF 'session_model' "$P/scripts/validate-plan.py" && grep -qF 'session_effort' "$P/scripts/validate-plan.py"; then ok "plan-guide's Run options asks the worker session question and records session_model and session_effort, and validate-plan.py checks both"; else no "worker session run option keys or question missing from plan-guide's Run options or validate-plan.py"; fi
-if grep -qF 'Fresh worktree base' "$P/skills/execute-flow/SKILL.md" && grep -qF 'worktree.baseRef' "$P/skills/execute-flow/SKILL.md"; then ok "execute-flow checks a fresh worktree's base against worktree.baseRef"; else no "fresh worktree base check missing from execute-flow"; fi
+if grep -qF 'Fresh worktree base' "$P/skills/execute-flow/SKILL.md" && grep -qF "the cut case's \`git worktree add --no-track -b ... origin/<base>\`" "$P/skills/execute-flow/SKILL.md"; then ok "execute-flow checks a fresh worktree's base against the cut case's start point"; else no "fresh worktree base check missing from execute-flow"; fi
 lw_adr="$(find "$ROOT/docs/decisions" -name '*-lead-and-worker-sessions.md' | wc -l | tr -d ' ')"
 lw_miss=""
 [ "$lw_adr" = 1 ] || lw_miss="${lw_miss} decision records named *-lead-and-worker-sessions.md: ${lw_adr}, wanted 1"
 grep -qF 'superseded_by' "$ROOT/docs/decisions/0008-crawl-session-is-the-parent.md" || lw_miss="${lw_miss} 0008:'superseded_by'"
 for a in 0005 0006 0007 0009 0012; do grep -qF 'lead-and-worker-sessions.md' "$ROOT"/docs/decisions/"$a"-*.md 2>/dev/null || lw_miss="${lw_miss} ${a}:'lead-and-worker-sessions.md'"; done
 [ -z "$lw_miss" ] && ok "one lead and worker sessions decision record supersedes 0008 and amends 0005, 0006, 0007, 0009 and 0012" || no "lead and worker sessions decision record:${lw_miss}"
+lo_adr="$(find "$ROOT/docs/decisions" -name '*-lead-owns-plan-worktrees.md' | wc -l | tr -d ' ')"
+lo_miss=""
+[ "$lo_adr" = 1 ] || lo_miss="${lo_miss} decision records named *-lead-owns-plan-worktrees.md: ${lo_adr}, wanted 1"
+for a in 0015 0009; do grep -qF 'lead-owns-plan-worktrees.md' "$ROOT"/docs/decisions/"$a"-*.md 2>/dev/null || lo_miss="${lo_miss} ${a}:'lead-owns-plan-worktrees.md'"; done
+[ -z "$lo_miss" ] && ok "one lead owns plan worktrees decision record exists and 0015 and 0009 point at it" || no "lead owns plan worktrees decision record:${lo_miss}"
+cs_sec="$(sed -n '/^### Closing step$/,/^### Finalize$/p' "$P/skills/plan-guide/SKILL.md")"
+if [[ "$pa_sec" == *'git worktree add'* ]] && [[ "$pa_sec" == *'only while it sits in the main checkout'* ]] && [[ "$pa_sec" != *"--worktree '<planName>'"* ]] && [[ "$cs_sec" == *'never removes a worker before the cleanup'* ]] && [[ "$cs_sec" == *'owns-worktree:no'* ]] && grep -qF 'owns-worktree:no' "$P/scripts/worker-spawn.sh"; then ok "plan-guide's lead makes the plan worktree with git worktree add, only while it sits in the main checkout, removes a worker only after the cleanup, and reads the owns-worktree:no field that worker-spawn.sh records"; else no "plan-guide After approval or Closing step lost the lead-made worktree or the remove-after-cleanup rule, or worker-spawn.sh lost owns-worktree:no"; fi
+sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\./p' "$P/skills/ship-flow/SKILL.md")"
+if [[ "$sf1" == *'<planName>: run the closing cleanup'* ]] && [[ "$sf1" == *'or the closing cleanup'* ]] && grep -qF 'read rule 5 first and no other rule' "$P/skills/ship-flow/SKILL.md" && grep -qF '<planName>: run the closing cleanup' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow section 1 accepts the closing cleanup ask on a completed note and section 3 reads only rule 5 for it"; else no "closing cleanup ask missing from ship-flow section 1 or section 3, or from plan-guide"; fi
+if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKILL.md" && grep -qF 'Closing step owed:' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow and plan-guide carry the same Closing step owed: literal"; else no "Closing step owed: literal missing from ship-flow or plan-guide"; fi
 if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue and worker script rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue or worker script allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
@@ -365,7 +375,7 @@ su_miss=""
 for t in 'AskUserQuestion' '(Recommended)' 'yes <name>' 'pending (human)' 'protect-files.sh'; do [[ "$su_rules" == *"$t"* ]] || su_miss="${su_miss} rules:'${t}'"; done
 for t in 'AskUserQuestion' 'yes <name>' 'pending (human)'; do [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} docs:'${t}'"; done
 grep -qF 'yes <name>' "$P/doctrine/git-safety.md" || su_miss="${su_miss} git-safety:'yes <name>'"
-for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
+for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
 [ -z "$su_miss" ] && ok "setup's Rules, its doc and git-safety state the yes <name> line, the Rules and doc the question form and the other-session rule, the Rules the file guard confirm, and setup and its doc name the new offers" || no "setup question wording missing:${su_miss}"
 su_old=""
 [[ "$su_rules" == *'Never ask through AskUserQuestion'* ]] && su_old="${su_old} rules:'Never ask through AskUserQuestion'"
@@ -702,7 +712,7 @@ suite_ok "slice-capture behavior suite" "$out" 22
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "several-repos commands suite" "$out" 43
+suite_ok "several-repos commands suite" "$out" 51
 
 echo "== git-ro execution boundary =="
 out="$(bash "$P/scripts/tests/git-ro/run-tests.sh" 2>/dev/null | tail -1)"
@@ -720,9 +730,9 @@ suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 56
+suite_ok "worker-spawn behavior suite" "$out" 55
 out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-watch behavior suite" "$out" 71
+suite_ok "worker-watch behavior suite" "$out" 74
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
@@ -751,7 +761,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 494
+  suite_ok "ship-runner control-flow suite" "$out" 509
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi

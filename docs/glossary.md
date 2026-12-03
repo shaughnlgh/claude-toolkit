@@ -15,13 +15,17 @@ The verbatim planning input: the user's words plus any ticket content, captured 
 
 The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally. `merge` also runs the ship runner's cleanup after the merge, which removes the plan's worktree, returns the main checkout to the default branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
 
+### Closing step
+
+The lead's step after the user says a plan is merged or abandoned. It stops the workers, runs the cleanup, then removes them, and on a merged plan runs the ship flow with the closing cleanup ask. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
+
 ### Draft MR
 
 An MR or PR the ship flow opens as a draft when the plan asks for one, marks ready once the pipeline is green, and assigns to its reviewer once the bot threads are settled. See [ADR 0019](decisions/0019-draft-mr-opens-at-first-push.md).
 
 ### Flow
 
-A skill whose name ends in `-flow`, driven by a Workflow script under `plugins/toolkit/workflows/`. A flow reads its run options, the ceiling first, from the plan note, else from the session cache when the cache names the same plan, and asks only for the keys neither has. The `## Flows` section of `doctrine/git-safety.md` defines what each ceiling permits. The toolkit ships three flows. `plan-flow` runs no git command that changes state, under any ceiling. `execute-flow` asks nothing after it reads the run options. It mutates git only to open a worktree on a held or dirty seat, or on a free, clean seat whose main checkout sits on its default branch on a run from approved or start-work, through EnterWorktree under any ceiling, or through `git fetch` and `git worktree add` for an existing branch only under `mr` or `merge` and as paste-ready commands under `none`, or through `git worktree add -b` for the note's branch when it exists nowhere only under `mr` or `merge`, and for the seat run's switches, fix commit, and restore under `mr` or `merge`. Otherwise its agents run in the target repo only the read-only git commands that section lists. Apart from those commands, `ship-flow` is the only flow that mutates git, only under `mr` or `merge`, and its agents run each stage's commands under a rule that names only that stage's commands.
+A skill whose name ends in `-flow`, driven by a Workflow script under `plugins/toolkit/workflows/`. A flow reads its run options, the ceiling first, from the plan note, else from the session cache when the cache names the same plan, and asks only for the keys neither has. The `## Flows` section of `doctrine/git-safety.md` defines what each ceiling permits. The toolkit ships three flows. `plan-flow` runs no git command that changes state, under any ceiling. `execute-flow` asks nothing after it reads the run options. It mutates git only to open a worktree on a held or dirty seat, or on a free, clean seat whose main checkout sits on its default branch on a run from approved or start-work, through `git fetch` and `git worktree add` for an existing branch and `git worktree add -b` for a branch that exists nowhere, run only under `mr` or `merge` and handed over as paste-ready commands under `none`, then enters it with EnterWorktree `path`, and for the seat run's switches, fix commit, and restore under `mr` or `merge`. Otherwise its agents run in the target repo only the read-only git commands that section lists. Apart from those commands, `ship-flow` is the only flow that mutates git, only under `mr` or `merge`, and its agents run each stage's commands under a rule that names only that stage's commands.
 
 ### flow-run-options
 
@@ -47,6 +51,10 @@ The strongest model any agent or worker session a lead starts may run on, Opus, 
 
 The one-line statement of the outcome as the grill understands it, always shown for the user to correct, even when nothing else needs asking.
 
+### Plan worktree
+
+The worktree the lead creates with `git worktree add` under `.claude/worktrees/<planName>` from the main checkout, or under ceiling `none` hands the command to the user. It outlives its workers until the closing step. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
+
 ### Planning grill
 
 The grill that runs in every planning flow, after discovery and before the plan is drafted, one question at a time with a recommended answer each.
@@ -65,11 +73,15 @@ A `Reviewed by user: <sha>` plan note line naming a commit the user read, which 
 
 ### Seat queue
 
-The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. When that session is the waiting run's own lead and the only live session with the lead's name, the run starts no watcher and stops at once with `LEAD`, and tells the lead to run the seat run itself or to move into a linked worktree. Otherwise the run waits for it as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
+The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. When that session is the waiting run's own lead and the only live session with the lead's name, the run starts no watcher and stops at once with `LEAD`, and tells the lead to move into its own worktree and message the worker again. Otherwise the run waits for it as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
 
 ### Seat run
 
 Section 11 of the `execute-flow` skill. It runs the Validation Steps that a worktree run deferred, against the running local stack, from a session in the main checkout, which a session inside the plan's worktree reaches by waiting in the seat queue for its turn and then leaving it with ExitWorktree keep. It checks the committed plan branch out in a free and clean main checkout, runs the steps through the execute runner's fix round, panel, and cold read with the worktree run's baseline, commits its own fixes under `mr` or `merge`, and restores the branch the main checkout was on. A pass records `Seat run passed:` with the plan branch tip, which lifts the ship flow's cap at `mr`. On a several-repos note it covers every repo, after the execute flow's panel and before the merge, and points each module's installed copy at the module's plan commit. See [ADR 0018](decisions/0018-seat-run-covers-several-repos.md). An `[e2e]` step is a Validation Step that carries `[e2e]` directly after its number, which marks it as needing the running local stack. A worktree run defers it, and the `e2e` run option and the seat run read the same marker.
+
+### Seat worker
+
+The execute worker `worker-execute-<key>-seat` that the lead starts with `--cwd` in the main checkout to run the seat run while the lead sits in its own detached worktree. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
 
 ### Thread mode
 
@@ -93,4 +105,4 @@ The folder of markdown notes that the toolkit writes plan notes and topic notes 
 
 ### Worker session
 
-A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It is not a subagent: the doctrine's plain word "worker" names a subagent.
+A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `claude rm` once it accepts its report, and a plan worker once the user approves the plan or drops it.

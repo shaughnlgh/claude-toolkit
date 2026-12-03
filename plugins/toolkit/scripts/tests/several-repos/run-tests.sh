@@ -6,6 +6,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL="$HERE/../../../skills/execute-flow/SKILL.md"
+SHIP="$HERE/../../../skills/ship-flow/SKILL.md"
 CAP="$HERE/../../slice-capture.py"
 PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
@@ -37,6 +38,10 @@ T_HOOKS="jq -c '.hooks // {}'"
 T_HEAD='git symbolic-ref --short refs/remotes/origin/HEAD'
 T_FETCH="cd '<main>' && git fetch origin '<base>'"
 T_ADD="cd '<main>' && git worktree add --no-track -b '<branch>' '<main>/.claude/worktrees/<name>' 'origin/<base>'"
+T_FETCH1="cd '<main>' && git fetch origin '<branch>'"
+T_ADD1="cd '<main>' && git worktree add '<main>/.claude/worktrees/<name>' '<branch>'"
+T_WRM="git worktree remove '<worktree>'"
+T_BRD="git branch -d '<branch>'"
 T_LIST='git worktree list --porcelain'
 T_PROBE="cd '<project wt>' && printf '%s\n' '<payload>' | CLAUDE_PROJECT_DIR='<main>' sh -c '<hook command>'"
 T_PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"<m>/composer.json"}}'
@@ -46,15 +51,18 @@ T_MFETCH_BASE="git fetch origin '<base>'"
 T_MNEW="git switch --no-track -c '<branch>' 'origin/<base>'"
 T_ROW1='| free | 0 | from approved or start-work | a default branch, or any branch other than a non-blank `<branch>` when a base branch is named | worktree |'
 T_ROW2='| free | 0 | from approved or start-work | `<branch>`, or any other when `<branch>` is blank and no base branch is named | main checkout |'
-T_BASE_RULE='When a base branch is named, the flow builds in the main checkout only when it already sits on the note'"'"'s non-blank branch, and every other branch, the base branch included, takes a worktree, so an execute worker started in the main checkout with no --worktree never builds on the branch it found there.'
+T_BASE_RULE='When a base branch is named, the flow builds in the main checkout only when it already sits on the note'"'"'s non-blank branch, and every other branch, the base branch included, takes a worktree, so a run that starts in the main checkout never builds on the branch it found there.'
 T_STATUS="git -c core.quotePath=false status --porcelain -uall -- ':(exclude,top).claude/worktrees/' ':(exclude,top)<path>/'"
 
 missing=""
-for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" "$T_FETCH" "$T_ADD" "$T_LIST" \
+for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" "$T_FETCH" "$T_ADD" "$T_FETCH1" "$T_ADD1" "$T_LIST" \
   "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
-[ -z "$missing" ] && ok "every template the suite runs appears verbatim in execute-flow SKILL.md" || no "templates missing from SKILL.md:$missing"
+for t in "$T_WRM" "$T_BRD"; do  # ship-flow section 9 cleanup commands
+  grep -qF -- "$t" "$SHIP" || missing="$missing [$t]"
+done
+[ -z "$missing" ] && ok "every template the suite runs appears verbatim in execute-flow and ship-flow SKILL.md" || no "templates missing from SKILL.md:$missing"
 
 # origin: seed a work tree with the files a function writes there, commit on main, and keep a bare copy.
 origin() {
@@ -82,7 +90,10 @@ exit 0
 EOF
   printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Edit|Write","hooks":[{"type":"command","command":"sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.sh\""}]}]}}' > "$1/.claude/settings.json"
 }
-for o in ship pay tax dev alpha beta; do origin "$o"; done
+seed_solo() { seed_plain "$1"; }
+for o in ship pay tax dev alpha beta solo; do origin "$o"; done
+git -C "$T/seed/solo" switch -q -c feat/only-origin
+printf 'origin only\n' >> "$T/seed/solo/README"; git -C "$T/seed/solo" commit -qam c2 --no-verify
 git -C "$T/seed/pay" switch -q -c feat/fixture-plan
 printf 'branch\n' >> "$T/seed/pay/README"; git -C "$T/seed/pay" commit -qam c2 --no-verify
 git -C "$T/seed/pay" push -q "$T/origins/pay.git" feat/fixture-plan
@@ -119,7 +130,7 @@ runin "$R/alpha" "$T_HOOKS '.claude/settings.json'"
 HOOKS="$OUT"
 printf '%s' "$HOOKS" | jq -e 'has("PreToolUse")' >/dev/null 2>&1 && ok "the hooks read prints an object with a PreToolUse entry" || no "hooks read (rc=$RC): $HOOKS"
 
-# worktree: run the second-case commands in a main checkout and print the branch line of the new worktree's entry.
+# worktree: run the cut case commands in a main checkout and print the branch line of the new worktree's entry.
 worktree() {
   local main="$1" default
   runin "$main" "$T_HEAD"; default="${OUT#origin/}"
@@ -320,6 +331,46 @@ WANT="['alpha/.claude/worktrees/$PLAN/vendor/acme/module-pay/README', 'alpha/sea
 { [ "$(python3 -c 'import json,sys; print(sorted(json.loads(sys.argv[1])["paths"]))' "$OUT" 2>/dev/null)" = "$WANT" ] \
   && [ "$(grep -c '^+++ b/alpha/.claude/worktrees/' "$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["diffPath"])' "$OUT")")" -eq 1 ]; } \
   && ok "a capture with one --repo-base per root lists a nested working checkout's files only under its own prefix" || no "seat capture: $OUT $(cat "$T/err")"
+
+# The lead's worktree commands on a single repo with a bare origin: the cut case, the first case, a refused second checkout, and the closing cleanup.
+git clone -q "$T/origins/solo.git" "$R/solo"
+SOLO="$R/solo"; SW="$SOLO/.claude/worktrees"
+ORIGIN_MAIN="$(git --git-dir="$T/origins/solo.git" rev-parse main)"
+solo_state() { printf '%s:%s' "$(git -C "$SOLO" branch --show-current)" "$(git -C "$SOLO" status --porcelain -- ':(exclude,top).claude/worktrees/')"; }
+SOLO_BEFORE="$(solo_state)"
+runin "$SOLO" "$(fill "$T_FETCH" "<main>=$SOLO" "<base>=main")"
+runin "$SOLO" "$(fill "$T_ADD" "<main>=$SOLO" "<branch>=worktree-cut" "<name>=cut" "<base>=main")"
+{ [ "$(git -C "$SW/cut" branch --show-current)" = worktree-cut ] && [ "$(git -C "$SW/cut" rev-parse HEAD)" = "$ORIGIN_MAIN" ]; } \
+  && ok "the cut case puts the worktree on worktree-<name> at the origin default branch's sha" || no "cut worktree (rc=$RC): $(cat "$T/err")"
+git -C "$SOLO" rev-parse --verify -q refs/heads/worktree-cut >/dev/null 2>&1 \
+  && ! git -C "$SOLO" rev-parse --abbrev-ref 'worktree-cut@{upstream}' >/dev/null 2>&1 \
+  && ok "the cut case's new branch has no upstream" || no "the cut branch has an upstream"
+[ "$SOLO_BEFORE" = "$(solo_state)" ] \
+  && ok "the main checkout's branch and status are unchanged after the add" || no "main checkout changed after the add"
+
+# The branch reaches origin after the clone, so only the fetch can give the clone its remote-tracking ref.
+git -C "$T/seed/solo" push -q "$T/origins/solo.git" feat/only-origin
+git -C "$SOLO" rev-parse --verify -q refs/remotes/origin/feat/only-origin >/dev/null 2>&1 && no "the clone already holds origin/feat/only-origin before the fetch" || ok "the clone holds no origin/feat/only-origin before the first case's fetch"
+runin "$SOLO" "$(fill "$T_FETCH1" "<main>=$SOLO" "<branch>=feat/only-origin")"
+runin "$SOLO" "$(fill "$T_ADD1" "<main>=$SOLO" "<branch>=feat/only-origin" "<name>=first")"
+{ [ "$(git -C "$SW/first" branch --show-current)" = feat/only-origin ] && [ "$(git -C "$SW/first" rev-parse HEAD)" = "$(git --git-dir="$T/origins/solo.git" rev-parse feat/only-origin)" ]; } \
+  && ok "the first case puts a branch that exists only on origin in the worktree at the origin sha" || no "first-case worktree (rc=$RC): $(cat "$T/err")"
+
+runin "$SOLO" "$(fill "$T_ADD1" "<main>=$SOLO" "<branch>=main" "<name>=twice")"
+{ [ "$RC" -ne 0 ] && [ ! -e "$SW/twice" ] && grep -qE 'is already (checked out|used by worktree)' "$T/err"; } \
+  && ok "git worktree add of the branch the main checkout sits on is refused as already checked out and creates no directory" || no "second checkout of main (rc=$RC): $(cat "$T/err")"
+
+printf 'cut work\n' > "$SW/cut/cut.txt"; git -C "$SW/cut" add -A; git -C "$SW/cut" commit -qm cut --no-verify
+git -C "$SOLO" merge -q --ff-only worktree-cut
+runin "$SOLO" "$(fill "$T_WRM" "<worktree>=$SW/cut")"; RM1=$RC
+runin "$SOLO" "$(fill "$T_BRD" "<branch>=worktree-cut")"; RM2=$RC
+{ [ "$RM1" -eq 0 ] && [ "$RM2" -eq 0 ] && [ ! -e "$SW/cut" ] && [ -z "$(git -C "$SOLO" branch --list worktree-cut)" ]; } \
+  && ok "the cleanup commands from the main checkout exit 0 and leave no worktree and no branch once the commit is merged" || no "cleanup (rc=$RM1, $RM2)"
+
+printf 'unsaved\n' > "$SW/first/unsaved.txt"
+runin "$SOLO" "$(fill "$T_WRM" "<worktree>=$SW/first")"
+{ [ "$RC" -ne 0 ] && [ -e "$SW/first/unsaved.txt" ]; } \
+  && ok "git worktree remove on a worktree with an uncommitted file exits non-zero and keeps the file" || no "worktree remove over an uncommitted file (rc=$RC)"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
