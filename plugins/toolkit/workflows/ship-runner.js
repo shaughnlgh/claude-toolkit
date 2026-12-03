@@ -10,7 +10,7 @@ export const meta = {
     { title: 'Pipeline', detail: 'verifier watches the pipeline of the pushed commit, ending at 2 minutes when noCiConfig is set and no check has shown, implementer fixes, bounded by maxFixRounds, and under draft implementer marks the draft ready once the pipeline is green or the host started none for the draft, on GitLab starts a pipeline for it, and a second watch reads the pipeline that the ready event started' },
     { title: 'Threads', detail: 'verifier waits for a bot review, by name in round 1 when botAuthors is set and no fix was pushed, else until none is in progress, and fetches the review threads, implementer fixes each fixable bot thread, a nit thread only under nits fix, in rounds bounded by maxThreadRounds, after a verifier verdict per open bot thread: under threadMode manual nothing is fixed or posted and an open thread holds the run at the MR, under automatic the real threads are fixed, a real thread that is not a nit together with every other instance of its class of mistake in the lines the branch changed in the plan\'s other paths that are not hands-off, and implementer posts and resolves a pushback on a false thread whose verdict cites the thread\'s file or a plan path that exists at the head' },
     { title: 'Merge', detail: 'implementer merges the exact pushed commit when its pipeline is green, or when noCiConfig is set and the host showed no check for it in the pipeline watch and again in a read just before the merge, with no open thread and every fix commit inside the plan\'s paths, and under mergeCheck at ceiling mr verifier reads the same refusal reasons and nothing merges' },
-    { title: 'Release', detail: 'implementer tags the merge commit and pushes the tag' },
+    { title: 'Release', detail: 'implementer tags the merge commit and pushes the tag, then creates the host release entry when the host has none' },
     { title: 'Cleanup', detail: 'under ceiling merge with mainRoot, verifier reads the main checkout, the worktrees, the branch on both sides, the seat and the worktree occupants, and implementer removes the plan worktree, switches and pulls the main checkout, and deletes the merged branch locally then on origin, each only when the read proves it safe' },
   ],
 }
@@ -212,6 +212,7 @@ const PUSHBACK = stage({ missing: bool, replied: bool, resolved: bool })
 const MERGE_KINDS = GH ? ['merge', 'unknown'] : ['merge', 'squash', 'fast-forward']
 const MERGE = stage({ state: str, mergedSha: str, kind: { type: 'string', enum: MERGE_KINDS }, ...(GH ? { reviewDecision: str } : { detailedMergeStatus: str }) })
 const TAG = stage({ tagged: bool, pushed: bool })
+const ENTRY = stage({ existed: bool, created: bool })
 const VERIFY = obj({ exitCode: num, failing: strList })
 const RECHECK = stage({ findings: list(obj({ file: str, title: str, resolved: bool, evidence: str })), ...(CV ? { verify: VERIFY } : {}) })
 
@@ -269,6 +270,7 @@ let reviewDecision = ''
 let merged = null
 let tag = null
 let existingTag = null
+let releaseEntry = null
 let carried = null
 let mergeReady = null
 let mergeRefusal = null
@@ -300,7 +302,7 @@ const run = (who, label, phaseName, schema, prompt) => agent(prompt, { label, ph
 
 const finish = () => {
   log(`incomplete: ${incomplete.join(', ') || 'none'}`)
-  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, existingTag, cleanup, handoff, blocked, incomplete }
+  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, existingTag, releaseEntry, cleanup, handoff, blocked, incomplete }
 }
 
 phase('Prep')
@@ -977,6 +979,35 @@ In ${a.repoRoot}, run git fetch origin ${TARGET}, then git tag -a ${a.tagName} -
   }
 }
 
+// An entry failure waits here so it never holds the cleanup, and joins blocked and handoff once the cleanup ran.
+let entryHeld = null
+if (runs('release') && merged && (tag || existingTag)) {
+  if (existingTag) phase('Release')
+  const name = tag || existingTag
+  const notes = `${S}/ship-release-notes-${name}.md`
+  // gh refuses --notes-from-tag with --generate-notes, so the tag message goes through a notes file that the generated notes follow.
+  const view = `${GH ? 'gh' : 'glab'} release view '${name}'`
+  const create = GH ? `gh release create '${name}' --verify-tag --title '${name}' --generate-notes --notes-file '${notes}'` : `glab release create '${name}' --name '${name}' --no-update --notes-file '${notes}'`
+  const steps = GH ? `run git ls-remote --tags origin, and if it lists a vX.Y.Z tag with a higher version than ${name}, add --latest=false to the create command. Then run ${create} once` : `run ${create} once`
+  const guard = GH
+    ? ''
+    : ` The tag ${name} is on origin and glab has no flag that refuses to create a missing tag, so if the view fails for any reason except no release for the tag, run no create.`
+  const cmds = GH ? `${view}, git ls-remote --tags origin, and ${create} with --latest=false added when origin holds a higher vX.Y.Z tag` : `${view}, and ${create}`
+  const before = blocked.length
+  const r = await run('implementer', 'release:entry', 'Release', ENTRY, `${CONTEXT}
+
+TAG MESSAGE:
+${a.tagMessage}
+
+In ${a.repoRoot}, run ${view}. If it exits 0, the entry exists, a draft included: return existed true and created false and run nothing else. If it fails because no release exists for the tag, write the TAG MESSAGE above to ${notes} with the Write tool, reading the file first when it already exists, then ${steps} and return existed false and created true.${guard} If the create fails, return created false and name the create command in blockers. Change no file in the repo. ${gitRule(`${cmds}, after writing the TAG MESSAGE to that file with the Write tool`)} ${BLOCKER_RULE} ${DENIAL_RULE} Return existed as whether the view found the entry, created as whether the create succeeded, ${RETURN_STOP}`)
+  if (!halted('implementer', 'release:entry', 'release', r)) {
+    if (r.existed || r.created) releaseEntry = { tag: name, existed: r.existed === true, created: r.created === true }
+    else blocked.push(`The implementer release:entry made no release entry for ${name}, and the create command is ${create}.`)
+  }
+  entryHeld = { blocked: blocked.splice(before), handoff }
+  handoff = null
+}
+
 const CLEANUP_STATE = stage({ mainBranch: str, mainPorcelain: strList, worktrees: list(obj({ path: str, branch: str })), localSha: str, remoteSha: str, seatExit: num, seatLine: str, holders: strList, ...(a.worktree ? { occupantExit: num, occupants: strList } : {}) })
 const CLEANUP_RUN = stage({ results: list(obj({ command: str, exitCode: num, output: str })) })
 const PUSH_DELETE = `git push origin --delete '${a.branch}'`
@@ -1053,6 +1084,11 @@ if (a.ceiling === 'merge' && a.mainRoot && merged && open()) {
       settleCleanup(cmds, (r && r.results) || [])
     }
   }
+}
+
+if (entryHeld) {
+  blocked.push(...entryHeld.blocked)
+  handoff = handoff || entryHeld.handoff
 }
 
 return finish()

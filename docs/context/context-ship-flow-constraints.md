@@ -4,7 +4,7 @@ summary: The invariants the ship-runner workflow, its control-flow suite, and th
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-03
 source_refs:
   - plugins/toolkit/workflows/ship-runner.js
   - plugins/toolkit/workflows/tests/ship-runner/
@@ -101,8 +101,14 @@ The `ship-flow` skill launches the `ship-runner` workflow to carry a reviewed sl
 
 ## Release-only resume
 
-- A run with `startAt` release needs `mr` and `mergedSha`, and tags `mergedSha`. It skips the pipeline and threads block and Prep's remote-head guard, because the host usually deletes the branch after a merge, so `origin/<branch>` no longer exists to compare with HEAD. It also skips Prep's branch check, because the cleanup deletes the plan branch after a merge, and the tag stage needs only the merge commit.
-- The closing cleanup ask, `<planName>: run the closing cleanup`, is the one release start the lead sends after a worker's in-run merge. Section 1 accepts it on an `in-progress` or `completed` note at `ceiling: merge`, section 3 reads rule 5 alone and starts at `release`, and the runner cleans up against the PR or MR head that Prep reads from the host. A release start with `tag` true reads origin's tags first and pushes no tag when `tagName` points at the merge commit, and blocks when `tagName` points at another commit, so the closing cleanup never double tags, because section 3 names a version tag that the merge commit already carries as `tagName`.
+- A run with `startAt` release needs `mr` and `mergedSha`, and tags `mergedSha` and creates the release entry for the tag. It skips the pipeline and threads block and Prep's remote-head guard, because the host usually deletes the branch after a merge, so `origin/<branch>` no longer exists to compare with HEAD. It also skips Prep's branch check, because the cleanup deletes the plan branch after a merge, and the tag and entry stages need only the merge commit.
+- The closing cleanup ask, `<planName>: run the closing cleanup`, is the one release start the lead sends after a worker's in-run merge. Section 1 accepts it on an `in-progress` or `completed` note at `ceiling: merge`, section 3 reads rule 5 alone and starts at `release`, and the runner cleans up against the PR or MR head that Prep reads from the host. A release start with `tag` true reads origin's tags first and pushes no tag when `tagName` points at the merge commit, and blocks when `tagName` points at another commit, so the closing cleanup never double tags, because section 3 names a version tag that the merge commit already carries as `tagName`. A run that holds a tag, pushed now or found on the merge commit, then runs `release:entry`, which reads the host entry and creates it only when missing, so the release-only run and the closing cleanup under `tag_merge: true` repair a tag that has no entry, and a closing cleanup under `tag_merge: false` creates none. No entry is created after a failed tag push or when `tagName` sits on another commit. A failed create leaves the tag in place and ends the run blocked, with the runner's sentence that names the create command or the blocker the agent returned, but the reason joins `blocked` only after the cleanup, so an entry failure never holds the cleanup while a failed tag push does.
+
+## Release entry commands
+
+- `gh release create` refuses `--notes-from-tag` together with `--generate-notes`. The `release:entry` stage writes the tag message to a notes file and passes it with `--notes-file` beside `--generate-notes`, so GitHub puts the file text first and the generated notes after it. A change to the create command keeps the notes file and drops neither flag.
+- `gh` sends no `make_latest` value unless `--latest` is passed, and the GitHub API marks a newly published release as Latest by default. A repair of an older tag therefore passes `--latest=false` when `git ls-remote --tags origin` lists a higher `vX.Y.Z` tag, so the repaired release does not take Latest from the newer one.
+- `glab release create` has no `--verify-tag` flag and updates an existing release unless `--no-update` is passed. The GitLab command passes `--no-update`, and the stage runs no create when the view fails for any reason except no release for the tag, because the tag is already on origin and `glab` cannot refuse to create a missing one. `glab` has no latest flag, and GitLab orders releases by release date.
 
 ## Cleanup
 

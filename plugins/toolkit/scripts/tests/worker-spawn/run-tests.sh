@@ -191,6 +191,64 @@ case_; echo 'started something' > "$CASE/out"; run "${BASE[@]}"
 { [ "$RC" -eq 14 ] && [ "$OUT" = "UNRECORDED worker-execute-proj-12" ] && [ ! -e "$SP/workers" ]; } \
   && ok "a started spawn with no 8-hex id gives UNRECORDED exit 14 and writes no workers line" || no "no id (rc=$RC): $OUT $ERR"
 
+VAULT="$T/vault/AI"; mkdir -p "$VAULT/Projects/proj" "$HOME/.claude"
+printf '{"vault_path": "%s", "root_folder": "AI"}\n' "$T/vault" > "$HOME/.claude/toolkit-vault.json"
+VNOTE="$VAULT/Projects/proj/plan - proj-12.md"
+vnote() {  # $1 the sessions block, or - for no sessions key, $2 the lines after it
+  { printf -- '---\ntype: plan\ndate: 2026-12-01\ncreated: 2026-12-01\nupdated: 2026-12-01\nproject: proj\nrepo: proj\nplan: proj-12\nstatus: approved\napproved: 2026-12-01\ntool: Claude Code\nbranch:\nticket:\nmr:\nmodules:\nrepos:\nceiling: mr\n'
+    [ "$1" = - ] || printf '%s' "$1"
+    printf '%s---\n\n' "${2-$'tags:\nrelated_topics:\n'}"
+    for h in Objective "Plain Language Summary" "Current Context" Assumptions "Affected Files" "Implementation Steps" "Validation Steps" Risks "Rollback Notes" "Open Questions" "Plan Changes During Execution" "Related Topics" "Linked Artifacts"; do printf '## %s\nx\n' "$h"; done
+  } > "$VNOTE"
+}
+ROW='[{"id":"a1b2c3d4","sessionId":"11111111-2222-3333-4444-555555555555","name":"worker-execute-proj-12"}]'
+OLD=$'sessions:\n  - date: 2026-12-01\n    summary: "lead plan"\n    id: 99999999-2222-3333-4444-555555555555\n    name: "lead-proj"\n'
+VBASE=("${BASE[@]}"); VBASE[9]=$VNOTE
+entry_count() { grep -cF 'name: "worker-execute-proj-12"' "$VNOTE"; }
+
+case_; vnote "$OLD"; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(entry_count)" -eq 1 ] \
+  && grep -qxF '    id: 11111111-2222-3333-4444-555555555555' "$VNOTE" && grep -qxF '    summary: "worker-execute-proj-12: in progress"' "$VNOTE" \
+  && grep -qxF "  - date: $(date +%F)" "$VNOTE" && python3 "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; } \
+  && ok "the spawn adds a validated sessions entry with the worker's name and full session id" || no "entry written (rc=$RC): $OUT $ERR $(cat "$VNOTE")"
+{ [ "$(grep -n 'name: "lead-proj"' "$VNOTE" | cut -d: -f1)" -lt "$(grep -n 'name: "worker-execute-proj-12"' "$VNOTE" | cut -d: -f1)" ] && [ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ]; } \
+  && ok "the new entry sits after the existing ones and leaves no temp file" || no "entry order: $(cat "$VNOTE")"
+valid() { python3 "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; }
+BLANKID=$'sessions:\n  - date: 2026-12-01\n    summary: "x"\n    id:\n    name: "worker-execute-proj-12"\n'
+case_; vnote "$BLANKID"; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$ERR" ]; } && ok "a blank-id entry that carries the worker's name gets no second entry" || no "no second entry (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'sessions:\n  - date: 2026-12-01\n    summary: "x"\n    id: 11111111-2222-3333-4444-555555555555\n    name: "someone"\n'; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(grep -c '11111111-2222-3333-4444-555555555555' "$VNOTE")" -eq 1 ] && [ "$(entry_count)" -eq 0 ]; } && ok "an entry that holds the session id gets no second entry" || no "id dedup (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'sessions:\n  - date: 2026-12-01\n    summary: "x"\n    id: 99999999-2222-3333-4444-555555555555\n    name: "worker-execute-proj-12"\n'; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 2 ] && grep -qxF '    id: 11111111-2222-3333-4444-555555555555' "$VNOTE" && grep -qxF '    id: 99999999-2222-3333-4444-555555555555' "$VNOTE" && valid; } \
+  && ok "a reused name with a new session id gets its own entry beside the earlier one" || no "reused name (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote "$OLD"; echo '[]' > "$CASE/agents.1"; echo '[{"id":"a1b2c3d4","name":"worker-execute-proj-12"}]' > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && grep -qx '    id:' "$VNOTE" && grep -qF 'name: "lead-proj"' "$VNOTE" && valid; } \
+  && ok "a worker row with no session id leaves a blank id beside the existing entries" || no "row without id (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'sessions:\n  - date: 2026-12-01\n    summary: "lead plan"\n    id:\n    name: "lead-proj"\n'; echo '[]' > "$CASE/agents.1"; echo '[{"id":"a1b2c3d4","name":"worker-execute-proj-12"}]' > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && valid; } && ok "a row with no session id still adds its entry beside a blank-id entry of another name" || no "blank id beside blank id (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'sessions:\n'; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && grep -qx '    id:' "$VNOTE" && [ "$(entry_count)" -eq 1 ] && valid; } \
+  && ok "a worker row not listed yet leaves a blank id on an empty sessions list" || no "blank id (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'tags:\nrelated_topics:\n'"$OLD" ''; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$ERR" ] && valid; } && ok "a sessions list that is the last frontmatter key gets its entry" || no "sessions last (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'tags:\nrelated_topics:\n'"$OLD"$'\n\n' ''; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$(grep -A1 'name: "worker-execute-proj-12"' "$VNOTE" | tail -1)" ] && valid; } && ok "the entry sits before the blank lines that follow the sessions list" || no "blank lines (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote $'sessions:\n    - date: 2026-12-01\n      summary: "lead plan"\n      id: 99999999-2222-3333-4444-555555555555\n      name: "lead-proj"\n'; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && grep -qxF "    - date: $(date +%F)" "$VNOTE" && valid; } && ok "the entry takes the item indent of the existing entries" || no "indent (rc=$RC): $ERR $(cat "$VNOTE")"
+case_; vnote "$OLD"; awk '{ print $0 "\r" }' "$VNOTE" > "$VNOTE.crlf" && mv "$VNOTE.crlf" "$VNOTE"; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$ERR" ] && ! grep -vq $'\r$' "$VNOTE" && valid; } && ok "a note with CRLF line endings gets a CRLF entry" || no "crlf (rc=$RC): $ERR $(od -c "$VNOTE" | head -5)"
+case_; vnote "$OLD"; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; printf keep > "$T/victim"; ln -s "$T/victim" "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$T/victim")" = keep ] && [ "$(entry_count)" -eq 1 ]; } && ok "a symlink planted at the temp path is replaced, never written through" || no "symlink (rc=$RC): $ERR $(cat "$T/victim")"
+case_; vnote "$OLD"; echo '[]' > "$CASE/agents.1"; echo "$ROW" > "$CASE/agents"; VROOT="$VAULT/plan - proj-12.md"; cp "$VNOTE" "$VROOT"; VR=("${BASE[@]}"); VR[9]=$VROOT; run "${VR[@]}"
+{ [ "$RC" -eq 0 ] && [ -z "$ERR" ] && grep -qF 'name: "worker-execute-proj-12"' "$VROOT"; } && ok "a note placed directly in the vault root gets its entry" || no "root note (rc=$RC): $ERR"
+case_; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && printf '%s' "$ERR" | grep -qF 'outside the vault root'; } && ok "a note outside the vault warns that it sits outside the vault root" || no "outside vault (rc=$RC): $ERR"
+case_; vnote -; run "${VBASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(printf '%s' "$ERR" | grep -c '^warning: ')" -eq 1 ] && printf '%s' "$ERR" | grep -qF 'sessions key'; } \
+  && ok "a failed note write warns once with its cause and the spawn still prints STARTED and exits 0" || no "failed write (rc=$RC): $OUT $ERR"
+[ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ] && ok "a failed note write leaves no temp file" || no "temp file left: $(ls "$VAULT/Projects/proj")"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

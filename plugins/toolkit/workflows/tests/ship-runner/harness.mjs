@@ -94,6 +94,7 @@ const DEFAULTS = {
   'merge:paths': { fixPaths: [D, E, G2, G3].map((sha) => ({ sha, paths: ['src/a.js'] })), ...ok },
   'merge:mr': { state: 'MERGED', mergedSha: M, kind: 'merge', ...ok },
   'release:tag': { tagged: true, pushed: true, ...ok },
+  'release:entry': { existed: false, created: true, ...ok },
   'cleanup:state': { mainBranch: 'main', mainPorcelain: [], worktrees: [{ path: '/main', branch: 'main' }, { path: WT, branch: 'feat/x' }], localSha: C, remoteSha: C, seatExit: 0, seatLine: 'seat: free', holders: [], occupantExit: 0, occupants: [], ...ok },
   'cleanup:run': { results: [], ...ok },
 }
@@ -126,9 +127,9 @@ const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, 
 const GL = { 'mr:create': { url: MR_URL, number: 7, reviewDecision: '', ...ok }, ...glMerge('merge') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
-const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
-const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'cleanup', 'handoff', 'blocked', 'incomplete']
+const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
+const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
+const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'releaseEntry', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
 const GL_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 pipeline --sha ${C} --bound 9`
@@ -198,7 +199,7 @@ const LADDER = {
   suggest: ['prep:state'],
   mr: FETCHED,
   merge: [...FETCHED, 'merge:mr'],
-  release: [...FETCHED, 'merge:mr', 'release:tag'],
+  release: [...FETCHED, 'merge:mr', 'release:tag', 'release:entry'],
 }
 // Each ceiling arg resolves to a stage without tag and with tag.
 const CEILINGS = {
@@ -210,8 +211,13 @@ const CEILINGS = {
 // One row per stage label: the overrides and extra args that reach it, the labels that run before it, its stage name and its git rule.
 // gl holds the GitLab allowed list and own commands where they differ from GitHub.
 const CLEANUP_MUTATING = ['git worktree remove', 'git switch', 'git pull --ff-only', 'git branch -d', 'git push origin --delete']
-const MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'gh pr create', 'addPullRequestReviewThreadReply', 'resolveReviewThread', 'gh pr merge', 'git tag -a', 'git push origin v1.2.0', ...CLEANUP_MUTATING]
-const GL_MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'glab mr create', '--method POST', '--method PUT', 'glab mr merge', 'git tag -a', 'git push origin v1.2.0', ...CLEANUP_MUTATING]
+const MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'gh pr create', 'addPullRequestReviewThreadReply', 'resolveReviewThread', 'gh pr merge', 'git tag -a', 'git push origin v1.2.0', 'gh release create', ...CLEANUP_MUTATING]
+const GL_MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'glab mr create', '--method POST', '--method PUT', 'glab mr merge', 'git tag -a', 'git push origin v1.2.0', 'glab release create', ...CLEANUP_MUTATING]
+const ENTRY_WRITE = ', after writing the TAG MESSAGE to that file with the Write tool'
+const GH_ENTRY_VIEW = "gh release view 'v1.2.0'"
+const GH_ENTRY_CREATE = "gh release create 'v1.2.0' --verify-tag --title 'v1.2.0' --generate-notes --notes-file '/scratch/ship-release-notes-v1.2.0.md'"
+const GL_ENTRY_VIEW = "glab release view 'v1.2.0'"
+const GL_ENTRY_CREATE = "glab release create 'v1.2.0' --name 'v1.2.0' --no-update --notes-file '/scratch/ship-release-notes-v1.2.0.md'"
 const SEAT = `bash /plugin/scripts/seat-check.sh '/main' --self ${SID}`
 const CLEANUP_READS = `git branch --show-current, git -c core.quotePath=false status --porcelain -uall -- ':(exclude,top).claude/worktrees/', git worktree list --porcelain, git rev-parse 'refs/heads/feat/x', git ls-remote origin 'refs/heads/feat/x', ${SEAT}, and ${SEAT} --worktree '${WT}'`
 const PREP_GIT = 'git -c core.quotePath=false status --porcelain -uall, git branch --show-current, git rev-parse HEAD, git ls-remote origin refs/heads/feat/x, git -c core.quotePath=false diff --cached --name-only'
@@ -258,6 +264,9 @@ const STAGES = [
     gl: { allowed: `glab mr merge 7 --sha ${C} --auto-merge=false --yes, and ${GL_API}`, own: ['glab mr merge'] } },
   { label: 'release:tag', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr'], own: ['git tag -a', 'git push origin v1.2.0'],
     allowed: `git fetch origin main, git tag -a v1.2.0 -m <tag message> ${M}, and git push origin v1.2.0`, gl: {} },
+  { label: 'release:entry', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'release:tag'], own: ['gh release create'],
+    allowed: `${GH_ENTRY_VIEW}, git ls-remote --tags origin, and ${GH_ENTRY_CREATE} with --latest=false added when origin holds a higher vX.Y.Z tag${ENTRY_WRITE}`,
+    gl: { allowed: `${GL_ENTRY_VIEW}, and ${GL_ENTRY_CREATE}${ENTRY_WRITE}`, own: ['glab release create'] } },
   { label: 'cleanup:state', who: 'verifier', stage: 'cleanup', overrides: {}, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr'], own: [],
     allowed: CLEANUP_READS, gl: {} },
   { label: 'cleanup:run', who: 'implementer', stage: 'cleanup', overrides: WT_RAN, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr', 'cleanup:state'],
@@ -416,11 +425,11 @@ const cases = [
   }],
   ['startAt merge with mr skips commit, push and create, watches, fetches and merges', async () => {
     const { prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [] }), { ...ARGS, startAt: 'merge', mr: PR })
-    return same(labels(prompts), ['prep:state', 'pipeline:watch:1', 'threads:settle', 'threads:fetch:1', 'merge:mr', 'release:tag'])
+    return same(labels(prompts), ['prep:state', 'pipeline:watch:1', 'threads:settle', 'threads:fetch:1', 'merge:mr', 'release:tag', 'release:entry'])
   }],
-  ['startAt release with mr and mergedSha runs prep and release:tag only and sets the tag', async () => {
+  ['startAt release with mr and mergedSha runs prep, release:tag and release:entry only and sets the tag', async () => {
     const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
-    return same({ labels: labels(prompts), tag: result.tag }, { labels: ['prep:state', 'release:tag'], tag: 'v1.2.0' })
+    return same({ labels: labels(prompts), tag: result.tag }, { labels: ['prep:state', 'release:tag', 'release:entry'], tag: 'v1.2.0' })
   }],
   ['startAt release with the remote branch gone still tags', async () => {
     const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: '', porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
@@ -535,7 +544,7 @@ const cases = [
   }],
   ['a run with a pipeline fix runs merge:paths after the last thread fetch and before merge:mr', async () => {
     const { prompts } = await run({ ...RED, ...BOT_THREAD })
-    return same(labels(prompts).slice(-4), ['threads:fetch:2', 'merge:paths', 'merge:mr', 'release:tag'])
+    return same(labels(prompts).slice(-5), ['threads:fetch:2', 'merge:paths', 'merge:mr', 'release:tag', 'release:entry'])
   }],
   ['a run with no fix sha runs no merge:paths', async () => {
     const { prompts } = await run()
@@ -1296,6 +1305,83 @@ const cases = [
     const { result } = await run({ 'release:tag': { tagged: true, pushed: false, ...ok } })
     return same({ blocked: result.blocked, tag: result.tag }, { blocked: ['The implementer release:tag did not push the tag v1.2.0.'], tag: null })
   }],
+  ['a fresh release pushes the tag, then creates the entry when the view finds none', async () => {
+    const { result, prompts } = await run()
+    return same({ order: labels(prompts).slice(-2), releaseEntry: result.releaseEntry, blocked: result.blocked }, { order: ['release:tag', 'release:entry'], releaseEntry: { tag: 'v1.2.0', existed: false, created: true }, blocked: [] })
+  }],
+  ['a view that finds the entry creates none and reports it as existing', async () => {
+    const { result } = await run({ 'release:entry': { existed: true, created: false, ...ok } })
+    return same({ releaseEntry: result.releaseEntry, blocked: result.blocked }, { releaseEntry: { tag: 'v1.2.0', existed: true, created: false }, blocked: [] })
+  }],
+  ['a closing cleanup with the tag already on origin creates the missing entry and pushes no tag', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), tag: result.tag, releaseEntry: result.releaseEntry }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], tag: null, releaseEntry: { tag: 'v1.2.0', existed: false, created: true } })
+  }],
+  ['a failed entry create that returns no blockers blocks naming the create command and still reports the tag', async () => {
+    const { result } = await run({ 'release:entry': { existed: false, created: false, ...ok } })
+    return same({ tag: result.tag, releaseEntry: result.releaseEntry, blocked: result.blocked }, { tag: 'v1.2.0', releaseEntry: null, blocked: [`The implementer release:entry made no release entry for v1.2.0, and the create command is ${GH_ENTRY_CREATE}.`] })
+  }],
+  ['a failed entry create that returns a blocker naming the command blocks with that blocker and still reports the tag', async () => {
+    const { result } = await run({ 'release:entry': { existed: false, created: false, blockers: [`${GH_ENTRY_CREATE} failed with HTTP 403.`], deniedCommand: '' } })
+    return same({ tag: result.tag, releaseEntry: result.releaseEntry, blocked: result.blocked }, { tag: 'v1.2.0', releaseEntry: null, blocked: [`The implementer release:entry reported blockers: ${GH_ENTRY_CREATE} failed with HTTP 403.`] })
+  }],
+  ['a failed entry create under gitlab names the glab create command', async () => {
+    const { result } = await run({ ...GL, 'release:entry': { existed: false, created: false, ...ok } }, GL_ARGS)
+    return same(result.blocked, [`The implementer release:entry made no release entry for v1.2.0, and the create command is ${GL_ENTRY_CREATE}.`])
+  }],
+  ['a closing cleanup with a failed entry create still runs the cleanup and reports the blocked reason', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': { existed: false, created: false, ...ok } }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), cmds: cleanupCmds(prompts), blocked: result.blocked }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], cmds: WT_CMDS, blocked: [`The implementer release:entry made no release entry for v1.2.0, and the create command is ${GH_ENTRY_CREATE}.`] })
+  }],
+  ['a closing cleanup with a denied entry create still runs the cleanup and keeps the handoff', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': { existed: false, created: false, blockers: [], deniedCommand: GH_ENTRY_CREATE } }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), handoff: result.handoff }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], handoff: { stage: 'release', command: GH_ENTRY_CREATE } })
+  }],
+  ['a closing cleanup with a dead entry agent still runs the cleanup and lands the entry in incomplete', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': null }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), incomplete: result.incomplete, blocked: result.blocked }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], incomplete: ['release:entry'], blocked: ['The implementer release:entry returned nothing.'] })
+  }],
+  ['a closing cleanup whose tag push fails runs no cleanup', async () => {
+    const { prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), 'release:tag': { tagged: true, pushed: false, ...ok } }, { ...CLOSING, tag: true })
+    return same(labels(prompts), ['prep:state', 'release:tag'])
+  }],
+  ['a failed tag push creates no entry', async () => {
+    const { result, prompts } = await run({ 'release:tag': { tagged: true, pushed: false, ...ok } })
+    return same({ entry: 'release:entry' in prompts, releaseEntry: result.releaseEntry }, { entry: false, releaseEntry: null })
+  }],
+  ['a tag on origin at another commit creates no entry', async () => {
+    const { prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.2.0')] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return !('release:entry' in prompts)
+  }],
+  ['a blocked prep with the tag on the merge commit creates no entry', async () => {
+    const { prompts } = await run(closingPrep({ tagLines: TAGGED, authOk: false }), { ...CLOSING, tag: true })
+    return !('release:entry' in prompts)
+  }],
+  ['a run under ceiling mr or with tag false creates no entry', async () => {
+    const capped = await run({}, { ...ARGS, ceiling: 'mr' })
+    const untagged = await run({}, { ...ARGS, tag: false })
+    return same([capped, untagged].map(({ prompts }) => 'release:entry' in prompts), [false, false])
+  }],
+  ['the entry prompt runs the view first and creates only when the view finds none', async () => {
+    const { prompts } = await run()
+    const p = prompts['release:entry']
+    return same({ order: p.includes(`run ${GH_ENTRY_VIEW}. If it exits 0, the entry exists, a draft included: return existed true and created false and run nothing else. If it fails because no release exists for the tag, write`) && p.includes(`Then run ${GH_ENTRY_CREATE} once`), message: p.includes('TAG MESSAGE:\nRelease 1.2.0\n') }, { order: true, message: true })
+  }],
+  ['the github entry prompt reads the origin tags to keep Latest on the newest version', async () => {
+    const { prompts } = await run()
+    const p = prompts['release:entry']
+    const read = p.indexOf('run git ls-remote --tags origin, and if it lists a vX.Y.Z tag with a higher version than v1.2.0, add --latest=false to the create command.')
+    return read > -1 && read < p.indexOf('Then run gh release create')
+  }],
+  ['the gitlab entry prompt passes --no-update and runs no create when the view fails for another reason', async () => {
+    const { prompts } = await run(GL, GL_ARGS)
+    const p = prompts['release:entry']
+    return same({ noUpdate: p.includes(GL_ENTRY_CREATE), guard: p.includes('The tag v1.2.0 is on origin and glab has no flag that refuses to create a missing tag, so if the view fails for any reason except no release for the tag, run no create.') }, { noUpdate: true, guard: true })
+  }],
+  ['a closing cleanup runs the Release phase for the entry, between Prep and Cleanup', async () => {
+    const { phases } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same(phases, ['Prep', 'Release', 'Cleanup'])
+  }],
   ...STAGES.map((s) => [`a dead ${s.label} blocks, lands in incomplete, and runs no later label`, async () => {
     const { result, prompts } = await run({ ...s.overrides, [s.label]: null }, { ...ARGS, ...s.args })
     return same({ blocked: result.blocked, incomplete: result.incomplete, labels: labels(prompts) },
@@ -1394,10 +1480,10 @@ const cases = [
     const { result, prompts } = await run({ ...closingPrep(), ...WT_RAN }, CLOSING)
     return same({ labels: labels(prompts), headSha: result.headSha, cmds: cleanupCmds(prompts) }, { labels: ['prep:state', 'cleanup:state', 'cleanup:run'], headSha: C, cmds: WT_CMDS })
   }],
-  ['a closing cleanup after an in-run tag runs no release:tag, returns the tag and removes the worktree', async () => {
+  ['a closing cleanup after an in-run tag runs no release:tag, reads the entry, returns the tag and removes the worktree', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
     return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag, cmds: cleanupCmds(prompts) },
-      { labels: ['prep:state', 'cleanup:state', 'cleanup:run'], existingTag: 'v1.2.0', tag: null, cmds: WT_CMDS })
+      { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: 'v1.2.0', tag: null, cmds: WT_CMDS })
   }],
   ['a release start with tag true whose tag read names tagName on the merge commit runs no release:tag and stops at release', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
@@ -1430,7 +1516,7 @@ const cases = [
   }],
   ['a release start with tag true and no tag on the merge commit tags, then runs the cleanup', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...WT_RAN }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag }, { labels: ['prep:state', 'release:tag', 'cleanup:state', 'cleanup:run'], existingTag: null, tag: 'v1.2.0' })
+    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag }, { labels: ['prep:state', 'release:tag', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: null, tag: 'v1.2.0' })
   }],
   ['a release start whose local branch moved past the PR head keeps both branches', async () => {
     const { result, prompts } = await run({ ...closingPrep(), ...stateWith({ localSha: D }), ...cleanupRun(resultOf(REMOVE), resultOf(PULL)) }, CLOSING)

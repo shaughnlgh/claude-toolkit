@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fills a worker type's template, starts the worker session with claude --bg and records it in the lead's scratchpad. Exit codes in docs/scripts.md.
+# Fills a worker type's template, starts the worker session with claude --bg and records it in the lead's scratchpad and in the plan note's sessions list. Exit codes in docs/scripts.md.
 set -uo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
@@ -55,6 +55,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$HERE/.." && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || die "scripts/lib/agents-list.sh not found"
 . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
+. "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
 tmpl="$ROOT/templates/worker-$type.md"  # --type chain runs a direct-chain note's route in a worker session
 [ -s "$tmpl" ] || fail "templates/worker-$type.md not found"
@@ -114,4 +115,50 @@ id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
 unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
 [ -n "$id" ] || unrecorded "claude --bg printed no 8-hex id"
 printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
+# Adds the worker's entry to the note's sessions list through vault-fs.sh, so plan tracking sees it before the worker claims it.
+record_session() {
+  local sid rows="" try cfg root dir sub rel tmp
+  for try in 1 2 3; do
+    rows=$(agents_json --all | jq -cn 'input | if type == "array" then . else error("not an array") end' 2>/dev/null) && break
+    rows=""; [ "$try" -eq 3 ] || sleep 1
+  done
+  sid=$(jq -r --arg i "$id" 'first(.[] | objects | select(.id == $i) | .sessionId // empty)' <<<"${rows:-[]}" 2>/dev/null)
+  [[ $sid =~ ^[0-9a-f-]{36}$ ]] || sid=""
+  cfg=$(vault_config_file) || { echo "no vault config" >&2; return 1; }
+  root=$(jq -r '(.vault_path | rtrimstr("/")) + "/" + .root_folder' "$cfg" 2>/dev/null) && root=$(cd "$root" 2>/dev/null && pwd -P) || { echo "cannot resolve the vault root" >&2; return 1; }
+  dir=$(cd "$(dirname "$note")" 2>/dev/null && pwd -P) || { echo "note directory not found" >&2; return 1; }
+  [[ $dir/ == "$root"/* ]] || { echo "note is outside the vault root" >&2; return 1; }
+  sub=${dir#"$root"}; sub=${sub#/}; rel=${sub:+$sub/}$(basename "$note") tmp=${sub:+$sub/}$(basename "$note" .md).spawn.tmp.md
+  rm -f "$root/$tmp"
+  (set -C; awk -v d="$(date +%F)" -v nm="$name" -v sid="$sid" '
+    function same(cid, cn) { return (sid != "" && cid == sid) || (cid == "" && cn == nm) }
+    function flush(   i, n, l, k, cid, cn, ind, st) {
+      ind = "  "
+      for (i = 1; i <= nb; i++) {
+        l = buf[i]; sub(/\r$/, "", l)
+        if (l ~ /^[ \t]*- /) { if (st) dup = dup || same(cid, cn); else { ind = l; sub(/-.*/, "", ind) }; st = 1; cid = ""; cn = "" }
+        k = l; sub(/^[ \t]*(- )?/, "", k)
+        if (k ~ /^id:/) { cid = k; sub(/^id:[ \t]*/, "", cid); sub(/[ \t]+$/, "", cid) }
+        if (k ~ /^name:/) { cn = k; sub(/^name:[ \t]*/, "", cn); gsub(/^"|"[ \t]*$/, "", cn) }
+      }
+      if (st) dup = dup || same(cid, cn)
+      n = nb; while (n > 0 && buf[n] ~ /^[ \t\r]*$/) n--
+      for (i = 1; i <= n; i++) print buf[i]
+      if (!dup) { print ind "- date: " d cr; print ind "  summary: \"" nm ": in progress\"" cr; print ind "  id:" (sid == "" ? "" : " " sid) cr; print ind "  name: \"" nm "\"" cr }
+      for (i = n + 1; i <= nb; i++) print buf[i]
+      ins = 0; done = 1
+    }
+    NR == 1 && $0 ~ /^---\r?$/ { fm = 1; cr = ($0 ~ /\r$/) ? "\r" : ""; print; next }
+    fm == 1 && $0 ~ /^---\r?$/ { if (ins) flush(); fm = 2; print; next }
+    fm == 1 && ins && $0 ~ /^[A-Za-z_]/ { flush() }
+    fm == 1 && ins { buf[++nb] = $0; next }
+    fm == 1 && $0 ~ /^sessions:/ { if ($0 !~ /^sessions:[ \t]*(\[\])?[ \t]*\r?$/) exit 3; print "sessions:" cr; ins = 1; next }
+    { print }
+    END { if (!done) exit 3 }
+  ' "$root/$rel" > "$root/$tmp") || { rm -f "$root/$tmp"; echo "the note has no block-list sessions key in its frontmatter" >&2; return 1; }
+  bash "$HERE/vault-fs.sh" mv "$tmp" "$rel" >/dev/null || { rm -f "$root/$tmp"; return 1; }
+}
+if [ "$note" != - ]; then
+  why=$(record_session 2>&1 >/dev/null) || printf 'warning: no sessions entry written on %s (%s), the worker records itself\n' "$note" "${why%%$'\n'*}" >&2
+fi
 finish 0 "STARTED $id $name"
