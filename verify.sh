@@ -734,7 +734,7 @@ suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 72
+suite_ok "worker-spawn behavior suite" "$out" 79
 out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "worker-watch behavior suite" "$out" 74
 
@@ -765,7 +765,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 531
+  suite_ok "ship-runner control-flow suite" "$out" 535
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi

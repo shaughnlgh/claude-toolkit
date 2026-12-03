@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fills a worker type's template, starts the worker session with claude --bg and records it in the lead's scratchpad and in the plan note's sessions list. Exit codes in docs/scripts.md.
+# Fills a worker type's template, records a placeholder entry in the plan note's sessions list, starts the worker session with claude --bg and records it in the lead's scratchpad. Exit codes in docs/scripts.md.
 set -uo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
@@ -104,61 +104,86 @@ while jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$rows" >/dev/null; do
   n=$((n + 1)); [ "$n" -le 9 ] || fail "no free name after $base-9"; name="$base-$n"
 done
 fill worker_name "$name"
-args=(--bg -n "$name" --permission-mode "$mode" --model "$model" --effort "$effort")
-cache=$(cd "$HOME/.claude/plugins/cache" 2>/dev/null && pwd -P)
-# A lead that loaded this plugin by path gets a worker on the same copy.
-[ -n "$cache" ] && [[ $ROOT/ == "$cache"/* ]] || args+=(--plugin-dir "$ROOT")
-out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || fail "claude --bg exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"
-# The start line reads "backgrounded · <id> · <name>".
-id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
-# claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
-unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
-[ -n "$id" ] || unrecorded "claude --bg printed no 8-hex id"
-printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
-# Adds the worker's entry to the note's sessions list through vault-fs.sh, so plan tracking sees it before the worker claims it.
-record_session() {
-  local sid rows="" try cfg root dir sub rel tmp
-  for try in 1 2 3; do
-    rows=$(agents_json --all | jq -cn 'input | if type == "array" then . else error("not an array") end' 2>/dev/null) && break
-    rows=""; [ "$try" -eq 3 ] || sleep 1
-  done
-  sid=$(jq -r --arg i "$id" 'first(.[] | objects | select(.id == $i) | .sessionId // empty)' <<<"${rows:-[]}" 2>/dev/null)
-  [[ $sid =~ ^[0-9a-f-]{36}$ ]] || sid=""
+today=$(date +%F)
+# Adds or removes the worker's placeholder entry on the note's sessions list through vault-fs.sh. Returns 0 when the note changed, 4 when it stayed as it was.
+sessions_edit() {
+  local op=$1 cfg root dir sub rel tmp arc
   cfg=$(vault_config_file) || { echo "no vault config" >&2; return 1; }
   root=$(jq -r '(.vault_path | rtrimstr("/")) + "/" + .root_folder' "$cfg" 2>/dev/null) && root=$(cd "$root" 2>/dev/null && pwd -P) || { echo "cannot resolve the vault root" >&2; return 1; }
   dir=$(cd "$(dirname "$note")" 2>/dev/null && pwd -P) || { echo "note directory not found" >&2; return 1; }
   [[ $dir/ == "$root"/* ]] || { echo "note is outside the vault root" >&2; return 1; }
   sub=${dir#"$root"}; sub=${sub#/}; rel=${sub:+$sub/}$(basename "$note") tmp=${sub:+$sub/}$(basename "$note" .md).spawn.tmp.md
   rm -f "$root/$tmp"
-  (set -C; awk -v d="$(date +%F)" -v nm="$name" -v sid="$sid" '
-    function same(cid, cn) { return (sid != "" && cid == sid) || (cid == "" && cn == nm) }
-    function flush(   i, n, l, k, cid, cn, ind, st) {
-      ind = "  "
-      for (i = 1; i <= nb; i++) {
-        l = buf[i]; sub(/\r$/, "", l)
-        if (l ~ /^[ \t]*- /) { if (st) dup = dup || same(cid, cn); else { ind = l; sub(/-.*/, "", ind) }; st = 1; cid = ""; cn = "" }
-        k = l; sub(/^[ \t]*(- )?/, "", k)
-        if (k ~ /^id:/) { cid = k; sub(/^id:[ \t]*/, "", cid); sub(/[ \t]+$/, "", cid) }
-        if (k ~ /^name:/) { cn = k; sub(/^name:[ \t]*/, "", cn); gsub(/^"|"[ \t]*$/, "", cn) }
+  if [ "$op" = add ]; then
+    (set -C; awk -v d="$today" -v nm="$name" '
+      function unq(v) { sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); if (length(v) >= 2 && substr(v, 1, 1) == substr(v, length(v), 1) && index("\"\047", substr(v, 1, 1))) v = substr(v, 2, length(v) - 2); return v }
+      function same(cid, cn) { return cid == "" && cn == nm }
+      function flush(   i, n, l, k, cid, cn, ind, st) {
+        ind = "  "
+        for (i = 1; i <= nb; i++) {
+          l = buf[i]; sub(/\r$/, "", l)
+          if (l ~ /^[ \t]*- /) { if (st) dup = dup || same(cid, cn); else { ind = l; sub(/-.*/, "", ind) }; st = 1; cid = ""; cn = "" }
+          k = l; sub(/^[ \t]*(- )?/, "", k)
+          if (k ~ /^id:/) cid = unq(substr(k, 4))
+          if (k ~ /^name:/) cn = unq(substr(k, 6))
+        }
+        if (st) dup = dup || same(cid, cn)
+        n = nb; while (n > 0 && buf[n] ~ /^[ \t\r]*$/) n--
+        for (i = 1; i <= n; i++) print buf[i]
+        if (!dup) { print ind "- date: " d cr; print ind "  summary: \"" nm ": in progress\"" cr; print ind "  id:" cr; print ind "  name: \"" nm "\"" cr }
+        for (i = n + 1; i <= nb; i++) print buf[i]
+        ins = 0; done = 1
       }
-      if (st) dup = dup || same(cid, cn)
-      n = nb; while (n > 0 && buf[n] ~ /^[ \t\r]*$/) n--
-      for (i = 1; i <= n; i++) print buf[i]
-      if (!dup) { print ind "- date: " d cr; print ind "  summary: \"" nm ": in progress\"" cr; print ind "  id:" (sid == "" ? "" : " " sid) cr; print ind "  name: \"" nm "\"" cr }
-      for (i = n + 1; i <= nb; i++) print buf[i]
-      ins = 0; done = 1
-    }
-    NR == 1 && $0 ~ /^---\r?$/ { fm = 1; cr = ($0 ~ /\r$/) ? "\r" : ""; print; next }
-    fm == 1 && $0 ~ /^---\r?$/ { if (ins) flush(); fm = 2; print; next }
-    fm == 1 && ins && $0 ~ /^[A-Za-z_]/ { flush() }
-    fm == 1 && ins { buf[++nb] = $0; next }
-    fm == 1 && $0 ~ /^sessions:/ { if ($0 !~ /^sessions:[ \t]*(\[\])?[ \t]*\r?$/) exit 3; print "sessions:" cr; ins = 1; next }
-    { print }
-    END { if (!done) exit 3 }
-  ' "$root/$rel" > "$root/$tmp") || { rm -f "$root/$tmp"; echo "the note has no block-list sessions key in its frontmatter" >&2; return 1; }
+      NR == 1 && $0 ~ /^---\r?$/ { fm = 1; cr = ($0 ~ /\r$/) ? "\r" : ""; print; next }
+      fm == 1 && $0 ~ /^---\r?$/ { if (ins) flush(); fm = 2; print; next }
+      fm == 1 && ins && $0 ~ /^[A-Za-z_]/ { flush() }
+      fm == 1 && ins { buf[++nb] = $0; next }
+      fm == 1 && $0 ~ /^sessions:/ { if ($0 !~ /^sessions:[ \t]*(\[\])?[ \t]*\r?$/) exit 3; print "sessions:" cr; ins = 1; next }
+      { print }
+      END { if (!done) exit 3; if (dup) exit 4 }
+    ' "$root/$rel" > "$root/$tmp") && arc=0 || arc=$?
+    [ "$arc" -ne 4 ] || { rm -f "$root/$tmp"; return 4; }
+    [ "$arc" -eq 0 ] || { rm -f "$root/$tmp"; echo "the note has no block-list sessions key in its frontmatter" >&2; return 1; }
+  else
+    (set -C; awk -v d="$today" -v nm="$name" '
+      function bare(l) { sub(/\r$/, "", l); sub(/^[ \t]*/, "", l); return l }
+      { a[++n] = $0 }
+      END {
+        for (i = 2; i <= n && !fm; i++) if (a[i] ~ /^---\r?$/) fm = i
+        for (i = fm - 4; i >= 2 && !drop; i--)
+          if (bare(a[i]) == "- date: " d && bare(a[i + 1]) == "summary: \"" nm ": in progress\"" && bare(a[i + 2]) == "id:" && bare(a[i + 3]) == "name: \"" nm "\"") drop = i
+        for (i = 1; i <= n; i++) if (!drop || i < drop || i > drop + 3) print a[i]
+      }
+    ' "$root/$rel" > "$root/$tmp") || { rm -f "$root/$tmp"; echo "cannot rewrite the note" >&2; return 1; }
+  fi
+  if cmp -s "$root/$rel" "$root/$tmp"; then rm -f "$root/$tmp"; return 4; fi
   bash "$HERE/vault-fs.sh" mv "$tmp" "$rel" >/dev/null || { rm -f "$root/$tmp"; return 1; }
 }
+# The entry goes in before the worker starts, so the worker's own writes to the note never race the script's.
+wrote=0
 if [ "$note" != - ]; then
-  why=$(record_session 2>&1 >/dev/null) || printf 'warning: no sessions entry written on %s (%s), the worker records itself\n' "$note" "${why%%$'\n'*}" >&2
+  why=$(sessions_edit add 2>&1 >/dev/null); rc=$?
+  case $rc in
+    0) wrote=1 ;;
+    4) ;;
+    *) printf 'warning: no sessions entry written on %s (%s), the worker records itself\n' "$note" "${why%%$'\n'*}" >&2 ;;
+  esac
 fi
+# A worker that never started must not leave its placeholder behind. A failed removal warns and changes no exit code.
+drop_placeholder() {
+  [ "$wrote" -eq 1 ] || return 0
+  why=$(sessions_edit remove 2>&1 >/dev/null); rc=$?
+  case $rc in 0 | 4) ;; *) printf 'warning: the placeholder entry on %s was not removed (%s)\n' "$note" "${why%%$'\n'*}" >&2 ;; esac
+}
+args=(--bg -n "$name" --permission-mode "$mode" --model "$model" --effort "$effort")
+cache=$(cd "$HOME/.claude/plugins/cache" 2>/dev/null && pwd -P)
+# A lead that loaded this plugin by path gets a worker on the same copy.
+[ -n "$cache" ] && [[ $ROOT/ == "$cache"/* ]] || args+=(--plugin-dir "$ROOT")
+out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || { drop_placeholder; fail "claude --bg exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"; }
+# The start line reads "backgrounded · <id> · <name>".
+id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
+# claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
+unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
+[ -n "$id" ] || { drop_placeholder; unrecorded "claude --bg printed no 8-hex id"; }
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
 finish 0 "STARTED $id $name"

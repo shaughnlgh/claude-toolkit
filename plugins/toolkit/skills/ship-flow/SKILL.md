@@ -74,7 +74,7 @@ For `merge` and `release`, keep the PR or MR `url` and `number` (the iid on GitL
 
 `recordedSha` is the commit sha the plan note records under Plan Changes During Execution from an earlier ship-flow run, or an empty string.
 
-The latest remote `vX.Y.Z` tag from `git ls-remote --tags origin` feeds the release suggestion: `tagName` is that tag with its patch number raised by one, or `v0.1.0` when no such tag exists, unless rule 5 named one, and `tagMessage` is the first line of the commit message, which also fills the notes of a release entry that a release-only run or the closing cleanup creates for a tag already on origin, in place of that tag's own annotation. When the grep finds a tag trigger, keep the file and line for the preview with the sentence "A tag push starts the job at <file>:<line>."
+The latest remote `vX.Y.Z` tag from `git ls-remote --tags origin` feeds the release suggestion: `tagName` is that tag with its patch number raised by one, or `v0.1.0` when no such tag exists, unless rule 5 named one, and `tagMessage` is the first line of the commit message. A release entry that a release-only run or the closing cleanup creates for a tag already on origin takes its notes from that tag's own annotation, or from the commit message when the tag is lightweight, and never from `tagMessage`. When the grep finds a tag trigger, keep the file and line for the preview with the sentence "A tag push starts the job at <file>:<line>."
 
 ## 3b. Several repos
 

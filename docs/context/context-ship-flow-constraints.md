@@ -106,7 +106,7 @@ The `ship-flow` skill launches the `ship-runner` workflow to carry a reviewed sl
 
 ## Release entry commands
 
-- `gh release create` refuses `--notes-from-tag` together with `--generate-notes`. The `release:entry` stage writes the tag message to a notes file and passes it with `--notes-file` beside `--generate-notes`, so GitHub puts the file text first and the generated notes after it. A change to the create command keeps the notes file and drops neither flag.
+- `gh release create` refuses `--notes-from-tag` together with `--generate-notes`. The `release:entry` stage writes the notes text to a notes file, the run's tag message when it pushed the tag and the existing tag's annotation (the commit message for a lightweight tag) on a repair run, and passes it with `--notes-file` beside `--generate-notes`, so GitHub puts the file text first and the generated notes after it. A change to the create command keeps the notes file and drops neither flag.
 - `gh` sends no `make_latest` value unless `--latest` is passed, and the GitHub API marks a newly published release as Latest by default. A repair of an older tag therefore passes `--latest=false` when `git ls-remote --tags origin` lists a higher `vX.Y.Z` tag, so the repaired release does not take Latest from the newer one.
 - `glab release create` has no `--verify-tag` flag and updates an existing release unless `--no-update` is passed. The GitLab command passes `--no-update`, and the stage runs no create when the view fails for any reason except no release for the tag, because the tag is already on origin and `glab` cannot refuse to create a missing one. `glab` has no latest flag, and GitLab orders releases by release date.
 

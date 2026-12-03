@@ -270,6 +270,7 @@ let reviewDecision = ''
 let merged = null
 let tag = null
 let existingTag = null
+let tagObject = ''
 let releaseEntry = null
 let carried = null
 let mergeReady = null
@@ -369,7 +370,12 @@ if (!fetchHalted && !halted('verifier', 'prep:state', 'prep', prep)) {
     const refs = (prep.tagLines || []).map((l) => l.trim().split(/\s+/)).filter(([sha, ref]) => isHex(sha) && (ref || '').startsWith('refs/tags/'))
     // Only a tag named tagName counts, and an annotated tag shows its commit on the ^{} line.
     const named = refs.filter(([, ref]) => ref.replace(/\^\{\}$/, '') === `refs/tags/${a.tagName}`)
-    if (prMerged && named.some(([sha]) => sha.startsWith(a.mergedSha))) existingTag = a.tagName
+    if (prMerged && named.some(([sha]) => sha.startsWith(a.mergedSha))) {
+      existingTag = a.tagName
+      // An annotated tag lists its own object sha beside the ^{} line, and a lightweight tag lists only the commit.
+      const own = named.find(([, ref]) => !ref.endsWith('^{}'))
+      tagObject = own && named.some(([, ref]) => ref.endsWith('^{}')) ? own[0] : ''
+    }
     else if (prMerged && named.length) {
       const [other] = named.find(([, ref]) => ref.endsWith('^{}')) || named[0]
       blocked.push(`The tag ${a.tagName} already points at ${other}, not the merge commit ${a.mergedSha}, so no tag was pushed.`)
@@ -994,12 +1000,18 @@ if (runs('release') && merged && (tag || existingTag)) {
     : ` The tag ${name} is on origin and glab has no flag that refuses to create a missing tag, so if the view fails for any reason except no release for the tag, run no create.`
   const cmds = GH ? `${view}, git ls-remote --tags origin, and ${create} with --latest=false added when origin holds a higher vX.Y.Z tag` : `${view}, and ${create}`
   const before = blocked.length
+  // A tag this run did not push keeps its own annotation, or its commit message when it is lightweight, as the notes text.
+  const repair = !tag
+  const read = GH
+    ? `gh api repos/${a.remotePath}/git/${tagObject ? `tags/${tagObject}` : `commits/${a.mergedSha}`} --jq .message`
+    : `glab api projects/${PROJECT}/repository/${tagObject ? `tags/${name}` : `commits/${a.mergedSha}`}`
+  const readOut = GH ? 'its output' : 'the message field of its JSON output'
+  const readStep = `run ${read}, and if it fails or prints no message return created false, name the read command in blockers and run no create, else write ${readOut} to ${notes} with the Write tool, reading the file first when it already exists`
+  const write = repair ? readStep : `write the TAG MESSAGE above to ${notes} with the Write tool, reading the file first when it already exists`
+  const allowed = repair ? `${read}, ${cmds}, after writing that message to the notes file with the Write tool` : `${cmds}, after writing the TAG MESSAGE to that file with the Write tool`
   const r = await run('implementer', 'release:entry', 'Release', ENTRY, `${CONTEXT}
 
-TAG MESSAGE:
-${a.tagMessage}
-
-In ${a.repoRoot}, run ${view}. If it exits 0, the entry exists, a draft included: return existed true and created false and run nothing else. If it fails because no release exists for the tag, write the TAG MESSAGE above to ${notes} with the Write tool, reading the file first when it already exists, then ${steps} and return existed false and created true.${guard} If the create fails, return created false and name the create command in blockers. Change no file in the repo. ${gitRule(`${cmds}, after writing the TAG MESSAGE to that file with the Write tool`)} ${BLOCKER_RULE} ${DENIAL_RULE} Return existed as whether the view found the entry, created as whether the create succeeded, ${RETURN_STOP}`)
+${repair ? '' : `TAG MESSAGE:\n${a.tagMessage}\n\n`}In ${a.repoRoot}, run ${view}. If it exits 0, the entry exists, a draft included: return existed true and created false and run nothing else. If it fails because no release exists for the tag, ${write}, then ${steps} and return existed false and created true.${guard} If the create fails, return created false and name the create command in blockers. Change no file in the repo. ${gitRule(allowed)} ${BLOCKER_RULE} ${DENIAL_RULE} Return existed as whether the view found the entry, created as whether the create succeeded, ${RETURN_STOP}`)
   if (!halted('implementer', 'release:entry', 'release', r)) {
     if (r.existed || r.created) releaseEntry = { tag: name, existed: r.existed === true, created: r.created === true }
     else blocked.push(`The implementer release:entry made no release entry for ${name}, and the create command is ${create}.`)

@@ -1378,6 +1378,26 @@ const cases = [
     const p = prompts['release:entry']
     return same({ noUpdate: p.includes(GL_ENTRY_CREATE), guard: p.includes('The tag v1.2.0 is on origin and glab has no flag that refuses to create a missing tag, so if the view fails for any reason except no release for the tag, run no create.') }, { noUpdate: true, guard: true })
   }],
+  ['the entry prompt of a fresh push writes the TAG MESSAGE and names no annotation read', async () => {
+    const { prompts } = await run()
+    const p = prompts['release:entry']
+    return same({ message: p.includes('write the TAG MESSAGE above to /scratch/ship-release-notes-v1.2.0.md'), read: p.includes('gh api repos') }, { message: true, read: false })
+  }],
+  ['the entry prompt of a repair run reads the annotated tag from GitHub and writes no tagMessage', async () => {
+    const { prompts } = await run(closingPrep({ tagLines: TAGGED }), { ...CLOSING, tag: true })
+    const p = prompts['release:entry']
+    const read = `gh api repos/o/r/git/tags/${'1'.repeat(40)} --jq .message`
+    return same({ read: p.includes(`run ${read}, and if it fails`) && p.includes(`${read}, ${GH_ENTRY_VIEW}`), message: p.includes('TAG MESSAGE') || p.includes('Release 1.2.0') }, { read: true, message: false })
+  }],
+  ['the entry prompt of a repair run reads the commit message when the tag is lightweight', async () => {
+    const { prompts } = await run(closingPrep({ tagLines: [`${M}\trefs/tags/v1.2.0`] }), { ...CLOSING, tag: true })
+    return prompts['release:entry'].includes(`run gh api repos/o/r/git/commits/${M} --jq .message, and if it fails`)
+  }],
+  ['the entry prompt of a repair run reads the annotated tag from GitLab', async () => {
+    const { prompts } = await run(closingPrep({ tagLines: TAGGED }), { ...CLOSING, tag: true, host: 'gitlab', remotePath: 'g/r' })
+    const p = prompts['release:entry']
+    return p.includes('run glab api projects/g%2Fr/repository/tags/v1.2.0, and if it fails') && p.includes('the message field of its JSON output') && !p.includes('TAG MESSAGE')
+  }],
   ['a closing cleanup runs the Release phase for the entry, between Prep and Cleanup', async () => {
     const { phases } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
     return same(phases, ['Prep', 'Release', 'Cleanup'])
