@@ -360,15 +360,15 @@ if (!fetchHalted && !halted('verifier', 'prep:state', 'prep', prep)) {
     reviewDecision = prep.existingMr.reviewDecision || ''
   }
   if (START === 'release') {
-    merged = { sha: a.mergedSha, kind: 'unknown' }
     const prMerged = /^merged$/i.test(prep.mrState || '')
+    merged = prMerged ? { sha: a.mergedSha, kind: 'unknown' } : null
     headSha = prMerged && isHex(prep.mrHeadSha || '') ? prep.mrHeadSha : null
     if (!prMerged) blocked.push(`The PR or MR ${a.mr.url} reads as ${prep.mrState || 'no state'}, not merged, so the run pushes no tag and cleans up nothing.`)
     const refs = (prep.tagLines || []).map((l) => l.trim().split(/\s+/)).filter(([sha, ref]) => isHex(sha) && (ref || '').startsWith('refs/tags/'))
     // Only a tag named tagName counts, and an annotated tag shows its commit on the ^{} line.
     const named = refs.filter(([, ref]) => ref.replace(/\^\{\}$/, '') === `refs/tags/${a.tagName}`)
-    if (named.some(([sha]) => sha.startsWith(a.mergedSha))) existingTag = a.tagName
-    else if (named.length) {
+    if (prMerged && named.some(([sha]) => sha.startsWith(a.mergedSha))) existingTag = a.tagName
+    else if (prMerged && named.length) {
       const [other] = named.find(([, ref]) => ref.endsWith('^{}')) || named[0]
       blocked.push(`The tag ${a.tagName} already points at ${other}, not the merge commit ${a.mergedSha}, so no tag was pushed.`)
     }

@@ -1422,7 +1422,7 @@ const cases = [
   }],
   ['a release start whose PR reads open blocks, keeps headSha null and runs no cleanup command', async () => {
     const { result, prompts } = await run({ ...closingPrep({ mrState: 'OPEN' }), ...WT_RAN }, CLOSING)
-    return same({ headSha: result.headSha, blocked: result.blocked, run: 'cleanup:run' in prompts }, { headSha: null, blocked: [`The PR or MR ${PR_URL} reads as OPEN, not merged, so the run pushes no tag and cleans up nothing.`], run: false })
+    return same({ headSha: result.headSha, merged: result.merged, blocked: result.blocked, run: 'cleanup:run' in prompts }, { headSha: null, merged: null, blocked: [`The PR or MR ${PR_URL} reads as OPEN, not merged, so the run pushes no tag and cleans up nothing.`], run: false })
   }],
   ['a release start whose merge commit carries only a tag other than tagName still tags', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED_OTHER }), ...WT_RAN }, { ...CLOSING, tag: true })
