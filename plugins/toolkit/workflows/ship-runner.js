@@ -188,7 +188,12 @@ const list = (itemSchema) => ({ type: 'array', items: itemSchema })
 const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties) })
 const stage = (properties) => obj({ ...properties, blockers: strList, deniedCommand: str })
 
-const PREP = stage({ branch: str, headSha: str, remoteSha: str, porcelain: strList, staged: strList, authOk: bool, existingMr: obj({ url: str, number: num, reviewDecision: str, baseBranch: str }), ...(LOG_CMD ? { logShas: strList } : {}) })
+// A release start pushes no commit, so it reads the PR or MR head from the host, never from a checkout's HEAD, and it reads the remote tags.
+const mrApiOf = (number) => `glab api projects/${PROJECT}/merge_requests/${number}`
+const HEAD_READ = START === 'release' ? (GH ? `gh pr view ${a.mr.number} --json headRefOid,state` : mrApiOf(a.mr.number)) : ''
+// A release start may follow a run that already tagged the merge, so it reads origin's tags before it tags.
+const TAG_READ = START === 'release' && TAG_WANTED ? `git ls-remote --tags origin 'refs/tags/${a.tagName}' 'refs/tags/${a.tagName}^{}'` : ''
+const PREP = stage({ branch: str, headSha: str, remoteSha: str, porcelain: strList, staged: strList, authOk: bool, existingMr: obj({ url: str, number: num, reviewDecision: str, baseBranch: str }), ...(LOG_CMD ? { logShas: strList } : {}), ...(HEAD_READ ? { mrHeadSha: str, mrState: str } : {}), ...(TAG_READ ? { tagLines: strList } : {}) })
 const COMMIT = stage({ sha: str })
 const PUSH = stage({ localSha: str, remoteSha: str })
 const MR = stage({ url: str, number: num, reviewDecision: str })
@@ -221,7 +226,7 @@ const OPEN_STATE = GH ? 'OPEN' : 'opened'
 const REVIEW_DECISION = '(the reviewDecision field on GitHub, an empty string on GitLab)'
 // GitHub node ids and GitLab discussion ids both fit this pattern, so anything else is unsafe to put in a command.
 const safeId = (v) => typeof v === 'string' && /^[A-Za-z0-9_=:-]+$/.test(v)
-const mrApi = () => `glab api projects/${PROJECT}/merge_requests/${mrRef.number}`
+const mrApi = () => mrApiOf(mrRef.number)
 const mergeCmd = () => (GH
   ? `gh pr merge ${mrRef.number} --merge --match-head-commit ${headSha}`
   : `glab mr merge ${mrRef.number} --sha ${headSha} --auto-merge=false --yes`)
@@ -263,6 +268,7 @@ let headLog = []
 let reviewDecision = ''
 let merged = null
 let tag = null
+let existingTag = null
 let carried = null
 let mergeReady = null
 let mergeRefusal = null
@@ -294,12 +300,13 @@ const run = (who, label, phaseName, schema, prompt) => agent(prompt, { label, ph
 
 const finish = () => {
   log(`incomplete: ${incomplete.join(', ') || 'none'}`)
-  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, cleanup, handoff, blocked, incomplete }
+  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, existingTag, cleanup, handoff, blocked, incomplete }
 }
 
 phase('Prep')
 const PREP_TAIL = LOG_CMD ? `${MR_LOOKUP}, and ${LOG_CMD}` : `and ${MR_LOOKUP}`
-const PREP_CMDS = `git -c core.quotePath=false status --porcelain -uall, git branch --show-current, git rev-parse HEAD, git ls-remote origin ${REMOTE_REF}, git -c core.quotePath=false diff --cached --name-only, ${AUTH_CMD}, ${PREP_TAIL}`
+const PREP_CMDS = `git -c core.quotePath=false status --porcelain -uall, git branch --show-current, git rev-parse HEAD, git ls-remote origin ${REMOTE_REF}, git -c core.quotePath=false diff --cached --name-only, ${AUTH_CMD}, ${[HEAD_READ, TAG_READ].filter(Boolean).map((c) => `${c}, `).join('')}${PREP_TAIL}`
+const RELEASE_RETURN = `${HEAD_READ ? ' Return mrHeadSha as the headRefOid field on GitHub, or the sha field on GitLab, or an empty string when the read printed none, and mrState as the state field.' : ''}${TAG_READ ? ` Return tagLines as the lines that ${TAG_READ} printed, exactly as printed, or an empty list when it printed none.` : ''}`
 const LOG_RETURN = LOG_CMD ? ` Return logShas as the shas ${LOG_CMD} printed, or an empty list when it printed none.` : ''
 // git-safety blocks git fetch, so the verifier that reads the log never runs it.
 const FETCH = stage({ fetched: bool })
@@ -317,7 +324,7 @@ In ${a.repoRoot}, run ${FETCH_CMD} once. Change no file. ${gitRule(FETCH_CMD)} $
 }
 const prep = fetchHalted ? null : await run('verifier', 'prep:state', 'Prep', PREP, `${CONTEXT}
 
-In ${a.repoRoot}, run each of these commands once: ${PREP_CMDS}. Change no file. Return branch as the git branch --show-current output, or an empty string on a detached HEAD. Return headSha as the git rev-parse HEAD output. Return remoteSha as the sha on the ${REMOTE_REF} line of the ls-remote output, or an empty string when it printed no line. Return porcelain as the status lines exactly as printed, and staged as the diff --cached lines. Return authOk true only when ${AUTH_CMD} exited 0. Return existingMr as the url, number (the iid on GitLab), reviewDecision ${REVIEW_DECISION} and baseBranch (the baseRefName field on GitHub, the target_branch field on GitLab) of an open PR or MR for ${a.branch} from the last command, or url empty, number 0, reviewDecision empty and baseBranch empty when there is none or it is closed or merged. A lookup that finds no PR or MR is not a blocker.${LOG_RETURN} ${gitRule(PREP_CMDS)} ${BLOCKER_RULE} ${DENIAL_RULE} Return ${RETURN_STOP}`)
+In ${a.repoRoot}, run each of these commands once: ${PREP_CMDS}. Change no file. Return branch as the git branch --show-current output, or an empty string on a detached HEAD. Return headSha as the git rev-parse HEAD output. Return remoteSha as the sha on the ${REMOTE_REF} line of the ls-remote output, or an empty string when it printed no line. Return porcelain as the status lines exactly as printed, and staged as the diff --cached lines. Return authOk true only when ${AUTH_CMD} exited 0. Return existingMr as the url, number (the iid on GitLab), reviewDecision ${REVIEW_DECISION} and baseBranch (the baseRefName field on GitHub, the target_branch field on GitLab) of an open PR or MR for ${a.branch} from the last command, or url empty, number 0, reviewDecision empty and baseBranch empty when there is none or it is closed or merged. A lookup that finds no PR or MR is not a blocker.${LOG_RETURN}${RELEASE_RETURN} ${gitRule(PREP_CMDS)} ${BLOCKER_RULE} ${DENIAL_RULE} Return ${RETURN_STOP}`)
 let existingMr = null
 if (!fetchHalted && !halted('verifier', 'prep:state', 'prep', prep)) {
   const present = porcelainPaths(prep.porcelain || [])
@@ -352,9 +359,22 @@ if (!fetchHalted && !halted('verifier', 'prep:state', 'prep', prep)) {
     if (RANK.mr <= ceilingRank && prep.existingMr.baseBranch && prep.existingMr.baseBranch !== TARGET) blocked.push(`The open PR or MR ${prep.existingMr.url} targets ${prep.existingMr.baseBranch}, not ${TARGET}.`)
     reviewDecision = prep.existingMr.reviewDecision || ''
   }
-  if (START === 'release') merged = { sha: a.mergedSha, kind: 'unknown' }
+  if (START === 'release') {
+    const prMerged = /^merged$/i.test(prep.mrState || '')
+    merged = prMerged ? { sha: a.mergedSha, kind: 'unknown' } : null
+    headSha = prMerged && isHex(prep.mrHeadSha || '') ? prep.mrHeadSha : null
+    if (!prMerged) blocked.push(`The PR or MR ${a.mr.url} reads as ${prep.mrState || 'no state'}, not merged, so the run pushes no tag and cleans up nothing.`)
+    const refs = (prep.tagLines || []).map((l) => l.trim().split(/\s+/)).filter(([sha, ref]) => isHex(sha) && (ref || '').startsWith('refs/tags/'))
+    // Only a tag named tagName counts, and an annotated tag shows its commit on the ^{} line.
+    const named = refs.filter(([, ref]) => ref.replace(/\^\{\}$/, '') === `refs/tags/${a.tagName}`)
+    if (prMerged && named.some(([sha]) => sha.startsWith(a.mergedSha))) existingTag = a.tagName
+    else if (prMerged && named.length) {
+      const [other] = named.find(([, ref]) => ref.endsWith('^{}')) || named[0]
+      blocked.push(`The tag ${a.tagName} already points at ${other}, not the merge commit ${a.mergedSha}, so no tag was pushed.`)
+    }
+  }
   headLog = prep.logShas || []
-  if (open()) stoppedAt = Object.keys(RANK)[Math.min(startRank - 1, ceilingRank)]
+  if (open()) stoppedAt = existingTag ? 'release' : Object.keys(RANK)[Math.min(startRank - 1, ceilingRank)]
 }
 
 if (runs('commit')) {
@@ -940,7 +960,7 @@ From ${a.repoRoot}, ${how}. Change no file. ${gitRule(MERGE_CMDS)} ${BLOCKER_RUL
   }
 }
 
-if (runs('release') && merged) {
+if (runs('release') && merged && !existingTag) {
   phase('Release')
   const TAG_CMDS = `git fetch origin ${TARGET}, git tag -a ${a.tagName} -m <tag message> ${merged.sha}, and git push origin ${a.tagName}`
   const r = await run('implementer', 'release:tag', 'Release', TAG, `${CONTEXT}
@@ -986,12 +1006,14 @@ const cleanupCommands = (s) => {
   if (clean && onDefault) cmds.push(`git pull --ff-only origin '${TARGET}'`)
   else if (clean && s.mainBranch !== a.branch) cleanup.skipped.push(`The main checkout is on ${where}, so it stays there and is not pulled.`)
   let localGone = !s.localSha
-  if (s.localSha && s.localSha !== headSha) cleanup.skipped.push(`The local branch ${a.branch} is at ${s.localSha}, not the merged head ${headSha}, so it stays.`)
+  if (s.localSha && !headSha) cleanup.skipped.push(`The local branch ${a.branch} stays, because this run did not read the merged head.`)
+  else if (s.localSha && s.localSha !== headSha) cleanup.skipped.push(`The local branch ${a.branch} is at ${s.localSha}, not the merged head ${headSha}, so it stays.`)
   else if (s.localSha && elsewhere) cleanup.skipped.push(`The branch ${a.branch} is checked out in another worktree, so it stays.`)
   else if (s.localSha && s.mainBranch === a.branch && !onDefault) cleanup.skipped.push(`The branch ${a.branch} is checked out in the main checkout, so it stays.`)
   else if (s.localSha) { cmds.push(`git branch -d '${a.branch}'`); localGone = true }
-  if (s.remoteSha && s.remoteSha !== headSha) cleanup.skipped.push(`origin/${a.branch} is at ${s.remoteSha}, not the merged head ${headSha}, so it stays.`)
-  else if (s.remoteSha && !localGone) cleanup.skipped.push(`origin/${a.branch} stays while the local branch stays, so git branch -d can still prove the merge.`)
+  if (s.remoteSha && !headSha) cleanup.skipped.push(`origin/${a.branch} stays, because this run did not read the merged head.`)
+  else if (s.remoteSha && s.remoteSha !== headSha) cleanup.skipped.push(`origin/${a.branch} is at ${s.remoteSha}, not the merged head ${headSha}, so it stays.`)
+  else if (s.remoteSha && !localGone) cleanup.skipped.push(`origin/${a.branch} stays while the local branch stays, so the remote branch goes only after the local one.`)
   else if (s.remoteSha) cmds.push(PUSH_DELETE)
   return cmds
 }
@@ -1011,7 +1033,7 @@ const settleCleanup = (cmds, results) => {
     cleanup.failed.push(`${cmd}: ${(r.output || '').split('\n')[0]}`)
   })
 }
-if (a.ceiling === 'merge' && a.mainRoot && START !== 'release' && merged && open()) {
+if (a.ceiling === 'merge' && a.mainRoot && merged && open()) {
   phase('Cleanup')
   // A chain worker's lead waits in the same main checkout, so its seat counts as the run's own.
   const SEAT = `bash ${a.pluginRoot}/scripts/seat-check.sh '${a.mainRoot}' --self ${a.sessionId}${a.leadSessionId ? ` --self ${a.leadSessionId}` : ''}`

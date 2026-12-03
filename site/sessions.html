@@ -40,7 +40,7 @@
 <figure class="figure">
 <svg viewBox="0 0 720 400" role="img" aria-labelledby="sessions-title sessions-desc" xmlns="http://www.w3.org/2000/svg">
 <title id="sessions-title">Lead and worker sessions</title>
-<desc id="sessions-desc">The user talks to the lead session in the main checkout and types yes to its proposal. The lead starts the worker session in the background with claude --bg. The worker session runs in the plan's worktree, reports to the lead by message, and takes the lead's continue message. The lead watches the worker session, tells the user when it needs them or finishes, and stops it with claude stop once its work is pushed or merged.</desc>
+<desc id="sessions-desc">The user talks to the lead session in the main checkout and types yes to its proposal. The lead starts the worker session in the background with claude --bg. The worker session runs in the plan's worktree, reports to the lead by message, and takes the lead's continue message. The lead watches the worker session, tells the user when it needs them or finishes, and removes it with claude stop and claude rm once it accepts the worker's report.</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
 <path class="head" d="M0,0 L10,5 L0,10 z"/>
@@ -78,7 +78,7 @@
 <text class="edge-label" x="360" y="278" text-anchor="middle">continue by message</text>
 <text class="edge-label" x="360" y="304" text-anchor="middle">&lt;planName&gt;: run the ship flow</text>
 
-<text class="note" x="150" y="340" text-anchor="middle">claude stop once pushed or merged</text>
+<text class="note" x="150" y="340" text-anchor="middle">removes a worker on accepting its report</text>
 <text class="note" x="570" y="340" text-anchor="middle">runs up to the ceiling you picked</text>
 </svg>
 <figcaption>The lead session and one of its worker sessions.</figcaption>
@@ -98,11 +98,11 @@
 <li>With the run options you pick the model and effort of the worker sessions, once per task. The answer is recorded on the plan note as <code>session_model</code> and <code>session_effort</code>, and every worker session of the task runs on it, never on the lead's model or the machine default.</li>
 <li>The ceiling you pick in the run options is your permission, given in advance. A worker session runs the execute flow, the ship flow and the merge up to that ceiling and never asks you again.</li>
 <li>When the lead offers a worker session, it proposes it in one plain-text line that names the session and every flow it will run, such as <code>worker-execute-&lt;key&gt;</code> for the execute flow and then the ship flow. Your typed <code>yes</code> starts it in the background with <code>claude --bg</code>. Types are <code>investigate</code>, <code>plan</code>, <code>execute</code> and <code>ship</code>.</li>
-<li>An execute worker session opens the plan's worktree, <code>.claude/worktrees/&lt;planName&gt;</code>, and runs the repo's install step there.</li>
+<li>The lead makes the plan's worktree, <code>.claude/worktrees/&lt;planName&gt;</code>, with <code>git worktree add</code> and starts an execute worker session inside it. The worker session runs the repo's install step there.</li>
 <li>The lead watches its worker sessions and tells you in its own terminal when one needs you, finishes, stops without reporting, or does not start. A planning grill question and a ticket create confirmation come to you as a question form, which you answer in agent view. Every other question goes to the lead.</li>
 <li>When its flow finishes or stops, the worker session reports to the lead by message. The lead checks the report against the plan note. To continue inside the grant it sends <code>&lt;planName&gt;: run the ship flow</code>, which never adds a flow and never raises the ceiling.</li>
 <li>When auto mode refuses a worker session's commit, push, MR or merge inside the grant, the lead runs the ship flow itself up to the ceiling and says so in its final summary.</li>
-<li>The lead stops a worker session with <code>claude stop</code> once its work is pushed or merged, and otherwise leaves it idle. Stop ends only the process and keeps its worktree and branch.</li>
+<li>The lead removes a worker session with <code>claude stop</code> and <code>claude rm</code> once it accepts the worker's report. Removal takes only the session, so the worktree and branch stay until the plan's closing step, which runs after the merge.</li>
 <li>The seat run, which runs the Validation Steps that need the running local stack, needs the main checkout to itself.</li>
 </ul>
 <p class="source">Source: <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/plugins/toolkit/doctrine/orchestration.md">doctrine/orchestration.md</a>, section Lead and worker sessions.</p>

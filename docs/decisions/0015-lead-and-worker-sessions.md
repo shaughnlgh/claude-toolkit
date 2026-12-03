@@ -4,7 +4,7 @@ summary: The session the user starts is the lead, and on the user's typed yes it
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-18
+last_reviewed: 2026-12-02
 ---
 
 # 0015. Lead and worker sessions
@@ -12,6 +12,8 @@ last_reviewed: 2026-11-18
 Date: 2026-11-18
 
 Status: Accepted
+
+Amended by [0020](0020-lead-owns-plan-worktrees.md), which replaces the Stop bullet and the ended-worker sentence of the Refusal bullet, so the lead removes a worker session with claude stop and claude rm once it accepts its report, and a plan worker once the user approves the plan or drops it, and a later phase runs in a fresh worker inside the plan's worktree that the lead created.
 
 ## Context
 

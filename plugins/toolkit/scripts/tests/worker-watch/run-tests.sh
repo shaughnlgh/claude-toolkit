@@ -113,6 +113,14 @@ case_; worker "$A" "$(( $(date +%s) - 400 ))"; agents "$(IDLE_DONE "$A")"; watch
 watch
 { [ "$RC" -eq 11 ] && [ "$OUT" = NONE ]; } && ok "a next run on the same row gives NONE" || no "after nostart (rc=$RC): $OUT"
 
+case_; worker "$A"; sed -i.bak 's/$/\towns-worktree:no/' "$SP/workers"; stored "$A" busy; agents "$(BUSY "$A")"; watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a workers line with a sixth owns-worktree:no field and a busy row gives no event" || no "six fields busy (rc=$RC): $OUT"
+agents "$(IDLE_DONE "$A")"; watch
+[ "$OUT" = "IDLE worker-execute-$A $A done" ] && ok "a workers line with a sixth owns-worktree:no field and an idle row gives IDLE" || no "six fields idle (rc=$RC): $OUT"
+
+case_; worker "$A" "$(( $(date +%s) - 400 ))"; sed -i.bak 's/$/\towns-worktree:no/' "$SP/workers"; watch
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "NOSTART worker-execute-$A $A" ]; } && ok "a six-field worker with no stored signature, no row and a spawn 400 s ago gives NOSTART" || no "six fields nostart (rc=$RC): $OUT"
+
 case_; worker "$A" not-a-number; agents "$(IDLE_DONE "$A")"; watch --start-grace 0
 [ "$OUT" = "NOSTART worker-execute-$A $A" ] && ok "a spawn epoch that is not a number counts as the run start" || no "bad epoch (rc=$RC): $OUT"
 

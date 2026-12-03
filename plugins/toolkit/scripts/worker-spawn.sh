@@ -5,10 +5,11 @@ set -uo pipefail
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--worktree <name>] [--cwd <dir>]"
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>]"
 
-scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" wt="" cwd=.
+scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=.
 while [ $# -gt 0 ]; do
+  [ "$1" != --worktree ] || die "--worktree is not an option: no worker session owns a worktree, pass --cwd <worktree>"
   [ $# -ge 2 ] || die "$1 needs a value"
   case $1 in
     --scratchpad) scratchpad=$2 ;;
@@ -20,7 +21,6 @@ while [ $# -gt 0 ]; do
     --model) model=$2 ;;
     --effort) effort=$2 ;;
     --task-file) task_file=$2 ;;
-    --worktree) wt=$2 ;;
     --cwd) cwd=$2 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -47,7 +47,6 @@ MODEL_RE='^[A-Za-z][A-Za-z0-9.:_-]{0,79}(\[1m\])?$'  # the model_ok rule of reso
 [[ $model =~ $MODEL_RE ]] && [ "$model" != inherit ] && [[ $model != *[Hh][Aa][Ii][Kk][Uu]* ]] || die "bad --model: $model"
 [ -n "$effort" ] || die "missing --effort: the worker sessions' effort is the user's answer, never a default"
 [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] || die "bad --effort: $effort"
-[ -z "$wt" ] || [[ $wt =~ ^[A-Za-z0-9._-]{1,100}$ ]] || die "bad --worktree: $wt"
 cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || die "bad --cwd: not a directory"
 [ -f "$task_file" ] && [ -s "$task_file" ] && [ "$(wc -c < "$task_file")" -le 4000 ] && ! grep -qF '{{' "$task_file" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"
 command -v jq >/dev/null 2>&1 || die "jq not found"
@@ -105,8 +104,6 @@ while jq -e --arg n "$name" 'any(.[]; .name == $n)' <<<"$rows" >/dev/null; do
 done
 fill worker_name "$name"
 args=(--bg -n "$name" --permission-mode "$mode" --model "$model" --effort "$effort")
-# Claude Code opens an existing worktree of this name, so a rerun lands in the plan's worktree.
-[ -n "$wt" ] && args+=(-w "$wt")
 cache=$(cd "$HOME/.claude/plugins/cache" 2>/dev/null && pwd -P)
 # A lead that loaded this plugin by path gets a worker on the same copy.
 [ -n "$cache" ] && [[ $ROOT/ == "$cache"/* ]] || args+=(--plugin-dir "$ROOT")
@@ -116,5 +113,5 @@ id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
 # claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
 unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
 [ -n "$id" ] || unrecorded "claude --bg printed no 8-hex id"
-printf '%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
 finish 0 "STARTED $id $name"

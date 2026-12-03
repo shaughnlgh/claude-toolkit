@@ -113,6 +113,12 @@ const stateWith = (fields) => ({ 'cleanup:state': { ...DEFAULTS['cleanup:state']
 const ON_PLAN = { mainBranch: 'feat/x', worktrees: [{ path: '/main', branch: 'feat/x' }] }
 const HOLDER = 'toolkit-parent (4567cdef-0000-4000-8000-000000000000)'
 const cleanupCmds = (prompts) => ((/one Bash call each: (.*?)\. Stop after/.exec(prompts['cleanup:run'] || '') || [])[1] || '').split(', ').filter(Boolean)
+// A closing cleanup restarts at release from a merge that landed outside the run, so the prep reads the PR head and the remote tags.
+const CLOSING = { ...CLEANUP_ARGS, startAt: 'release', mr: PR, mergedSha: M }
+const OTHER_TAG = (name) => `${'1'.repeat(40)}\trefs/tags/${name}`
+const TAGGED = [OTHER_TAG('v1.2.0'), `${M}\trefs/tags/v1.2.0^{}`]
+const TAGGED_OTHER = [OTHER_TAG('v1.1.0'), `${M}\trefs/tags/v1.1.0^{}`]
+const closingPrep = (fields) => prepWith({ headSha: C, remoteSha: C, porcelain: [], mrHeadSha: C, mrState: 'MERGED', ...fields })
 const RED = { 'pipeline:watch:1': watchOf('red', C) }
 const BOT_THREAD = { 'threads:fetch:1': threadsOf(BOT) }
 const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, detailedMergeStatus: 'mergeable', ...ok } })
@@ -122,7 +128,7 @@ const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
 const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
 const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
-const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'cleanup', 'handoff', 'blocked', 'incomplete']
+const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
 const GL_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 pipeline --sha ${C} --bound 9`
@@ -413,11 +419,11 @@ const cases = [
     return same(labels(prompts), ['prep:state', 'pipeline:watch:1', 'threads:settle', 'threads:fetch:1', 'merge:mr', 'release:tag'])
   }],
   ['startAt release with mr and mergedSha runs prep and release:tag only and sets the tag', async () => {
-    const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [] }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
+    const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
     return same({ labels: labels(prompts), tag: result.tag }, { labels: ['prep:state', 'release:tag'], tag: 'v1.2.0' })
   }],
   ['startAt release with the remote branch gone still tags', async () => {
-    const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: '', porcelain: [] }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
+    const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: '', porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
     return same({ release: 'release:tag' in prompts, tag: result.tag, blocked: result.blocked }, { release: true, tag: 'v1.2.0', blocked: [] })
   }],
   ...STAGES.map((s) => [`the ${s.label} prompt carries its own SHIP GIT RULE and no other stage's mutating command`, async () => {
@@ -1384,9 +1390,81 @@ const cases = [
     const { prompts } = await run({ 'threads:fetch:1': threadsOf(HUMAN) }, CLEANUP_ARGS)
     return !('cleanup:state' in prompts)
   }],
-  ['startAt release runs no cleanup', async () => {
-    const { prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [] }), { ...CLEANUP_ARGS, tag: true, startAt: 'release', mr: PR, mergedSha: M })
-    return same(labels(prompts), ['prep:state', 'release:tag'])
+  ['a release start at ceiling merge with mainRoot and tag false removes the worktree and both branches at the PR head', async () => {
+    const { result, prompts } = await run({ ...closingPrep(), ...WT_RAN }, CLOSING)
+    return same({ labels: labels(prompts), headSha: result.headSha, cmds: cleanupCmds(prompts) }, { labels: ['prep:state', 'cleanup:state', 'cleanup:run'], headSha: C, cmds: WT_CMDS })
+  }],
+  ['a closing cleanup after an in-run tag runs no release:tag, returns the tag and removes the worktree', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag, cmds: cleanupCmds(prompts) },
+      { labels: ['prep:state', 'cleanup:state', 'cleanup:run'], existingTag: 'v1.2.0', tag: null, cmds: WT_CMDS })
+  }],
+  ['a release start with tag true whose tag read names tagName on the merge commit runs no release:tag and stops at release', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ release: 'release:tag' in prompts, stoppedAt: result.stoppedAt }, { release: false, stoppedAt: 'release' })
+  }],
+  ['a release start with tag true whose tag read names tagName on another commit pushes no tag, blocks and names both commits', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.2.0')] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ release: 'release:tag' in prompts, existingTag: result.existingTag, tag: result.tag, blocked: result.blocked },
+      { release: false, existingTag: null, tag: null, blocked: [`The tag v1.2.0 already points at ${'1'.repeat(40)}, not the merge commit ${M}, so no tag was pushed.`] })
+  }],
+  ['a release start whose tag read is an annotated tagName on another commit blocks naming the commit, not the tag object', async () => {
+    const { result } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.2.0'), `${'3'.repeat(40)}\trefs/tags/v1.2.0^{}`] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same(result.blocked, [`The tag v1.2.0 already points at ${'3'.repeat(40)}, not the merge commit ${M}, so no tag was pushed.`])
+  }],
+  ['a release start whose tag read is a lightweight tagName on the merge commit pushes no tag', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [`${M}\trefs/tags/v1.2.0`] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ release: 'release:tag' in prompts, existingTag: result.existingTag }, { release: false, existingTag: 'v1.2.0' })
+  }],
+  ['a release start whose tag line is space separated still finds tagName on the merge commit', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [`${M}  refs/tags/v1.2.0^{}`] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ release: 'release:tag' in prompts, existingTag: result.existingTag }, { release: false, existingTag: 'v1.2.0' })
+  }],
+  ['a release start whose PR reads open blocks, keeps headSha null and runs no cleanup command', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ mrState: 'OPEN' }), ...WT_RAN }, CLOSING)
+    return same({ headSha: result.headSha, merged: result.merged, blocked: result.blocked, run: 'cleanup:run' in prompts }, { headSha: null, merged: null, blocked: [`The PR or MR ${PR_URL} reads as OPEN, not merged, so the run pushes no tag and cleans up nothing.`], run: false })
+  }],
+  ['a release start whose merge commit carries only a tag other than tagName still tags', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED_OTHER }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ release: 'release:tag' in prompts, existingTag: result.existingTag, tag: result.tag }, { release: true, existingTag: null, tag: 'v1.2.0' })
+  }],
+  ['a release start with tag true and no tag on the merge commit tags, then runs the cleanup', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag }, { labels: ['prep:state', 'release:tag', 'cleanup:state', 'cleanup:run'], existingTag: null, tag: 'v1.2.0' })
+  }],
+  ['a release start whose local branch moved past the PR head keeps both branches', async () => {
+    const { result, prompts } = await run({ ...closingPrep(), ...stateWith({ localSha: D }), ...cleanupRun(resultOf(REMOVE), resultOf(PULL)) }, CLOSING)
+    return same({ cmds: cleanupCmds(prompts), skipped: result.cleanup.skipped },
+      { cmds: [REMOVE, PULL], skipped: [`The local branch feat/x is at ${D}, not the merged head ${C}, so it stays.`, 'origin/feat/x stays while the local branch stays, so the remote branch goes only after the local one.'] })
+  }],
+  ['a release start whose head read is empty keeps the local branch and names why', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ remoteSha: '', mrHeadSha: '' }), ...cleanupRun(resultOf(REMOVE), resultOf(PULL)) }, CLOSING)
+    return same({ cmds: cleanupCmds(prompts), skipped: result.cleanup.skipped },
+      { cmds: [REMOVE, PULL], skipped: ['The local branch feat/x stays, because this run did not read the merged head.', 'origin/feat/x stays, because this run did not read the merged head.'] })
+  }],
+  ['a release start run from a checkout at the merge commit takes headSha from the PR head read', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ headSha: M }), ...WT_RAN }, CLOSING)
+    return same({ headSha: result.headSha, cmds: cleanupCmds(prompts) }, { headSha: C, cmds: WT_CMDS })
+  }],
+  ['a release start whose head read is empty keeps both branches even when origin sits at the checkout HEAD', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ headSha: D, remoteSha: D, mrHeadSha: '' }), ...stateWith({ localSha: D, remoteSha: D }), ...cleanupRun(resultOf(REMOVE), resultOf(PULL)) }, CLOSING)
+    return same({ cmds: cleanupCmds(prompts), skipped: result.cleanup.skipped },
+      { cmds: [REMOVE, PULL], skipped: ['The local branch feat/x stays, because this run did not read the merged head.', 'origin/feat/x stays, because this run did not read the merged head.'] })
+  }],
+  ['the prep prompt names the PR head read on GitHub and the MR read on GitLab only on a release start', async () => {
+    const gh = await run(closingPrep(), CLOSING)
+    const gl = await run(closingPrep(), { ...CLOSING, host: 'gitlab', remotePath: 'g/r' })
+    const ordinary = await run({}, ARGS)
+    return same({ gh: gh.prompts['prep:state'].includes('gh pr view 7 --json headRefOid') && gh.prompts['prep:state'].includes('mrHeadSha as the headRefOid field'),
+      gl: gl.prompts['prep:state'].includes('glab api projects/g%2Fr/merge_requests/7') && gl.prompts['prep:state'].includes('or the sha field on GitLab'),
+      ordinary: ordinary.prompts['prep:state'].includes('mrHeadSha') }, { gh: true, gl: true, ordinary: false })
+  }],
+  ['the prep prompt names git ls-remote --tags origin only on a release start with tag true', async () => {
+    const tagged = await run(closingPrep(), { ...CLOSING, tag: true })
+    const untagged = await run(closingPrep(), CLOSING)
+    const ordinary = await run({}, ARGS)
+    const names = (r) => r.prompts['prep:state'].includes('git ls-remote --tags origin')
+    return same([names(tagged), names(untagged), names(ordinary)], [true, false, false])
   }],
   ['a worktree run removes the worktree, pulls, runs branch -d, then push --delete', async () => {
     const { result, prompts } = await run(WT_RAN, CLEANUP_ARGS)
@@ -1409,7 +1487,7 @@ const cases = [
     return same({ run: 'cleanup:run' in prompts, skipped: result.cleanup.skipped }, { run: false, skipped: [
       `The main checkout stays on feat/x and is not pulled, because the seat check named these live holders: ${HOLDER}.`,
       'The branch feat/x is checked out in the main checkout, so it stays.',
-      'origin/feat/x stays while the local branch stays, so git branch -d can still prove the merge.',
+      'origin/feat/x stays while the local branch stays, so the remote branch goes only after the local one.',
     ] })
   }],
   ['a held seat with the main checkout on the default branch still pulls and records the holders', async () => {
@@ -1438,7 +1516,7 @@ const cases = [
     const { result, prompts } = await run(stateWith({ localSha: F }), CLEANUP_ARGS)
     return same({ cmds: cleanupCmds(prompts), skipped: result.cleanup.skipped }, { cmds: [REMOVE, PULL], skipped: [
       `The local branch feat/x is at ${F}, not the merged head ${C}, so it stays.`,
-      'origin/feat/x stays while the local branch stays, so git branch -d can still prove the merge.',
+      'origin/feat/x stays while the local branch stays, so the remote branch goes only after the local one.',
     ] })
   }],
   ['a branch held in another worktree stays with its sentence', async () => {
@@ -1502,7 +1580,7 @@ const cases = [
       { review: { outcome: 'busy', login: '', sha: E }, open: [], fixed: ['T1'], blocked: [`A bot review of ${PR_URL} was still in progress for ${E} at the watch bound.`] })
   }],
   ['startAt release from the default branch with the plan branch deleted still tags', async () => {
-    const { result } = await run(prepWith({ branch: 'main', headSha: M, remoteSha: '', porcelain: [] }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
+    const { result } = await run(prepWith({ branch: 'main', headSha: M, remoteSha: '', porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
     return same({ tag: result.tag, blocked: result.blocked }, { tag: 'v1.2.0', blocked: [] })
   }],
   ['a seat check that exits 2 with the line seat: free and no holder runs no switch', async () => {

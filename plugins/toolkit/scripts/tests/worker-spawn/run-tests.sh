@@ -64,18 +64,18 @@ no_spawn() { [ ! -e "$CASE/argv" ]; }
 
 case_; run "${BASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "clean spawn prints STARTED with id and name" || no "clean spawn (rc=$RC): $OUT $ERR"
-awk -F'\t' 'NF == 5 && $1 == "a1b2c3d4" && $2 == "worker-execute-proj-12" && $3 == "execute" && $4 == "proj-12" && $5 ~ /^[0-9]+$/' "$SP/workers" | grep -q . \
-  && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && ok "workers line holds id, name, type, plan and epoch" || no "workers line: $(cat "$SP/workers" 2>&1)"
+awk -F'\t' 'NF == 6 && $1 == "a1b2c3d4" && $2 == "worker-execute-proj-12" && $3 == "execute" && $4 == "proj-12" && $5 ~ /^[0-9]+$/ && $6 == "owns-worktree:no"' "$SP/workers" | grep -q . \
+  && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && ok "workers line holds id, name, type, plan, epoch and owns-worktree:no" || no "workers line: $(cat "$SP/workers" 2>&1)"
 { argv_has --bg && [ "$(argv_pair -n)" = worker-execute-proj-12 ] && [ "$(argv_pair --permission-mode)" = auto ] \
   && [ "$(argv_pair --model)" = opus ] && [ "$(argv_pair --effort)" = high ]; } && ok "argv carries --bg, -n, mode, --model and --effort" || no "argv: $(cat "$CASE/argv")"
-! argv_has -w && ok "no -w without --worktree" || no "-w passed without --worktree"
+! argv_has -w && ok "the spawn call passes no -w" || no "-w passed to the spawn call"
 [ "$(cat "$CASE/pwd")" = "$T/repo" ] && ok "the spawn runs in --cwd" || no "spawn pwd: $(cat "$CASE/pwd")"
 [ "$(argv_pair --plugin-dir)" = "$TOOLKIT" ] && ok "run from the repo passes --plugin-dir" || no "plugin-dir: $(argv_pair --plugin-dir)"
 grep -qF "Run options recorded for this task: ceiling: mr, nits: fix, session_model: opus, session_effort: high. " "$CASE/prompt" && ok "execute prompt holds every run option the note records" || no "run options line: $(grep '^Run options' "$CASE/prompt")"
 grep -qF 'Build the widget & ship it' "$CASE/prompt" && ok "an & in the task text stays literal" || no "task text: $(grep '^Task' "$CASE/prompt")"
 
 case_; run "${BASE[@]}" --worktree proj-12
-[ "$(argv_pair -w)" = proj-12 ] && ok "--worktree passes -w <name>" || no "-w: $(cat "$CASE/argv")"
+{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -qF -- '--cwd' && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no workers line" || no "--worktree (rc=$RC): $ERR"
 
 case_; printf 'Starting background service…\nbackgrounded · a1b2c3d4 · worker-execute-proj-12\n' > "$CASE/out"; run "${BASE[@]}"
 [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "id read below a Starting background service line" || no "service line (rc=$RC): $OUT"
@@ -180,7 +180,7 @@ cp "$SPAWN" "$K/scripts/"; cp -R "$TOOLKIT/scripts/lib" "$K/scripts/"; cp -R "$T
 case_; OUT="$(bash "$K/scripts/worker-spawn.sh" "${BASE[@]}" 2>"$CASE/err")"; RC=$?
 { [ "$RC" -eq 0 ] && ! argv_has --plugin-dir; } && ok "a plugin cache copy passes no --plugin-dir" || no "cache copy (rc=$RC): $(cat "$CASE/argv" "$CASE/err" 2>&1)"
 
-for bad in "--type explore" "--key Bad_Key" "--scratchpad $T/repo" "--note $TASK" "--worktree a/b"; do
+for bad in "--type explore" "--key Bad_Key" "--scratchpad $T/repo" "--note $TASK"; do
   case_; run "${BASE[@]}" ${bad%% *} "${bad#* }"
   { [ "$RC" -eq 2 ] && no_stub; } && ok "bad ${bad%% *} exits 2 with no stub call" || no "bad ${bad%% *} (rc=$RC): $ERR"
 done
