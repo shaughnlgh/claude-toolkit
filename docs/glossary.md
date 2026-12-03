@@ -17,7 +17,7 @@ The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the sta
 
 ### Closing step
 
-The lead's step after the user says a plan is merged or abandoned. It stops the workers, runs the cleanup, then removes them, and on a merged plan runs the ship flow with the closing cleanup ask. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
+The lead's step after the user says a plan is merged or abandoned. It stops the workers, runs the cleanup, then removes them, and on a merged plan runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
 
 ### Draft MR
 
