@@ -26,6 +26,6 @@ The maintainer decides when to release, and a merge to `main` reaches no install
 2. Add the version's entry to `site/release-notes.html`.
 3. Open and merge the pull request.
 4. Tag the merge commit `vX.Y.Z` and push the tag.
-5. Create the GitHub release for that tag with `gh release create vX.Y.Z --title vX.Y.Z --notes-file <file>`, or with `--generate-notes` in place of `--notes-file <file>`.
+5. The ship flow creates the release entry for the tag it pushes. For a release made without the flow, create the entry by hand with `gh release create vX.Y.Z --title vX.Y.Z --notes-file <file>`, or with `--generate-notes` in place of `--notes-file <file>`.
 
 A ship flow run with `tag_merge: true` must be given a tag that equals the manifest version.

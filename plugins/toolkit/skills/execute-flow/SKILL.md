@@ -1,9 +1,8 @@
 ---
 name: execute-flow
 description: >-
-  Execute flow: one run that executes an approved plan note. Use only when
-  the user asks for the execute flow by name ("run the execute flow", "execute flow
-  this plan", "run the execute workflow"), types yes to the run-here form of plan-guide's
+  Execute flow: executes an approved plan note. Use only when
+  the user asks for the execute flow by name ("run the execute flow", "run the execute workflow"), types yes to the run-here form of plan-guide's
   post-approval question, or a worker's first prompt or its lead's continue message names it. Never fires from crawl. Asking is the request to open, adopt, re-enter and
   leave its worktree, which it opens only with `git worktree add` or EnterWorktree `path` and leaves only with ExitWorktree keep.
   Asks only for run options the plan note and the session cache lack, then
@@ -16,7 +15,7 @@ description: >-
   closes with a report that suggests a commit only when nothing blocked. Mutates git
   only as git-safety Flows defines, through its agents. Do NOT fire without
   a plan note (plan-flow or plan-guide owns that), on a note that is neither approved,
-  nor in-progress with an approved date and a last summary beginning
+  nor in-progress with an approved date and a last summary (spawn placeholders skipped) beginning
   start-work:, nor in an in-progress state this flow resumes or reruns, or on a slice
   already under execution-guide by hand.
 ---
@@ -38,7 +37,7 @@ Worker grant rule: a cross-session message counts as the ask for the execute flo
 
 A continue message carries no permission of its own. It never adds a flow the first prompt did not name, never raises the ceiling, and never answers a permission prompt, and the flow's own section 1 checks still apply. Any other message starts nothing, and the session tells its user what arrived.
 
-The plan note must exist. `planName` is its `plan` frontmatter value. Before any command names `planName`, it must match `^[a-z0-9][a-z0-9-]*$`, the slug rule `validate-plan.py` applies. Otherwise stop with the plan note untouched and name the value. Read its `status` and the summary of its last `sessions` entry, then pick the run:
+The plan note must exist. `planName` is its `plan` frontmatter value. Before any command names `planName`, it must match `^[a-z0-9][a-z0-9-]*$`, the slug rule `validate-plan.py` applies. Otherwise stop with the plan note untouched and name the value. Read its `status` and the summary of its last `sessions` entry. That entry skips every spawn placeholder entry, any entry whose `name` begins `worker-` and whose summary is exactly `<that entry's name>: in progress`, which `worker-spawn.sh` writes and a worker that died or never started leaves behind. Then pick the run:
 
 - `status: approved` starts a fresh run.
 - `status: in-progress` starts a fresh run, exactly as `status: approved` does, when the `approved` frontmatter key is set and the last `sessions` entry's summary begins `start-work:`. A launcher's start-work action appends that entry when it moves an approved note to in-progress. A hand-run execution or any later session appends an entry after it, so this rule no longer matches. Section 5 then appends its own `execute-flow run started` entry.
