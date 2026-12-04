@@ -49,6 +49,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0018`](decisions/0018-seat-run-covers-several-repos.md): Seat run covers several repos. Amends [`0010`](decisions/0010-plans-span-several-repos.md).
 - [`0019`](decisions/0019-draft-mr-opens-at-first-push.md): Draft MR opens at first push. Amends [`0006`](decisions/0006-ship-flow-merges-unattended.md).
 - [`0020`](decisions/0020-lead-owns-plan-worktrees.md): Lead owns plan worktrees. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0009`](decisions/0009-seat-queue-in-the-git-common-dir.md).
+- [`0021`](decisions/0021-lead-removes-workers-through-a-script.md): Lead removes workers through a script. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
 
 ## Context notes
 

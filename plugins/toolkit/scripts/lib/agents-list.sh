@@ -1,4 +1,4 @@
-# Sourced by seat-check.sh, worker-spawn.sh and worker-watch.sh: the one reader of `claude agents --json`.
+# Sourced by seat-check.sh, worker-spawn.sh, worker-watch.sh and worker-remove.sh: the one reader of `claude agents --json`.
 # TOOLKIT_AGENTS_FILE replaces the CLI for tests. Extra args, such as --all, pass to the CLI.
 agents_json() {
   if [ -n "${TOOLKIT_AGENTS_FILE:-}" ]; then cat "$TOOLKIT_AGENTS_FILE" 2>/dev/null; return; fi

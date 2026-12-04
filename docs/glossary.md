@@ -17,7 +17,7 @@ The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the sta
 
 ### Closing step
 
-The lead's step after the user says a plan is merged or abandoned. It stops the workers, runs the cleanup, then removes them, and on a merged plan runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
+The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan it runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
 
 ### Draft MR
 
@@ -105,4 +105,4 @@ The folder of markdown notes that the toolkit writes plan notes and topic notes 
 
 ### Worker session
 
-A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `claude rm` once it accepts its report, and a plan worker once the user approves the plan or drops it.
+A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `worker-remove.sh`, which runs `claude stop` and `claude rm`, once it accepts its report, and a plan worker once the user approves the plan or drops it.
