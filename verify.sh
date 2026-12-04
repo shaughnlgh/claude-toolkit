@@ -734,7 +734,52 @@ suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 81
+suite_ok "worker-spawn behavior suite" "$out" 108
+# Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
+worker_start_bad() {
+  local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
+  [ -n "$types" ] || { echo "worker-spawn.sh:WRITES_REPO_TYPES"; return; }
+  [ $# -gt 0 ] || { echo "worker_start_bad:no files"; return; }
+  awk -v types="$types" 'BEGIN { n = split(types, a, " "); for (i = 1; i <= n; i++) w[a[i]] = 1
+      mainre = "--cwd [\047\"]?<main>[\047\"]?([ `.,]|$)" }
+    { line = $0
+      while ((p = index(line, "worker-spawn.sh")) > 0) {
+        seg = substr(line, p + 15)
+        q = index(seg, "worker-spawn.sh"); s = match(seg, /\. /) ? RSTART : 0
+        e = length(seg) + 1; ee = e
+        if (q > 0 && q < ee) ee = q
+        if (s > 0 && s < ee) ee = s
+        b = index(seg, "`"); if (b > 0 && b < e) e = b
+        if (ee < e) e = ee
+        cur = substr(seg, 1, e - 1)
+        if (!match(cur, /--type [a-z]+/)) cur = substr(seg, 1, ee - 1)
+        line = substr(seg, e)
+        t = ""; if (match(cur, /--type [a-z]+/)) t = substr(cur, RSTART + 7, RLENGTH - 7)
+        if (!(t in w)) continue
+        seen++
+        if (t == "execute" && cur ~ /--seat( |`|$)/) continue
+        if (cur !~ /--cwd / || cur ~ mainre) print FILENAME ":" FNR
+      } }
+    END { if (!seen) print "worker_start_bad:no start of a refused type found" }' "$@"
+}
+ws_files=(); while IFS= read -r f; do ws_files+=("$f"); done < <(find "$P/skills" "$P/doctrine" "$P/commands" "$P/templates" -type f -name '*.md')
+ws_bad=$(worker_start_bad ${ws_files[@]+"${ws_files[@]}"})
+if [ -z "$ws_bad" ]; then ok "every written start of a worker type that writes repo files passes a --cwd other than the main checkout"; else no "a written worker start of a file-writing type passes no --cwd or the main checkout, or none was found -> $ws_bad"; fi
+ws_fix="$(mktemp)"
+ws_start() { printf '%s\n' "$1" > "$ws_fix"; worker_start_bad "$ws_fix"; }
+WS_HEAD='bash <plugin-root>/scripts/worker-spawn.sh --scratchpad x --plan p --note n --lead-name l --model m --effort e'
+if [ -n "$(ws_start "run \`$WS_HEAD --type chain --key k --cwd '<main>' --task-file t\`, because the chain runs in the main checkout.")" ]; then ok "the worker start check fails on a chain start that passes --cwd '<main>'"; else no "the worker start check passes a chain start that passes --cwd '<main>'"; fi
+if [ -n "$(ws_start "run \`$WS_HEAD --type ship --key k --task-file t\`.")" ]; then ok "the worker start check fails on a ship start that passes no --cwd"; else no "the worker start check passes a ship start that passes no --cwd"; fi
+if [ -n "$(ws_start "run \`$WS_HEAD --type execute --key k --cwd \"<main>\" --task-file t\`.")" ]; then ok "the worker start check fails on an execute start that passes a double-quoted <main>"; else no "the worker start check passes an execute start that passes a double-quoted <main>"; fi
+if [ -n "$(ws_start "start \`$WS_HEAD --type chain --key k --cwd '<wt>' --task-file t\` and then \`$WS_HEAD --type ship --key k --task-file t\`.")" ]; then ok "the worker start check fails on a line that holds a good start and a bad start"; else no "the worker start check passes a line that holds a good start and a bad start"; fi
+if [ -z "$(ws_start "run \`$WS_HEAD --type chain --key k --cwd '<wt>' --task-file t\`.")" ]; then ok "the worker start check passes a chain start that passes --cwd '<wt>'"; else no "the worker start check fails a chain start that passes --cwd '<wt>'"; fi
+if [ -z "$(ws_start "run \`$WS_HEAD --type execute --key k-seat --seat --cwd '<main>' --task-file t\`.")" ]; then ok "the worker start check passes an execute start that passes --seat"; else no "the worker start check fails an execute start that passes --seat"; fi
+if [ -n "$(ws_start "run \`$WS_HEAD --type plan --key k --task-file t\`.")" ]; then ok "the worker start check fails when it finds no start of a refused type"; else no "the worker start check passes a file with no start of a refused type"; fi
+if [ "$(ws_start "start it through \`worker-spawn.sh\` with \`--type chain\` and \`--cwd <main>\`.")" = "$ws_fix:1" ]; then ok "the worker start check fails on a chain start written across backticks that passes --cwd <main>"; else no "the worker start check passes a chain start written across backticks that passes --cwd <main>"; fi
+if [ -z "$(ws_start "run \`$WS_HEAD --type chain --key k --cwd '<main>/.claude/worktrees/x' --task-file t\`.")" ]; then ok "the worker start check passes a chain start that passes a worktree path under <main>"; else no "the worker start check fails a chain start that passes a worktree path under <main>"; fi
+if [ "$(ws_start "run $WS_HEAD --type execute --key k --cwd <main> --task-file t. The seat worker uses --seat for that.")" = "$ws_fix:1" ]; then ok "the worker start check fails an execute start that borrows --seat from a later sentence"; else no "the worker start check passes an execute start that borrows --seat from a later sentence"; fi
+ws_none=(); if [ "$(worker_start_bad ${ws_none[@]+"${ws_none[@]}"})" = "worker_start_bad:no files" ]; then ok "the worker start check reaches its no-files marker for an empty file list under set -u"; else no "the worker start check misses its no-files marker for an empty file list"; fi
+rm -f "$ws_fix"
 out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "worker-watch behavior suite" "$out" 74
 out="$(bash "$P/scripts/tests/worker-remove/run-tests.sh" 2>/dev/null | tail -1)"
@@ -1026,4 +1071,4 @@ echo "RESULT: $pass passed, $skip skipped, $fail failed"
 # Floor, not just zero-failures: silently deleting real checks must not read green.
 # Floor on pass+skip, not pass alone: an environment-dependent skip (no claude CLI,
 # no node, no local plugin install) must not read as a vanished check.
-[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 214 ]
+[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 222 ]
