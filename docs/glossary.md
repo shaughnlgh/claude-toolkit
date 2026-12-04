@@ -41,7 +41,7 @@ A skill whose name ends in `-guide`, the manual a session follows by hand. `plan
 
 ### Lead session
 
-The session the user starts. It owns the worker sessions it spawns and is the gate between their phases. It may carry the optional `lead-<name>` name that crawl suggests, with a name for the whole job, and any session name that does not start `worker-` marks a lead.
+The session the user starts that can start worker sessions, because its `claude --help` lists `--bg`, and whose transcript does not open as a worker. It owns the worker sessions it spawns, is the gate between their phases, and never runs the plan flow or the execute flow itself. A session that cannot start worker sessions, or that holds `TOOLKIT_LEAD_FLOWS=1`, is not a lead. It may carry the optional `lead-<name>` name that crawl suggests, with a name for the whole job.
 
 ### Model ceiling
 

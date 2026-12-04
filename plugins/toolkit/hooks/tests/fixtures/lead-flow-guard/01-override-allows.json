@@ -1,0 +1,7 @@
+{
+  "name": "TOOLKIT_LEAD_FLOWS=1 lets a plan-builder launch through",
+  "stdin": { "session_id": "lfg-1", "transcript_path": "/tmp/proj/session.jsonl", "tool_name": "Workflow", "tool_input": { "scriptPath": "/repo/plugins/toolkit/workflows/plan-builder.js" } },
+  "env": { "TOOLKIT_LEAD_FLOWS": "1" },
+  "expect_exit": 0,
+  "expect_stdout_not_contains": ["deny"]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "the toolkit:review-mr workflow name is not guarded",
+  "stdin": { "session_id": "lfg-4", "transcript_path": "/tmp/proj/session.jsonl", "tool_name": "Workflow", "tool_input": { "name": "toolkit:review-mr" } },
+  "env": { "TOOLKIT_LEAD_FLOWS": "0" },
+  "expect_exit": 0,
+  "expect_stdout_not_contains": ["deny"]
+}

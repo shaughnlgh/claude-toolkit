@@ -4,16 +4,15 @@ description: >-
   Plan flow: one run that turns a brief into a validated plan note. Use only when the
   user asks for the plan flow by name ("run the plan flow", "plan flow this brief",
   "run the plan workflow"), including on a pre-scaffolded plan note: status planning,
-  ticket frontmatter, a Brief section, or a brief file beside it, and empty or template Implementation Steps
-  and Validation Steps. Its Brief section or brief file is the brief, or else its Objective, Current
-  Context, and ticket. Never fires from crawl on its own: `run the plan flow here`, `run the plan flow`, or a typed yes to the two-option form of crawl's offer is the ask by name, while a yes to its worker form starts a worker session instead. Reads the run options from the plan note or the session cache and asks only for the keys neither has,
+  ticket frontmatter, a Brief section or brief file, and empty or template Implementation Steps
+  and Validation Steps. Never fires from crawl on its own: in a session that is not a lead, `run the plan flow here`, `run the plan flow` or a typed yes to the two-option form is the ask by name, and in a lead the same reply starts the worker, so the flow fires only in a worker, in a session that is not a lead, or in one a launcher started with `TOOLKIT_LEAD_FLOWS=1`. Reads the run options from the plan note or the session cache and asks only for the keys neither has,
   runs topic recall, runs a route check that
   recommends wayfinder on a multi-part brief, launches the plan-builder workflow for
   discovery, runs the planning grill on that evidence, one question at a time, resumes the
   workflow for the planner draft, plan-critic pre-mortem with a revise loop, cold red team
   and optional goal judge, writes and validates the plan note in the vault, and
   gates its status on the result. Once the plan is approved, it asks in plain text whether
-  to start a worker session for the execute flow, run it here, or stop. Never writes repo files or runs a git command that changes state. Do NOT
+  to start a worker session for the execute flow or stop. Never writes repo files or runs a git command that changes state. Do NOT
   fire on a plan note whose Implementation Steps are filled (plan-guide owns that) or on
   trivial work that needs no plan.
 ---
@@ -24,7 +23,7 @@ Plan-flow is the conductor side of the `plan-builder` workflow, shipped with thi
 
 ## 1. Trigger
 
-Fire only when the user asks for the plan flow by name. Asking for "the plan workflow" counts as asking by name. A `crawl` route never fires this skill on its own. A typed reply to the plan flow offer that ends `crawl` section 4, when it picks the plan flow here, such as `run the plan flow here`, `run the plan flow`, or a bare `yes` in the two-option form, counts as asking by name. A `yes` in the worker form of that offer starts a worker session and does not fire this skill in this session. A pre-scaffolded plan note is accepted, and section 5 writes into that note in place instead of creating a new plan directory. A note is pre-scaffolded when its status is `planning`, it has `ticket` frontmatter, a Brief section, or a `brief - <plan>.md` file beside it, where `<plan>` is the note's `plan` value, and its Implementation Steps and Validation Steps are empty or still hold template text. Its Current Context and Objective may hold scaffold text. The brief of a pre-scaffolded note is its Brief section when it has one, else that brief file, otherwise its Objective, its Current Context, and its `ticket` frontmatter. Any other plan note, including one whose Implementation Steps are filled, belongs to `plan-guide`, so load `plan-guide` instead. Trivial work needs no plan, so it never fires this skill. Without a pre-scaffolded note, the brief is the user's text for the work, quoted verbatim.
+Fire only when the user asks for the plan flow by name. Asking for "the plan workflow" counts as asking by name. A `crawl` route never fires this skill on its own. In a session that is not a lead (`NOBG`), a typed reply to the plan flow offer that ends `crawl` section 4, when it picks the plan flow here, such as `run the plan flow here`, `run the plan flow`, or a bare `yes` in the two-option form, counts as asking by name. In a lead an ask by name starts the worker per crawl or plan-guide, and the flow fires only in a worker, in a session that is not a lead, or in a session a launcher started with `TOOLKIT_LEAD_FLOWS=1`. A `yes` in the worker form of that offer starts a worker session and does not fire this skill in this session. A pre-scaffolded plan note is accepted, and section 5 writes into that note in place instead of creating a new plan directory. A note is pre-scaffolded when its status is `planning`, it has `ticket` frontmatter, a Brief section, or a `brief - <plan>.md` file beside it, where `<plan>` is the note's `plan` value, and its Implementation Steps and Validation Steps are empty or still hold template text. Its Current Context and Objective may hold scaffold text. The brief of a pre-scaffolded note is its Brief section when it has one, else that brief file, otherwise its Objective, its Current Context, and its `ticket` frontmatter. Any other plan note, including one whose Implementation Steps are filled, belongs to `plan-guide`, so load `plan-guide` instead. Trivial work needs no plan, so it never fires this skill. Without a pre-scaffolded note, the brief is the user's text for the work, quoted verbatim.
 
 ## 2. Run options
 

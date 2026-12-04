@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooks - claude-toolkit</title>
-<meta name="description" content="The 13 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
+<meta name="description" content="The 14 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,10 +32,10 @@
 <div class="wrap">
 <p class="crumbs"><a href="index.html">Home</a> / Reference / Hooks</p>
 <h1>Hooks</h1>
-<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 13 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
+<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 14 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
 <nav aria-label="On this page">
 <ul class="jump">
-<li><a href="#pre-tool">PreToolUse <span class="jump__n">7</span></a></li>
+<li><a href="#pre-tool">PreToolUse <span class="jump__n">8</span></a></li>
 <li><a href="#post-tool">PostToolUse <span class="jump__n">2</span></a></li>
 <li><a href="#session">SessionStart <span class="jump__n">1</span></a></li>
 <li><a href="#subagent">SubagentStart <span class="jump__n">1</span></a></li>
@@ -50,7 +50,7 @@
 <section class="section">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">Across all 13</p>
+<p class="eyebrow">Across all 14</p>
 <h2>Two properties</h2>
 </div>
 <div class="prose">
@@ -63,7 +63,7 @@
 <section class="section section--alt" id="pre-tool">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">7 hooks</p>
+<p class="eyebrow">8 hooks</p>
 <h2>PreToolUse</h2>
 <p class="section-note">Runs before a tool call, on the tools its matcher names, and can block, ask or add context.</p>
 </div>
@@ -103,6 +103,14 @@
 <p>Denies a direct edit to a project file by the main conversation, with a reason that routes the edit to a worker agent. Worker edits pass, and so do conductor writes outside the project and paths under <code>~/.claude/</code> or the vault. It is a workflow guard, not a security boundary.</p>
 <p class="ref__line"><span class="step-label">Matcher</span><code>Edit|Write|NotebookEdit</code></p>
 <p class="ref__line"><span class="step-label">Setting</span><code>TOOLKIT_CONDUCTOR_EDITS=1</code> is the only override: in the shell for one session, or for one project through <code>/toolkit:setup</code> check 10.</p>
+</dd>
+</div>
+<div id="lead-flow-guard">
+<dt><code>lead-flow-guard.sh</code><span class="ref__meta"><span class="tag tag--block">Blocks</span></span></dt>
+<dd>
+<p>Denies a launch of the <code>plan-builder</code> or <code>execute-runner</code> workflow by a lead session, which is a session that can start worker sessions and does not open as a worker. The reason names the <code>worker-spawn.sh</code> command, and the lead offers the worker instead. Worker sessions, subagents and sessions that cannot start workers pass. It is a workflow guard, not a security boundary.</p>
+<p class="ref__line"><span class="step-label">Matcher</span><code>Workflow</code></p>
+<p class="ref__line"><span class="step-label">Setting</span><code>TOOLKIT_LEAD_FLOWS=1</code> is the only override, set outside the conversation. A launcher that starts a session to run one flow sets it for that session.</p>
 </dd>
 </div>
 <div id="design-rules-reminder">

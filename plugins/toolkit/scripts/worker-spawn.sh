@@ -6,7 +6,37 @@ die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
 WRITES_REPO_TYPES="chain execute ship"  # worker types that write repo files, which verify.sh reads from this line
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat]"
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
+
+claude_config() { printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"; }
+# claude --bg reads hasTrustDialogAccepted from the main checkout's own entry, never a parent's. A submodule names its checkout in core.worktree, a repo whose git dir is not <checkout>/.git has it at the top of the work tree the caller is in, and any other repo keeps its git dir at <checkout>/.git. Returns 1 and prints nothing for a path that is not a directory.
+main_root() {
+  [ -d "$1" ] || return 1
+  local c w r
+  if c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null); then
+    case $c in /*) ;; *) c=$(cd "$1" && cd "$c" && pwd -P) || return 1 ;; esac  # git before 2.31 has no --path-format, and prints the dir relative to the cwd
+    w=$(git --git-dir="$c" config --get core.worktree 2>/dev/null)
+    case $w in
+      '') if [ "$(basename "$c")" = .git ]; then r=$(dirname "$c"); else r=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || r=$(dirname "$c"); fi ;;
+      /*) r=$w ;;
+      *) r=$c/$w ;;
+    esac
+  else
+    r=$1
+  fi
+  (cd "$r" 2>/dev/null && pwd -P) || (cd "$1" && pwd -P)
+}
+# True when this Claude Code can start a background session and the session is no launcher's: TOOLKIT_LEAD_FLOWS=1 marks a session that runs one flow itself, which is not a lead.
+lead_capable() { [ "${TOOLKIT_LEAD_FLOWS:-0}" != 1 ] && claude --help 2>/dev/null | grep -e '--bg' >/dev/null; }
+trusted() { [ "$(jq -r --arg p "$1" '.projects[$p].hasTrustDialogAccepted == true' "$(claude_config)" 2>/dev/null)" = true ]; }
+if [ "${1:-}" = --check ]; then
+  [ $# -eq 3 ] && [ "$2" = --cwd ] || die "usage: worker-spawn.sh --check --cwd <dir>"
+  command -v jq >/dev/null 2>&1 || die "jq not found"
+  command -v git >/dev/null 2>&1 || die "git not found"
+  root=$(main_root "$3") && [ -n "$root" ] || die "bad --cwd: $3 is not a directory"
+  lead_capable || finish 12 NOBG
+  trusted "$root" && finish 0 "READY $root" || finish 16 "UNTRUSTED $root"
+fi
 
 scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0
 while [ $# -gt 0 ]; do
@@ -60,6 +90,7 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || die "scripts/lib/agents-list.sh not found"
 . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
 . "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
+lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl" >&2
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
 tmpl="$ROOT/templates/worker-$type.md"  # --type chain runs a direct-chain note's route in a worker session
 [ -s "$tmpl" ] || fail "templates/worker-$type.md not found"
@@ -94,7 +125,7 @@ if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ]; then
     && [ "$gd" = "$gc" ] && { printf 'a worker of type %s writes repo files and %s is inside a main checkout or a bare repo, so start it in a linked worktree\n' "$type" "$cwd" >&2; finish 15 "INMAIN $cwd"; }
 fi
 # grep reads all of the help text, so claude never takes a SIGPIPE that pipefail would report.
-claude --help 2>/dev/null | grep -e '--bg' >/dev/null || finish 12 NOBG
+lead_capable || finish 12 NOBG
 rec="$scratchpad/$WORKER_SPAWN_MODE_FILE"
 # The lead writes the task file before each spawn call, so a record older than it came from an earlier spawn.
 [ -f "$rec" ] && ! [ "$task_file" -nt "$rec" ] || finish 13 NOMODE
@@ -188,7 +219,7 @@ args=(--bg -n "$name" --permission-mode "$mode" --model "$model" --effort "$effo
 cache=$(cd "$HOME/.claude/plugins/cache" 2>/dev/null && pwd -P)
 # A lead that loaded this plugin by path gets a worker on the same copy.
 [ -n "$cache" ] && [[ $ROOT/ == "$cache"/* ]] || args+=(--plugin-dir "$ROOT")
-out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || { drop_placeholder; fail "claude --bg exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"; }
+out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || { drop_placeholder; if grep -q 'Workspace not trusted' <<<"$out"; then root=$(main_root "$cwd") || root=$cwd; finish 16 "UNTRUSTED $root"; fi; fail "claude --bg exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"; }
 # The start line reads "backgrounded · <id> · <name>".
 id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
 # claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.

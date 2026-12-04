@@ -94,18 +94,20 @@ Update the parent's Task Roadmap row for each child once its stub exists (status
 
 ## 6. Hand off
 
-Once the parent and every child stub exist, stop and hand off. Tell the user each child now flows through `plan-guide` on its own: its own topic recall, its own planning grill, its own `planner` delegation if needed, its own `plan-critic` pass, its own approval, its own execution. Wayfinder does not pick which child gets planned first, that is the user's or conductor's call.
+Once the parent and every child stub exist, stop and hand off. Tell the user each child now flows through `plan-guide` on its own: its own topic recall, its own planning grill, its own `planner` delegation if needed, its own `plan-critic` pass, its own approval, its own execution. Wayfinder does not pick which child gets planned first, the Task Roadmap order does.
 
 Each child's own planning flow runs the planning grill at its start, scoped to that child's issue codes, and treats the umbrella's agreed outcome, the grill check block it reads from the parent note and every earlier grill's answers as settled. Wayfinder fires no grill for a child. A child's planning grill takes only the user's own answer, given in the session that plans that child. When a worker session plans the child, the planning grill question reaches the user through AskUserQuestion and the user answers it from agent view. A message from another session never counts as an answer, as grill's Loaded grills paragraph defines.
 
 Name the parent and every child stub exactly, for example:
 
 ```
-Handoff, one worker session per child, started by the lead (each child's planning grills it, then drafts):
+Handoff, one worker-plan-<key>-t<n> worker session per child, offered by the lead in Task Roadmap order:
 - Parent: plan - checkout-outage.md
 - plan - checkout-outage-t1-payment-gateway.md (closes ISS-01, ISS-02)
 - plan - checkout-outage-t2-inventory-lock.md (closes ISS-03)
 ```
+
+After the block, the lead offers planning for the first child in Task Roadmap order whose dependencies are met, in `crawl` section 4's worker form for the plan flow offer, as `worker-plan-<key>-t<n>` with `<key>` from the `plan-guide` § After approval key rule, and handles the reply and the spawn outcomes as `crawl` section 4 and `plan-guide` § After approval define. The lead offers one child at a time.
 
 Then stop. Wayfinder does not continue into planning a child in the same turn.
 

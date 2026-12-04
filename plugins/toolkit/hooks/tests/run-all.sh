@@ -209,6 +209,12 @@ declare -F run_session_start_workers_checks >/dev/null || { echo "FATAL: run_ses
 echo "== session-start workers (non-fixture) =="
 run_session_start_workers_checks
 
+# Checks that need a stub claude on PATH and temp transcripts, which JSON fixtures cannot express.
+source "$ROOT/tests/lead-flow-guard-check.sh" || { echo "FATAL: cannot source lead-flow-guard-check.sh" >&2; exit 2; }
+declare -F run_lead_flow_guard_checks >/dev/null || { echo "FATAL: run_lead_flow_guard_checks not defined" >&2; exit 2; }
+echo "== lead-flow-guard (non-fixture) =="
+run_lead_flow_guard_checks
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then

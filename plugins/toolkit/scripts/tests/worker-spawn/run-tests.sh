@@ -14,7 +14,7 @@ no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 T="$(cd "$(mktemp -d -t wspawn.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/bin" "$T/repo" "$T/notes"
-unset TOOLKIT_AGENTS_FILE
+unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR
 SP="$T/sessions/lead-sid-1/scratchpad"; mkdir -p "$SP"
 
 # The stub answers agents.<n> before agents for the n-th agents call, and out/rc for a spawn.
@@ -192,8 +192,11 @@ for bad in "--type explore" "--key Bad_Key" "--scratchpad $T/repo" "--note $TASK
   { [ "$RC" -eq 2 ] && no_stub; } && ok "bad ${bad%% *} exits 2 with no stub call" || no "bad ${bad%% *} (rc=$RC): $ERR"
 done
 
-case_; echo 1 > "$CASE/rc"; printf 'Workspace not trusted. Run `claude` in %s once and accept the trust prompt, then retry.\n' "$T/repo" > "$CASE/out"; run "${BASE[@]}"
-{ [ "$RC" -eq 3 ] && printf '%s' "$ERR" | grep -qF 'Workspace not trusted.' && [ ! -e "$SP/workers" ]; } && ok "an untrusted repo exits 3 with Claude Code's line and no workers line" || no "untrusted (rc=$RC): $ERR"
+case_; echo 1 > "$CASE/rc"; printf "Workspace not trusted. Run 'claude' in %s once and accept the trust prompt, then retry.\n" "$T/repo" > "$CASE/out"; run "${BASE[@]}"
+{ [ "$RC" -eq 16 ] && [ ! -e "$SP/workers" ]; } && ok "an untrusted start exits 16 and writes no workers line" || no "untrusted (rc=$RC): $OUT $ERR"
+[[ $OUT == "UNTRUSTED $T/repo" ]] && ok "an untrusted start prints UNTRUSTED with the root" || no "untrusted line: $OUT"
+case_; echo 1 > "$CASE/rc"; printf 'Starting background service...\nSome other refusal\n' > "$CASE/out"; run "${BASE[@]}"
+{ [ "$RC" -eq 3 ] && [[ $ERR == *"exited non-zero: Some other refusal"* ]]; } && ok "a non-trust refusal exits 3 and names Claude Code's first output line" || no "generic refusal (rc=$RC): $OUT $ERR"
 case_; echo 'started something' > "$CASE/out"; run "${BASE[@]}"
 { [ "$RC" -eq 14 ] && [ "$OUT" = "UNRECORDED worker-execute-proj-12" ] && [ ! -e "$SP/workers" ]; } \
   && ok "a started spawn with no 8-hex id gives UNRECORDED exit 14 and writes no workers line" || no "no id (rc=$RC): $OUT $ERR"
@@ -257,8 +260,8 @@ case_; vnote -; run "${VBASE[@]}"
 [ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ] && ok "a failed note write leaves no temp file" || no "temp file left: $(ls "$VAULT/Projects/proj")"
 
 case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'Workspace not trusted.\n' > "$CASE/out"; seen_before_start; run "${VBASE[@]}"
-{ [ "$RC" -eq 3 ] && [ "$(name_count)" -eq 0 ] && grep -qF 'name: "lead-proj"' "$VNOTE" && [ -z "$(printf '%s' "$ERR" | grep '^warning: ')" ] && valid; } \
-  && ok "a refused start removes the placeholder and keeps the other entries" || no "refused start (rc=$RC): $ERR $(cat "$VNOTE")"
+{ [ "$RC" -eq 16 ] && [ "$(name_count)" -eq 0 ] && grep -qF 'name: "lead-proj"' "$VNOTE" && [ -z "$(printf '%s' "$ERR" | grep '^warning: ')" ] && valid; } \
+  && ok "a trust-refused start removes the placeholder and keeps the other entries" || no "refused start (rc=$RC): $ERR $(cat "$VNOTE")"
 case_; vnote "$OLD"; echo 'started something' > "$CASE/out"; run "${VBASE[@]}"
 { [ "$RC" -eq 14 ] && [ "$OUT" = "UNRECORDED worker-execute-proj-12" ] && [ "$(name_count)" -eq 0 ] && valid; } && ok "a start that prints no 8-hex id removes the placeholder" || no "no id (rc=$RC): $OUT $ERR $(cat "$VNOTE")"
 case_; vnote "$BLANKID"; echo 1 > "$CASE/rc"; run "${VBASE[@]}"
@@ -307,6 +310,113 @@ case_; run "${BASE[@]}" --type plan --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-plan-proj-12" ]; } && ok "a plan worker in a main checkout starts, because it writes only vault notes" || no "plan in main (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type investigate --note - --plan - --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-investigate-proj-12" ]; } && ok "an investigate worker in a main checkout starts" || no "investigate in main (rc=$RC): $OUT $ERR"
+
+# --check reads the trust record of the main checkout and changes nothing.
+trust() { jq -n --arg p "$1" --argjson v "$2" '{projects: {($p): {hasTrustDialogAccepted: $v}}}' > "$HOME/.claude.json"; }
+TMAIN="$T/trustmain"; TWT="$T/trustwt"; TPAR="$T/trustpar"
+git init -q "$TMAIN" && git -C "$TMAIN" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init && git -C "$TMAIN" worktree add -q -b twt "$TWT"
+mkdir -p "$TPAR" && git init -q "$TPAR/child"
+case_; trust "$TMAIN" true; run --check --cwd "$TMAIN"
+[ "$RC" -eq 0 ] && ok "--check on a trusted main checkout exits 0" || no "check trusted (rc=$RC): $OUT $ERR"
+[[ $OUT == "READY $TMAIN" ]] && ok "--check on a trusted main checkout prints READY with the root" || no "check ready: $OUT"
+case_; run --check --cwd "$TWT"
+[ "$RC" -eq 0 ] && ok "--check on a linked worktree reads the main checkout's record" || no "check worktree (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" false; run --check --cwd "$TMAIN"
+{ [ "$RC" -eq 16 ] && [ "$OUT" = "UNTRUSTED $TMAIN" ]; } && ok "--check on a false record exits 16 with UNTRUSTED and the root" || no "check false (rc=$RC): $OUT $ERR"
+case_; printf '{"projects":{"%s":{}}}\n' "$TMAIN" > "$HOME/.claude.json"; run --check --cwd "$TMAIN"
+[ "$RC" -eq 16 ] && ok "--check on an entry without the key exits 16" || no "check no key (rc=$RC): $OUT $ERR"
+case_; rm -f "$HOME/.claude.json"; run --check --cwd "$TMAIN"
+[ "$RC" -eq 16 ] && ok "--check with no config file exits 16" || no "check no config (rc=$RC): $OUT $ERR"
+case_; trust "$TPAR" true; run --check --cwd "$TPAR/child"
+[ "$RC" -eq 16 ] && ok "--check on an untrusted repo under a trusted folder exits 16" || no "check parent (rc=$RC): $OUT $ERR"
+case_; trust "$T/repo" true; run --check --cwd "$T/repo"
+[ "$RC" -eq 0 ] && ok "--check on a trusted folder that is no git repo exits 0" || no "check non-repo (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" true; : > "$CASE/nobg"; run --check --cwd "$TMAIN"
+{ [ "$RC" -eq 12 ] && [ "$OUT" = NOBG ]; } && ok "--check with a --help that lacks --bg exits 12 with NOBG" || no "check nobg (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" true; TOOLKIT_LEAD_FLOWS=1 run --check --cwd "$TMAIN"
+{ [ "$RC" -eq 12 ] && [ "$OUT" = NOBG ]; } && ok "--check in a session that holds TOOLKIT_LEAD_FLOWS=1 exits 12 with NOBG, because it is no lead" || no "check lead flows (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" true; run --check --cwd "$TMAIN"
+no_spawn && ok "--check with no scratchpad, note or task file starts no session" || no "check spawned: $(cat "$CASE/argv")"
+case_; run --check --cwd "$TMAIN" --seat
+[ "$RC" -eq 2 ] && ok "--check with an extra option exits 2" || no "check extra option (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" false; before=$(shasum -a 256 "$HOME/.claude.json"); run --check --cwd "$TMAIN"
+[ "$before" = "$(shasum -a 256 "$HOME/.claude.json")" ] && ok "--check on an untrusted repo leaves the config unchanged" || no "check wrote the config"
+case_; mkdir -p "$T/cfg"; jq -n --arg p "$TMAIN" '{projects: {($p): {hasTrustDialogAccepted: true}}}' > "$T/cfg/.claude.json"; rm -f "$HOME/.claude.json"; CLAUDE_CONFIG_DIR="$T/cfg" run --check --cwd "$TMAIN"
+[[ $OUT == "READY $TMAIN" ]] && ok "--check reads the trust record under CLAUDE_CONFIG_DIR when it is set" || no "check config dir (rc=$RC): $OUT $ERR"
+SUPER="$T/trustsuper"; SEPD="$T/trustsep"
+git init -q "$T/subsrc" && git -C "$T/subsrc" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init
+git init -q "$SUPER" && git -C "$SUPER" -c protocol.file.allow=always -c user.name=t -c user.email=t@t.test submodule add -q "$T/subsrc" mod 2>/dev/null
+mkdir -p "$SEPD" && git init -q --separate-git-dir "$SEPD/gitdir" "$SEPD/work"
+case_; trust "$SUPER/mod" true; run --check --cwd "$SUPER/mod"
+[[ $OUT == "READY $SUPER/mod" ]] && ok "--check on a submodule reads the submodule checkout's own record" || no "check submodule (rc=$RC): $OUT $ERR"
+case_; trust "$SEPD/work" true; run --check --cwd "$SEPD/work"
+[[ $OUT == "READY $SEPD/work" ]] && ok "--check on a repo with a separate git dir reads its checkout's record" || no "check separate git dir (rc=$RC): $OUT $ERR"
+REALGIT=$(command -v git); mkdir -p "$T/oldgit" "$TMAIN/sub"
+printf '#!/bin/sh\ncase " $* " in *--path-format*) echo "fatal: unknown option --path-format" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$T/oldgit/git"; chmod +x "$T/oldgit/git"
+case_; trust "$TMAIN" true; PATH="$T/oldgit:$PATH" run --check --cwd "$TMAIN/sub"
+[[ $OUT == "READY $TMAIN" ]] && ok "--check from a main checkout subfolder resolves the root with a git that lacks --path-format" || no "check old git subfolder (rc=$RC): $OUT $ERR"
+case_; trust "$TMAIN" true; PATH="$T/oldgit:$PATH" run --check --cwd "$TWT"
+[[ $OUT == "READY $TMAIN" ]] && ok "--check on a linked worktree resolves the main checkout with a git that lacks --path-format" || no "check old git worktree (rc=$RC): $OUT $ERR"
+case_; trust "$SUPER/mod" true; PATH="$T/oldgit:$PATH" run --check --cwd "$SUPER/mod"
+[[ $OUT == "READY $SUPER/mod" ]] && ok "--check on a submodule resolves its own checkout with a git that lacks --path-format" || no "check old git submodule (rc=$RC): $OUT $ERR"
+case_; run --check --cwd "$T/missing"
+[ "$RC" -eq 2 ] && ok "--check on a missing folder exits 2" || no "check missing (rc=$RC): $OUT $ERR"
+[[ $OUT != *UNTRUSTED* ]] && ok "--check on a missing folder prints no UNTRUSTED" || no "check missing out: $OUT"
+case_; run --check --cwd "$TASK"
+[ "$RC" -eq 2 ] && ok "--check on a regular file exits 2" || no "check file (rc=$RC): $OUT $ERR"
+rm -f "$HOME/.claude.json"
+
+# A spawn copies the lead's records from the earlier session its transcript descends from.
+PROJ="$HOME/.claude/projects/sessions"; mkdir -p "$PROJ"
+transcript() {  # $1 file, $2 shared-message number, then the scratchpad paths the transcript names
+  local f=$1 u=$2 d; shift 2
+  { printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"hello"}}\n' "$u"
+    for d in "$@"; do printf '{"type":"assistant","uuid":"%08d-1111-1111-1111-%012d","message":{"content":"scratchpad %s"}}\n' "$u" "$RANDOM" "$d"; done; } > "$f"
+}
+mkscratch() { mkdir -p "$T/sessions/$1/scratchpad"; rm -f "$T/sessions/$1/scratchpad/workers"; }
+carry_clean() { rm -f "$PROJ"/*.jsonl "$SP/flow-run-options"; }
+mkscratch old-a; printf 'a1\told-worker\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad/workers"
+transcript "$PROJ/old-a.jsonl" 7
+transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-a/scratchpad"
+case_; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(sed -n 1p "$SP/workers" | cut -f2)" = old-worker ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 2 ]; } && ok "a spawn copies the old workers file in before the new record line" || no "carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
+transcript "$PROJ/old-a.jsonl" 7
+transcript "$PROJ/lead-sid-1.jsonl" 8 "$T/sessions/old-a/scratchpad"
+case_; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ]; } && ok "a transcript that names an old scratchpad but shares no message copies nothing" || no "no carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
+mkscratch old-b
+printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad/workers"
+printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\nb1\tw-b\tplan\ty\t2\towns-worktree:no\n' > "$T/sessions/old-b/scratchpad/workers"
+transcript "$PROJ/old-a.jsonl" 7
+transcript "$PROJ/old-b.jsonl" 7 "$T/sessions/old-a/scratchpad"
+transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-a/scratchpad" "$T/sessions/old-b/scratchpad"
+case_; run "${BASE[@]}"
+grep -q 'w-b' "$SP/workers" 2>/dev/null && ok "after two id changes the newest earlier scratchpad's extra line arrives" || no "two changes (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
+mkscratch old-c; printf 'c1\tw-c\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-c/scratchpad/workers"
+transcript "$PROJ/old-c.jsonl" 7
+case_; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && ! grep -q 'w-c' "$SP/workers"; } && ok "a lead session with no transcript copies nothing from an earlier scratchpad" || no "no transcript (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
+# A real lead transcript holds hundreds of shared uuids, which ends a short-circuiting grep early under pipefail.
+bigtranscript() {  # $1 file, $2 the scratchpad path the transcript names
+  local i; { for i in $(seq 1 1000); do printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"m"}}\n' "$i"; done
+    printf '{"type":"assistant","uuid":"99999999-1111-1111-1111-000000000001","message":{"content":"scratchpad %s"}}\n' "$2"; } > "$1"
+}
+mkscratch old-d; printf 'd1\tw-d\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-d/scratchpad/workers"
+bigtranscript "$PROJ/old-d.jsonl" ""
+bigtranscript "$PROJ/lead-sid-1.jsonl" "$T/sessions/old-d/scratchpad"
+case_; run "${BASE[@]}"
+grep -q 'w-d' "$SP/workers" 2>/dev/null && ok "a transcript with 1000 shared messages still carries the old workers file" || no "big carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
+# A scratchpad that holds only flow-run-options still receives the workers file.
+transcript "$PROJ/old-d.jsonl" 7
+transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-d/scratchpad"
+case_; printf 'tests: on\n' > "$SP/flow-run-options"; run "${BASE[@]}"
+{ grep -q 'w-d' "$SP/workers" 2>/dev/null && [ "$(cat "$SP/flow-run-options")" = "tests: on" ] && [[ $ERR == *"copied workers from"* ]]; } && ok "a scratchpad holding only flow-run-options gets the workers file and keeps its options" || no "per-file carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+carry_clean
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

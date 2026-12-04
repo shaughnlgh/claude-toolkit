@@ -32,6 +32,23 @@ suite_pass() {
 }
 # suite_ok: name, RESULT line, min-passed -> report via ok/no.
 suite_ok() { if suite_pass "$2" "$3"; then ok "$1"; else no "$1 (got: ${2:0:60})"; fi; }
+# lead_scoped: text, phrase. Passes only when the phrase occurs and every sentence, line or ', and' clause that holds it also holds a lead marker within 150 characters of each occurrence. Joins YAML frontmatter continuation lines first and skips lines indented four spaces, which are verbatim forms.
+lead_scoped() {
+  python3 -I -c '
+import re, sys
+t, ph = sys.argv[1], sys.argv[2]
+m = re.match(r"---\n(.*?)\n---(\n|$)", t, re.S)
+if m:
+    t = "---\n" + re.sub(r"\n {2}(?=\S)", " ", m.group(1)) + "\n---\n" + t[m.end():]
+has = ph in t
+t = "\n".join(l for l in t.split("\n") if not l.startswith("    "))
+hits = [x for x in re.split(r"\. |\n|, and ", t) if ph in x]
+marks = ("NOBG", "not a lead", "starts the worker", "TOOLKIT_LEAD_FLOWS=1")
+def near(x):
+    return all(any(k in x[max(0, i - 150):i + len(ph) + 150] for k in marks) for i in (m.start() for m in re.finditer(re.escape(ph), x)))
+sys.exit(0 if has and all(near(x) for x in hits) else 1)
+' "$1" "$2"
+}
 # Self-check the reporting helpers (the meta-verifier must fail closed — this is the
 # class of bug that let a failing/empty suite read as green). Drives the REAL want/code
 # in subshells (so the live pass/fail counters are never written) and requires `fail`
@@ -138,7 +155,13 @@ else
   no "docs/rules.md missing mention of injected rule(s):${missing_in_docs:- (rule list itself unparsed)}"
 fi
 [ "$(ls $P/doctrine/*.md 2>/dev/null | wc -l)" -eq 13 ] && ok "13 doctrine files" || no "13 doctrine files"
-[ "$(ls $P/hooks/*.sh 2>/dev/null | wc -l)" -eq 13 ] && ok "13 hook scripts" || no "13 hook scripts"
+[ "$(ls $P/hooks/*.sh 2>/dev/null | wc -l)" -eq 14 ] && ok "14 hook scripts" || no "14 hook scripts"
+jq -e '.hooks.PreToolUse[] | select(.matcher == "Workflow") | .hooks[] | select(.command | test("lead-flow-guard.sh"))' "$P/hooks/hooks.json" >/dev/null 2>&1 && ok "hooks.json wires lead-flow-guard.sh to PreToolUse matcher Workflow" || no "hooks.json does not wire lead-flow-guard.sh to PreToolUse matcher Workflow"
+wt_bad=""; for f in "$P"/templates/worker-*.md; do [[ "$(head -n1 "$f")" == 'You are the worker session'* ]] || wt_bad="${wt_bad} ${f##*/}"; done
+[ -z "$wt_bad" ] && grep -qF -e '-n "$name"' "$P/scripts/worker-spawn.sh" && ok "every worker template opens with 'You are the worker session' and worker-spawn.sh passes -n \"\$name\"" || no "a worker template does not open with 'You are the worker session' (${wt_bad# }) or worker-spawn.sh no longer passes -n \"\$name\""
+if grep -qF 'lead-flow-guard' "$P/doctrine/orchestration.md" && grep -qF 'lead-flow-guard' "$ROOT/docs/hooks.md" && grep -qF 'worker-plan-<key>-t<n>' "$P/skills/wayfinder/SKILL.md" && grep -qF 'worker-plan-<key>-t<n>' "$P/skills/expedition/SKILL.md" && grep -qF 'worker-spawn.sh --check' "$P/skills/crawl/SKILL.md"; then ok "orchestration and docs/hooks.md name lead-flow-guard, wayfinder and expedition name worker-plan-<key>-t<n>, and crawl names worker-spawn.sh --check"; else no "lead-flow-guard missing from orchestration or docs/hooks.md, worker-plan-<key>-t<n> missing from wayfinder or expedition, or worker-spawn.sh --check missing from crawl"; fi
+cj_bad="$(grep -rlF --include='*.sh' --include='*.js' --include='*.py' --exclude-dir=tests --exclude-dir=__pycache__ '.claude.json' "$P" | sed "s#^$P/##" | grep -v -x 'scripts/worker-spawn.sh')"
+[ -z "$cj_bad" ] && ! grep -qF -e '--trust' "$P/scripts/worker-spawn.sh" && ok "only worker-spawn.sh and test files name .claude.json, and worker-spawn.sh holds no --trust" || no ".claude.json named outside worker-spawn.sh and tests (${cj_bad//$'\n'/ }) or worker-spawn.sh holds --trust"
 [ -z "$(find "$P" -type l 2>/dev/null)" ] && ok "plugin tree ships no symlinks (the installer drops them)" || no "plugin tree ships no symlinks (the installer drops them)"
 for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/plan-builder.js \
          workflows/execute-runner.js workflows/ship-runner.js \
@@ -309,8 +332,8 @@ if grep -qF 'const COMMAND_FORM_RULE = ' "$P/workflows/execute-runner.js" && gre
 if grep -qF '(exclude,top)' "$P/scripts/seat-check.sh" && grep -qF '(exclude,top)' "$P/scripts/slice-capture.py" && grep -qF 'scripts/slice-capture.py' "$P/workflows/execute-runner.js" && grep -qF '(exclude,top)' "$P/skills/red-team/SKILL.md" && grep -qF '(exclude,top)' "$P/skills/execute-flow/SKILL.md"; then ok "seat-check, slice-capture, which execute-runner runs, red-team and execute-flow leave Claude Code worktrees out of their path lists"; else no "own-worktree pathspec missing from seat-check.sh, slice-capture.py, red-team or execute-flow, or execute-runner.js no longer runs slice-capture.py"; fi
 grep -qF 'worktree name `<name>` is `<planName>`' "$P/skills/execute-flow/SKILL.md" && ok "execute-flow names the worktree after the plan name" || no "execute-flow no longer names the worktree after the plan name"
 pa_sec="$(sed -n '/^### After approval$/,/^### Record the session on the plan$/p' "$P/skills/plan-guide/SKILL.md")"
-if [[ "$pa_sec" == *'run the execute flow here'* ]] && [[ "$pa_sec" == *'never asks this question through AskUserQuestion'* ]] && grep -qF '§ After approval' "$P/skills/plan-flow/SKILL.md"; then ok "plan-guide defines the post-approval question in plain text and plan-flow asks it"; else no "post-approval question missing from plan-guide or plan-flow, or asked through AskUserQuestion"; fi
-if grep -qF 'such as `yes` or `run the execute flow here`' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Type `run the execute flow here` to ask again' "$P/skills/execute-flow/SKILL.md" && grep -qF 'run the execute flow here' "$P/doctrine/workflow-routing.md"; then ok "execute-flow and workflow-routing take the typed post-approval reply as the ask by name, and a denial report quotes the retype"; else no "post-approval reply or its retype line missing from execute-flow or workflow-routing"; fi
+if lead_scoped "$pa_sec" 'run the execute flow here' && [[ "$pa_sec" == *'starts the worker'* ]] && grep '^The question takes one of two forms' "$P/skills/plan-guide/SKILL.md" | grep -qE 'NOBG|not a lead' && grep '^The run-here form is the fallback' "$P/skills/plan-guide/SKILL.md" | grep -qE 'NOBG|not a lead' && [[ "$pa_sec" == *'never asks this question through AskUserQuestion'* ]] && grep -qF '§ After approval' "$P/skills/plan-flow/SKILL.md"; then ok "plan-guide defines the post-approval question in plain text and plan-flow asks it"; else no "post-approval question missing from plan-guide or plan-flow, or asked through AskUserQuestion"; fi
+if lead_scoped "$(cat "$P/skills/execute-flow/SKILL.md")" 'run the execute flow here' && grep -qF 'Type `run the execute flow here` to ask again' "$P/skills/execute-flow/SKILL.md" && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the execute flow here'; then ok "execute-flow and workflow-routing take the typed post-approval reply as the ask by name, and a denial report quotes the retype"; else no "post-approval reply or its retype line missing from execute-flow or workflow-routing"; fi
 if grep -qF 'worker-execute-<key>' "$P/skills/plan-guide/SKILL.md" && grep -qF 'worker-<type>-<key>' "$P/doctrine/orchestration.md" && [[ "$pa_sec" == *'cannot read its own name'* ]] && [[ "$pa_sec" == *'without the bracketed short id'* ]] && ! grep -qF "claude -n 'child-" "$P/skills/plan-guide/SKILL.md" && ! grep -qF "claude -n 'child-" "$P/doctrine/orchestration.md"; then ok "plan-guide names the worker-execute-<key> worker session, orchestration defines worker-<type>-<key>, and neither hands a child launch command"; else no "worker session name missing from plan-guide or orchestration, or a child launch command remains"; fi
 rs_sec="$(sed -n '/^### Record the session on the plan$/,/^## Session Closure$/p' "$P/skills/plan-guide/SKILL.md")"
 if [[ "$rs_sec" == *'ListAgents'* ]] && [[ "$rs_sec" == *'`name`'* ]] && [[ "$rs_sec" == *'double-quoted'* ]] && [[ "$rs_sec" == *'a double quote, a backslash, or a control character'* ]] && [[ "$rs_sec" == *'write no new `name`'* ]] && [[ "$rs_sec" == *'without the bracketed short id'* ]] && [[ "$rs_sec" == *'starts `worker-` marks a worker session'* ]] && [[ "$rs_sec" == *'lead-<name>'* ]]; then ok "plan-guide records each session's name from ListAgents as a double-quoted scalar, where a worker- name marks a worker session and any other name a lead"; else no "session name rule, its double-quoted form or its worker and lead marking missing from plan-guide Record the session"; fi
@@ -318,9 +341,9 @@ c4="$(sed -n '/^## 4\. Hand off with the evidence$/,/^## Boundary$/p' "$P/skills
 pf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/plan-flow/SKILL.md")"
 pf3a="$(sed -n '/^## 3a\. Route$/,/^## 4\. Launch$/p' "$P/skills/plan-flow/SKILL.md")"
 pf4="$(sed -n '/^## 4\. Launch$/,/^## 5\. Write the plan note$/p' "$P/skills/plan-flow/SKILL.md")"
-if [[ "$c4" == *'run the plan flow'* ]] && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && grep -qF 'run the plan flow' "$P/doctrine/workflow-routing.md"; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
+if lead_scoped "$c4" 'run the plan flow here' && grep -F 'offer takes the two-option form' "$P/skills/crawl/SKILL.md" | grep -qE 'NOBG|not a lead' && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the plan flow'; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
 if grep -qF 'send <own name> the message' "$P/skills/execute-flow/SKILL.md" && grep -qF '`<own name>` is this session' "$P/skills/execute-flow/SKILL.md" && grep -qF 'the name the first prompt gives this worker' "$P/skills/execute-flow/SKILL.md" && grep -qF 'without the bracketed short id after the name' "$P/skills/execute-flow/SKILL.md" && grep -qF 'send <own name> the message' "$P/skills/ship-flow/SKILL.md" && grep -qF '`<own name>` is the name execute-flow section 10 defines' "$P/skills/ship-flow/SKILL.md"; then ok "execute-flow and ship-flow reports name the worker session's own name as the continue recipient"; else no "dispatch recipient in the execute-flow or ship-flow Next line is not the reporting session's own name"; fi
-if [[ "$pa_sec" == *'Start worker-execute-<key> to build it?'* ]] && [[ "$pa_sec" == *'`start the worker` or `yes`'* ]] && [[ "$pa_sec" == *'The ceiling you picked is your permission'* ]] && [[ "$pa_sec" != *'~200k token nudge'* ]] && grep -qF 'types yes to the run-here form' "$P/skills/execute-flow/SKILL.md" && grep -qF 'bare `yes` in the run-here form' "$P/doctrine/workflow-routing.md" && grep -qF 'in the worker form `yes` starts a worker session' "$P/skills/execute-flow/SKILL.md"; then ok "the worker form puts yes on the recommended worker line and states the ceiling as the user's permission, and execute-flow and workflow-routing take a bare yes as the ask only in the run-here form"; else no "worker form of the post-approval question, its ceiling permission line, or the run-here qualifier on a bare yes missing from plan-guide, execute-flow or workflow-routing, or the token nudge remains"; fi
+if [[ "$pa_sec" == *'Start worker-execute-<key> to build it?'* ]] && [[ "$pa_sec" == *'`start the worker` or `yes`'* ]] && [[ "$pa_sec" == *'The ceiling you picked is your permission'* ]] && [[ "$pa_sec" != *'~200k token nudge'* ]] && lead_scoped "$(cat "$P/skills/execute-flow/SKILL.md")" 'run-here form' && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run-here form' && grep -qF 'in the worker form `yes` starts a worker session' "$P/skills/execute-flow/SKILL.md"; then ok "the worker form puts yes on the recommended worker line and states the ceiling as the user's permission, and execute-flow and workflow-routing take a bare yes as the ask only in the run-here form"; else no "worker form of the post-approval question, its ceiling permission line, or the run-here qualifier on a bare yes missing from plan-guide, execute-flow or workflow-routing, or the token nudge remains"; fi
 if grep -qF 'SendMessage' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Deferred to the seat: ' "$P/skills/execute-flow/SKILL.md" && grep -qF 'call no ExitWorktree after the report' "$P/skills/execute-flow/SKILL.md" && grep -qF 'execute-flow section 10' "$P/doctrine/orchestration.md"; then ok "execute-flow reports to a named lead session in the shape orchestration names, then calls no ExitWorktree"; else no "lead report or its no-ExitWorktree step missing from execute-flow or orchestration"; fi
 p10="$(grep -F '`<next step>` is' "$P/skills/execute-flow/SKILL.md")"
 if [[ "$p10" == *'remove <own name> with worker-remove.sh'* ]] && [[ "$p10" != *'never claude rm'* ]]; then ok "a worker session's report tells the lead to remove it with worker-remove.sh"; else no "execute-flow section 10 lacks the remove with worker-remove.sh line or still holds never claude rm"; fi
@@ -416,6 +439,7 @@ grep -qF 'ten narrow carve-outs' "$ROOT/docs/skills.md" && rt_miss="${rt_miss} d
 grep -qF 'Eleven carve-outs' "$P/doctrine/workflow-routing.md" || rt_miss="${rt_miss} workflow-routing:'Eleven carve-outs'"
 grep -qF 'eleven narrow carve-outs' "$ROOT/docs/skills.md" || rt_miss="${rt_miss} docs/skills.md:'eleven narrow carve-outs'"
 [ -z "$rt_miss" ] && ok "workflow-routing and docs/skills.md name the grill check carve-out and count eleven carve-outs" || no "grill check carve-out:${rt_miss}"
+if ! grep -qF 'offers to run the flow here' "$P/doctrine/orchestration.md" && ! grep -qF 'The lead runs the seat run itself only when no worker session can start' "$P/doctrine/orchestration.md"; then ok "orchestration no longer lets a lead offer to run a flow in its own session"; else no "orchestration still lets a lead offer to run the flow here or run the seat run itself"; fi
 pg_plan="$(sed -n '/^## Planning Workflow$/,/^### Plan status lifecycle$/p' "$P/skills/plan-guide/SKILL.md")"
 wf_s4="$(sed -n '/^## 4\. Emit the parent umbrella plan$/,/^## 5\. Emit child plan stubs$/p' "$P/skills/wayfinder/SKILL.md")"
 wf_s5="$(sed -n '/^## 5\. Emit child plan stubs$/,/^## 6\. Hand off$/p' "$P/skills/wayfinder/SKILL.md")"
@@ -603,7 +627,7 @@ else
   # exit code is part of the pass condition and the RESULT line is picked by prefix,
   # not by trailing position: a merged stderr line must not masquerade as the verdict.
   out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
-  if [ "$hrc" -eq 0 ] && suite_pass "$out" 283; then
+  if [ "$hrc" -eq 0 ] && suite_pass "$out" 329; then
     ok "hook fixture suite"
   else
     no "hook fixture suite (exit $hrc, got: ${out:0:60})"
@@ -734,7 +758,7 @@ suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 108
+suite_ok "worker-spawn behavior suite" "$out" 135
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -780,6 +804,13 @@ if [ -z "$(ws_start "run \`$WS_HEAD --type chain --key k --cwd '<main>/.claude/w
 if [ "$(ws_start "run $WS_HEAD --type execute --key k --cwd <main> --task-file t. The seat worker uses --seat for that.")" = "$ws_fix:1" ]; then ok "the worker start check fails an execute start that borrows --seat from a later sentence"; else no "the worker start check passes an execute start that borrows --seat from a later sentence"; fi
 ws_none=(); if [ "$(worker_start_bad ${ws_none[@]+"${ws_none[@]}"})" = "worker_start_bad:no files" ]; then ok "the worker start check reaches its no-files marker for an empty file list under set -u"; else no "the worker start check misses its no-files marker for an empty file list"; fi
 rm -f "$ws_fix"
+if lead_scoped 'In a session that is not a lead, run it here.' 'run it here'; then ok "lead_scoped passes a sentence that holds not a lead"; else no "lead_scoped fails a sentence that holds not a lead"; fi
+if ! lead_scoped 'The session may run it here.' 'run it here'; then ok "lead_scoped fails a sentence that holds no lead marker"; else no "lead_scoped passes a sentence that holds no lead marker"; fi
+if ! lead_scoped 'No such words.' 'run it here'; then ok "lead_scoped fails a text that never holds the phrase"; else no "lead_scoped passes a text that never holds the phrase"; fi
+if ! lead_scoped $'Reply `run it here` to build it.\nA session that is not a lead keeps this.' 'run it here'; then ok "lead_scoped fails a bare use whose marker sits on the next line"; else no "lead_scoped passes a bare use whose marker sits on the next line"; fi
+if ! lead_scoped "The session may run it here $(printf 'then more words %.0s' {1..20}) while a session that is not a lead stays put." 'run it here'; then ok "lead_scoped fails a long sentence whose marker sits far from the phrase"; else no "lead_scoped passes a long sentence whose marker sits far from the phrase"; fi
+if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run it here'; then ok "lead_scoped passes a text whose only bare use sits on a line indented four spaces"; else no "lead_scoped fails a text whose only bare use sits on a line indented four spaces"; fi
+if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
 out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "worker-watch behavior suite" "$out" 74
 out="$(bash "$P/scripts/tests/worker-remove/run-tests.sh" 2>/dev/null | tail -1)"
@@ -1071,4 +1102,4 @@ echo "RESULT: $pass passed, $skip skipped, $fail failed"
 # Floor, not just zero-failures: silently deleting real checks must not read green.
 # Floor on pass+skip, not pass alone: an environment-dependent skip (no claude CLI,
 # no node, no local plugin install) must not read as a vanished check.
-[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 222 ]
+[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 231 ]

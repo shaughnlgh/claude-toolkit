@@ -54,7 +54,7 @@
 </div>
 <div class="prose">
 <p class="lead">A brief becomes a plan note that you approve, worker agents build it step by step, a review panel checks the result, and a ship flow opens and merges the pull request under the git permissions the plan note records.</p>
-<p>The plugin ships 14 worker agents, 20 skills, 9 slash commands, 13 hooks, 4 workflows, write-time rules and the doctrine that ties them together. The main conversation plans and supervises. Worker agents make every file change and report back. Plan notes and topic notes go into a vault, which is any folder of markdown on your machine. No note-taking app is required.</p>
+<p>The plugin ships 14 worker agents, 20 skills, 9 slash commands, 14 hooks, 4 workflows, write-time rules and the doctrine that ties them together. The main conversation plans and supervises. Worker agents make every file change and report back. Plan notes and topic notes go into a vault, which is any folder of markdown on your machine. No note-taking app is required.</p>
 </div>
 <ul class="tally full" aria-label="What the plugin ships">
 <li><span class="tally__n">14</span> <span class="tally__label"><a href="agents.html">worker agents <span aria-hidden="true">&rarr;</span></a></span> <span class="tally__note">Make every file change and report back.</span></li>
@@ -97,8 +97,8 @@
 </li>
 <li class="card">
 <h3><a href="walkthrough-execute.html">Execute flow <span aria-hidden="true">&rarr;</span></a></h3>
-<p>Worker agents build the approved plan, run its Validation Steps and a review panel, and stop with a commit suggestion.</p>
-<p class="card__cmd"><code>run the execute flow here</code></p>
+<p>Worker agents build the approved plan, run its Validation Steps and a review panel, and stop with a commit suggestion. A lead session starts a worker session for that request and never runs the flow itself.</p>
+<p class="card__cmd"><code>run the execute flow</code></p>
 </li>
 <li class="card">
 <h3><a href="walkthrough-ship.html">Ship flow <span aria-hidden="true">&rarr;</span></a></h3>
@@ -121,7 +121,7 @@
 <h2>What switches on at install</h2>
 </div>
 <div class="prose">
-<p>Installing the plugin switches on thirteen hooks in every Claude Code session, with no opt-in and no separate config. Read <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> before you trust the toolkit with a repo. It lists what each hook blocks, what it only asks, and every environment variable it honors.</p>
+<p>Installing the plugin switches on fourteen hooks in every Claude Code session, with no opt-in and no separate config. Read <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> before you trust the toolkit with a repo. It lists what each hook blocks, what it only asks, and every environment variable it honors.</p>
 </div>
 <dl class="hooks">
 <div>
@@ -159,6 +159,10 @@
 <div>
 <dt><code>conductor-guard.sh</code></dt>
 <dd>Refuses a direct edit to a project file by the main conversation, so that a worker agent makes it. <code>TOOLKIT_CONDUCTOR_EDITS=1</code> is the only override.</dd>
+</div>
+<div>
+<dt><code>lead-flow-guard.sh</code></dt>
+<dd>Refuses a lead session the plan flow and the execute flow, and tells it to start a worker session instead. <code>TOOLKIT_LEAD_FLOWS=1</code>, set outside the conversation, is the only override.</dd>
 </div>
 <div>
 <dt><code>design-rules-reminder.sh</code></dt>

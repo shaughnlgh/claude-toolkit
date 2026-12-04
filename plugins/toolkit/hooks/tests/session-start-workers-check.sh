@@ -11,9 +11,9 @@ fi
 
 SSW_LINE="Worker sessions this session owns: worker-execute-demo (a1b2c3d4, working)."
 
-# $1 source, $2 session id, $3 agents file, $4 work dir used as cwd and HOME. Prints the hook's additionalContext.
+# $1 source, $2 session id, $3 agents file, $4 work dir used as cwd and HOME, $5 optional transcript path. Prints the hook's additionalContext.
 _ssw_hook() {
-  (cd "$4" && jq -nc --arg src "$1" --arg s "$2" '{source:$src,session_id:$s}' \
+  (cd "$4" && jq -nc --arg src "$1" --arg s "$2" --arg t "${5:-}" '{source:$src,session_id:$s} + (if $t == "" then {} else {transcript_path:$t} end)' \
     | env -u TOOLKIT_COMPACT_HANDOFF -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR \
       HOME="$4" CLAUDE_PLUGIN_ROOT="$(cd "$ROOT/.." && pwd)" TOOLKIT_AGENTS_FILE="$3" bash "$ROOT/session-start.sh" 2>/dev/null) \
     | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
@@ -29,6 +29,129 @@ _ssw_report() {
     FAIL=$((FAIL+1))
     FAILED_NAMES+=("session-start-workers::$1")
   fi
+}
+
+_ssw_uc=1000
+# $1 number. Prints a message uuid of 36 hex digits and dashes.
+_ssw_uu() { printf '%08d-0000-0000-0000-%012d' "$1" "$1"; }
+# $1 transcript file, then one argument per record: a number for a message uuid the transcripts may share, or an absolute path for a record that names a scratchpad.
+_ssw_tr() {
+  local f=$1 a; shift; : > "$f"
+  for a in "$@"; do
+    if [[ $a == /* ]]; then
+      _ssw_uc=$((_ssw_uc+1))
+      printf '{"type":"user","uuid":"%s","message":{"content":"scratchpad %s"}}\n' "$(_ssw_uu "$_ssw_uc")" "$a" >> "$f"
+    else
+      printf '{"type":"user","uuid":"%s","message":{"content":"hi"}}\n' "$(_ssw_uu "$a")" >> "$f"
+    fi
+  done
+}
+
+# $1 tmp, $2 work dir, $3 agents file. Each scenario builds a fake slug under /tmp/claude-<uid> and a projects folder of transcripts, and removes both.
+_ssw_carry_checks() {
+  local tmp=$1 work=$2 agents=$3 slug sp proj a b c n row row2 row3 ok ctx
+  row=$'a1b2c3d4\tworker-execute-demo\texecute\tdemo\t1700000000'
+  row2=$'deadbeef\tworker-plan-b\tplan\tb\t1700000000'
+  row3=$'cafe0001\tworker-plan-c\tplan\tc\t1700000000'
+  a="cx-a-$$"; b="cx-b-$$"; c="cx-c-$$"; n="cx-n-$$"
+
+  slug="ssw-cx1-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  printf 'plan: x\nworker_model: sonnet\n' > "$sp/$a/scratchpad/flow-run-options"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$n.jsonl" 1 "$sp/$a/scratchpad"
+  ctx="$(_ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl")"
+  ok=0; [[ -f "$sp/$n/scratchpad/workers" && -f "$sp/$n/scratchpad/flow-run-options" ]] && ok=1
+  _ssw_report "a session id change copies workers and flow-run-options from the same-slug scratchpad" "$ok"
+  ok=0; [[ "$ctx" == *"Scratchpad moved"* ]] && ok=1
+  _ssw_report "the copy puts a Scratchpad moved line in the context" "$ok"
+  ok=0; [[ "$ctx" == *"$SSW_LINE"* ]] && ok=1
+  _ssw_report "on startup the copied workers appear in the owned workers line" "$ok"
+  ok=0; [[ "$ctx" == *$'\ntoolkit:implementer: model sonnet, effort '* ]] && ok=1
+  _ssw_report "the agent models read names the copied file's model" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx5-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp-other/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp-other/$a/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$n.jsonl" 1 "$sp-other/$a/scratchpad"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; [[ ! -e "$sp/$n/scratchpad/workers" ]] && ok=1
+  _ssw_report "a scratchpad under another slug is not copied" "$ok"
+  rm -rf "$sp" "$sp-other" "$proj"
+
+  slug="ssw-cx6-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 7
+  _ssw_tr "$proj/$n.jsonl" 1 "$sp/$a/scratchpad"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; [[ ! -e "$sp/$n/scratchpad/workers" ]] && ok=1
+  _ssw_report "a same-slug session that shares no message is not copied" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx7-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad" "$sp/$b/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  printf '%s\n%s\n' "$row" "$row2" > "$sp/$b/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$b.jsonl" 1 2
+  _ssw_tr "$proj/$n.jsonl" 1 2 "$sp/$a/scratchpad" "$sp/$b/scratchpad"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; grep -qF "$row2" "$sp/$n/scratchpad/workers" 2>/dev/null && ok=1
+  _ssw_report "of two lineage candidates the one named last supplies the records" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx8-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$b.jsonl" 1 "$sp/$a/scratchpad" 2
+  _ssw_hook startup "$b" "$agents" "$work" "$proj/$b.jsonl" >/dev/null
+  printf '%s\n' "$row3" >> "$sp/$b/scratchpad/workers"
+  _ssw_tr "$proj/$c.jsonl" 1 "$sp/$a/scratchpad" 2 "$sp/$b/scratchpad" 3
+  ctx="$(_ssw_hook startup "$c" "$agents" "$work" "$proj/$c.jsonl")"
+  ok=0; grep -qF "$row3" "$sp/$c/scratchpad/workers" 2>/dev/null && ok=1
+  _ssw_report "two session id changes in a row carry a line appended in between" "$ok"
+  ok=0; [[ "$(printf '%s\n' "$ctx" | grep -c 'Scratchpad moved')" -eq 1 && "$ctx" == *"from $sp/$b/scratchpad into"* ]] && ok=1
+  _ssw_report "the second change prints one Scratchpad moved line naming the previous scratchpad" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx10-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  printf '{"type":"user","uuid":"%s","message":{"content":"You are the worker session for a plan."}}\n' "$(_ssw_uu 1)" > "$proj/$n.jsonl"
+  _ssw_tr "$proj/tail.tmp" "$sp/$a/scratchpad"
+  cat "$proj/tail.tmp" >> "$proj/$n.jsonl"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; [[ ! -e "$sp/$n/scratchpad/workers" ]] && ok=1
+  _ssw_report "a worker transcript copies nothing" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx11-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$n.jsonl" 1 "$sp/$a/scratchpad"
+  printf '{"type":"custom-title","customTitle":"worker-plan-x"}\n' >> "$proj/$n.jsonl"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; [[ ! -e "$sp/$n/scratchpad/workers" ]] && ok=1
+  _ssw_report "a continued worker transcript copies nothing" "$ok"
+  rm -rf "$sp" "$proj"
+
+  slug="ssw-cx12-$$-$RANDOM"; sp="$tmp/$slug"; proj="$work/projects/$slug"
+  mkdir -p "$proj" "$sp/$a/scratchpad" "$sp/$n/scratchpad"
+  printf '%s\n' "$row" > "$sp/$a/scratchpad/workers"
+  printf '%s\n' "$row2" > "$sp/$n/scratchpad/workers"
+  _ssw_tr "$proj/$a.jsonl" 1
+  _ssw_tr "$proj/$n.jsonl" 1 "$sp/$a/scratchpad"
+  _ssw_hook startup "$n" "$agents" "$work" "$proj/$n.jsonl" >/dev/null
+  ok=0; [[ "$(cat "$sp/$n/scratchpad/workers")" == "$row2" ]] && ok=1
+  _ssw_report "a scratchpad that already holds workers is left alone" "$ok"
+  rm -rf "$sp" "$proj"
 }
 
 run_session_start_workers_checks() {
@@ -70,6 +193,8 @@ run_session_start_workers_checks() {
   ctx="$(_ssw_hook resume "$sid" "$SSW_BASE/bad-agents.json" "$work")"
   ok=0; [[ "$ctx" == *"Worker sessions this session owns could not be listed"* && "$ctx" == *"worker-watch.sh wait --scratchpad $SSW_BASE/$sid/scratchpad --self $sid with run_in_background."* ]] && ok=1
   _ssw_report "a failed agents read still gives the full re-arm command" "$ok"
+
+  _ssw_carry_checks "$tmp" "$work" "$agents"
 
   rm -rf "$SSW_BASE"
   [[ -n "$made_tmp" ]] && rmdir "$tmp" 2>/dev/null

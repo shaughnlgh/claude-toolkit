@@ -57,7 +57,7 @@
 </div>
 <ol class="steps">
 <li>
-<p class="types"><strong class="step-label">You type<span class="vh">:</span></strong> <code>run the execute flow here</code>, or <code>yes</code> to the run-here form of the post-approval question.</p>
+<p class="types"><strong class="step-label">You type<span class="vh">:</span></strong> In a session that is not a lead, <code>run the execute flow here</code>, or <code>yes</code> to the run-here form of the post-approval question. A lead starts a worker session for the same reply.</p>
 <p class="does"><strong class="step-label">The flow<span class="vh">:</span></strong> The flow reads the run options from the plan note and asks nothing more. It checks the seat, which is the repo's main checkout. It opens a worktree for the plan with no question when another session holds the main checkout, when the main checkout holds changes, or when it sits on its default branch, and it runs the repo's install step inside that worktree. It checks the tree and the branch and runs topic recall.</p>
 </li>
 <li>
