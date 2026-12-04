@@ -81,6 +81,12 @@ case_; run "${BASE[@]}" --worktree proj-12
 case_; printf 'Starting background service…\nbackgrounded · a1b2c3d4 · worker-execute-proj-12\n' > "$CASE/out"; run "${BASE[@]}"
 [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "id read below a Starting background service line" || no "service line (rc=$RC): $OUT"
 
+case_; mkdir "$SP/workers.lock"; t0=$SECONDS; run "${BASE[@]}"; waited=$((SECONDS - t0))
+{ [ "$RC" -eq 0 ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && [ "$waited" -ge 4 ]; } && ok "a held workers lock delays the workers line write for a bounded wait" || no "held lock (rc=$RC, waited ${waited}s): $OUT $ERR"
+rmdir "$SP/workers.lock"
+case_; run "${BASE[@]}"
+[ ! -e "$SP/workers.lock" ] && ok "the workers lock is released after the append" || no "lock left behind"
+
 for drop in --model --effort; do
   case_; A=(); skip=""
   for a in "${BASE[@]}"; do if [ -n "$skip" ]; then skip=""; elif [ "$a" = "$drop" ]; then skip=1; else A+=("$a"); fi; done

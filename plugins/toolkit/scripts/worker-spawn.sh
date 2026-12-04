@@ -185,5 +185,6 @@ id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
 # claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
 unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
 [ -n "$id" ] || { drop_placeholder; unrecorded "claude --bg printed no 8-hex id"; }
-printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE" || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
+record() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE"; }
+workers_locked "$scratchpad" record || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
 finish 0 "STARTED $id $name"

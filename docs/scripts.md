@@ -19,8 +19,9 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `git-ro.sh` | Read-only git in any directory — `status`, `diff`, `log`, `show` | Subcommand allowlist; refuses write options (`--output`/`-o`/`--ext-diff`); neutralizes pager, fsmonitor, ext-diff and textconv (the execute-on-read vectors) |
 | `seat-check.sh` | Reports which live Claude sessions hold a repo's main checkout, with its branch and dirty count | Read-only; never writes a file; reads sessions through `claude agents --json`; needs only `jq` and `git` |
 | `seat-queue.sh` | Keeps the queue of sessions that wait for a repo's main checkout, and waits for a session's turn | Writes only `toolkit-seat-queue/` in the git common dir: one file per joined session, empty while the session waits and holding `seated` once its turn came, one `.miss-<sessionId>` marker per session that one read missed, the `.grant` lock directory while a grant step or a leave runs, and `.grant.break` while a contender removes a stale lock; removes only its own entry and the entries of sessions that two reads missed; reads liveness and the seat through `seat-check.sh`; needs `git`, `stat`, and the `jq` that `seat-check.sh` needs |
-| `worker-spawn.sh` | Fills a worker type's template from `templates/`, starts the worker session with `claude --bg`, records it in the lead's scratchpad, and adds the worker's `sessions` entry to the plan note before the start | Requires `--model` and `--effort` with no default; refuses an unfilled placeholder, a lead name with a double quote, a backslash or a control character, and a note with no ceiling; refuses `--worktree`; starts the worker only in the mode the `worker-spawn-mode.sh` hook recorded; writes one six-field line to `<scratchpad>/workers` and, through `vault-fs.sh`, one `sessions` entry on the plan note via a `<note>.spawn.tmp.md` file beside it that it removes on failure, and removes its own entry again when the start fails; needs `jq` and `python3` |
+| `worker-spawn.sh` | Fills a worker type's template from `templates/`, starts the worker session with `claude --bg`, records it in the lead's scratchpad, and adds the worker's `sessions` entry to the plan note before the start | Requires `--model` and `--effort` with no default; refuses an unfilled placeholder, a lead name with a double quote, a backslash or a control character, and a note with no ceiling; refuses `--worktree`; starts the worker only in the mode the `worker-spawn-mode.sh` hook recorded; writes one six-field line to `<scratchpad>/workers` under the `workers.lock` directory and, through `vault-fs.sh`, one `sessions` entry on the plan note via a `<note>.spawn.tmp.md` file beside it that it removes on failure, and removes its own entry again when the start fails; needs `jq` and `python3` |
 | `worker-watch.sh` | The lead's watch over its worker sessions, which exits with one line per event, plus `list` and `name` | Reads the session list, the lead's scratchpad and the tail of each watched session's transcript; writes only `worker-watch.state`, `worker-watch-self` and the `worker-watch.lock` directory in that scratchpad; never stops or messages a session; needs `jq` |
+| `worker-remove.sh` | Stops and removes one worker session the lead's scratchpad records, and drops its line from the scratchpad's `workers` file | Acts only on an 8-hex id that field 1 of a `workers` line records, and runs no `claude` command for any other id; runs `claude stop <id>` and `claude rm <id>` with no other argument and takes no option that forces a removal; stops an old-kind worker and never removes it; binds `--scratchpad` to the calling session when `CLAUDE_CODE_SESSION_ID` is set, writes only the `workers` file through a `.workers.XXXXXX` temp file and the `workers.lock` directory in that scratchpad, and needs `jq` |
 | `watch-mr.sh` | Waits on one GitLab MR or GitHub PR until its pipeline settles, a bot review lands, or a bot review in progress ends, then prints one status line | Reads only, through `gh` and `glab`, which hold their own auth; never reads or prints a token; validates every argument; exits on a wall-clock bound |
 | `override.sh` | Copy a plugin doctrine, rule, agent, or skill into `~/.claude/` to override it (drives `/toolkit:override`) | Name only (no paths); refuses unknown/ambiguous names; won't clobber an existing override |
 | `merge-conflict-overview.py` | Overview + side-by-side of git conflict markers | Read-only — never edits, stages, or commits |
@@ -117,7 +118,7 @@ A caller inside a worktree session must invoke the script by a path and argument
 
 `TOOLKIT_AGENTS_FILE` names a JSON file the script reads instead of running `claude agents --json`. It is the test seam.
 
-`scripts/lib/agents-list.sh` is the one reader of `claude agents --json`. `seat-check.sh`, `worker-spawn.sh` and `worker-watch.sh` source it, so the 3 second cap and the `TOOLKIT_AGENTS_FILE` seam live in one place.
+`scripts/lib/agents-list.sh` is the one reader of `claude agents --json`. `seat-check.sh`, `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh` source it, so the 3 second cap and the `TOOLKIT_AGENTS_FILE` seam live in one place.
 
 Tests: `bash plugins/toolkit/scripts/tests/seat-check/run-tests.sh` (21 behavior cases in a temporary repo with one linked worktree and no ignore entry for it; also run by `verify.sh`).
 
@@ -209,7 +210,7 @@ Status lines and exit codes:
 | none | 2 | error: a bad or missing argument, a missing `--model` or `--effort`, a `--worktree` option, a note with no ceiling, `--plan -` for an execute, ship or chain worker session, an unfilled placeholder, or a missing `jq`, `scripts/lib/agents-list.sh`, `hooks/lib/session-scratchpad.sh` or `hooks/lib/vault-config.sh`, with one `error:` line on stderr |
 | none | 3 | failure: a missing template, three failed agents reads, no free name after `-9`, or a non-zero `claude --bg` exit with its first line, with one `error:` line on stderr |
 
-Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (79 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (81 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
 
 ## worker-watch.sh
 
@@ -259,6 +260,37 @@ Status lines and exit codes:
 | none | 3 | failure: a missing `jq` or library, three failed agents reads in a row, one failed read in `list` or `name`, or a failed state write, with one `error:` line on stderr |
 
 Tests: `bash plugins/toolkit/scripts/tests/worker-watch/run-tests.sh` (behavior cases against per-case agents JSON through `TOOLKIT_AGENTS_FILE`, fixture transcripts through `TOOLKIT_PROJECTS_DIR`, and a stub `claude` for the read failure cases; also run by `verify.sh`, which holds a floor on the pass count).
+
+## worker-remove.sh
+
+Stops and removes one worker session that the lead started. The lead runs it by its literal absolute path instead of a bare `claude stop` and `claude rm`, so a call that the permission rules cover is not sent to the auto mode classifier, and so a mistyped or mistaken id reaches no session. The record check is not an authorization boundary, because the lead writes `workers` lines by hand and the script takes any scratchpad when `CLAUDE_CODE_SESSION_ID` is unset.
+
+Invoke:
+
+```bash
+bash "$PLUGIN_ROOT/scripts/worker-remove.sh" --scratchpad <dir> --id <8-hex id>
+```
+
+The script acts only on an `--id` that matches `^[0-9a-f]{8}$` and that field 1 of a `<scratchpad>/workers` line records, and it reads the first line of an id as `worker-watch.sh` does. It checks the record before it runs any `claude` command. It then reads `claude agents --json --all` through `scripts/lib/agents-list.sh`, up to three times one second apart, and exits 3 after three failed reads, because a failed read is not a worker that is gone. It also exits 3 when the array holds an element jq cannot read, such as a string. An id counts as gone only when a second read, one second after the first, also lacks it.
+
+When `CLAUDE_CODE_SESSION_ID` is set and not empty, the script requires the scratchpad's parent directory name to equal it and otherwise exits 2, so a mistaken scratchpad of another session is refused. With the variable unset, the script takes the scratchpad as given. The script compares the id to field 1 as strings, so `1e000000` never matches `00000001`. It gives `claude stop` and `claude rm` no stdin.
+
+A worker whose line carries `owns-worktree:no` in field 6 owns no worktree. The script runs `claude stop <id>`, then `claude rm <id>`, and drops every line of the id from the `workers` file through a temporary file in the scratchpad and `mv`, so `worker-watch.sh` reports no `GONE` line for a worker the lead removed. A stop that fails because the session already ended does not block the rm. A stop that fails while the row shows a running session, a non-null `pid` or the state `working` or `blocked` as `worker-watch.sh` reads it, prints `REFUSED` with stop's first output line, runs no `claude rm` and keeps the line. A worker with no row in either read counts as removed, runs no `claude` command, and has its line dropped. When `claude rm` exits non-zero, the script leaves the worker stopped and keeps the line. The rewrite and the append of `worker-spawn.sh` each hold a `<scratchpad>/workers.lock` directory made with `mkdir`, so one never loses the other's line, and a lock older than 10 seconds is broken, a younger lock still held after 5 seconds is left alone and the command runs anyway, and an interrupt releases the lock the call holds.
+
+A worker whose line lacks the field is an older worker that owns its worktree. The script runs only `claude stop <id>`, keeps the line, and leaves the removal to the closing step after its cleanup. An older worker that is already gone counts as removed too and loses its line, because nothing is left to remove.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `REMOVED <name> <id>` | 0 | the session is removed or was already gone, and its line is dropped |
+| `STOPPED <name> <id> owns-worktree` | 10 | an older worker that owns its worktree was stopped, and its line stays |
+| `REFUSED <name> <id> <first line of the failing command's output, or no output>` | 11 | `claude rm` exited non-zero, so the worker stays stopped, or `claude stop` exited non-zero on a running session and no rm ran, and the line stays either way |
+| `UNKNOWN <id>` | 12 | no `workers` line records the id, and no `claude` command ran |
+| none | 2 | error: a bad or missing `--id` or `--scratchpad`, an unknown option, an option with no value, a scratchpad whose parent is not a session id, or a scratchpad that belongs to another session than `CLAUDE_CODE_SESSION_ID`, with one `error:` line on stderr |
+| none | 3 | failure: a missing `jq`, `scripts/lib/agents-list.sh` or `hooks/lib/session-scratchpad.sh`, three failed agents reads, an agents element jq cannot read, or a failed `workers` write, with one `error:` line on stderr |
+
+Tests: `bash plugins/toolkit/scripts/tests/worker-remove/run-tests.sh` (50 behavior cases against a stub `claude` first on the `PATH` that answers the agents read, `stop` and `rm` and logs each call's argv; also run by `verify.sh`).
 
 ## resolve-models.sh
 
