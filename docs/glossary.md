@@ -81,7 +81,7 @@ Section 11 of the `execute-flow` skill. It runs the Validation Steps that a work
 
 ### Seat worker
 
-The execute worker `worker-execute-<key>-seat` that the lead starts with `--cwd` in the main checkout to run the seat run while the lead sits in its own detached worktree. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
+The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat` and `--cwd` in the main checkout to run the seat run while the lead sits in its own detached worktree. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
 
 ### Thread mode
 

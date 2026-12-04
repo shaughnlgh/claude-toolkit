@@ -5,10 +5,12 @@ set -uo pipefail
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>]"
+WRITES_REPO_TYPES="chain execute ship"  # worker types that write repo files, which verify.sh reads from this line
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat]"
 
-scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=.
+scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0
 while [ $# -gt 0 ]; do
+  [ "$1" != --seat ] || { seat=1; shift; continue; }
   [ "$1" != --worktree ] || die "--worktree is not an option: no worker session owns a worktree, pass --cwd <worktree>"
   [ $# -ge 2 ] || die "$1 needs a value"
   case $1 in
@@ -31,6 +33,7 @@ done
 self=$(basename "$(dirname "$scratchpad")")
 [[ $self =~ ^[A-Za-z0-9-]{1,64}$ ]] || die "bad --scratchpad: its parent is no session id"
 case $type in investigate | plan | execute | ship | chain) ;; *) die "bad --type: $type. $USAGE" ;; esac
+[ "$seat" -eq 0 ] || [ "$type" = execute ] || die "--seat is for --type execute only"
 [[ $key =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad --key: $key"
 [ "$plan" = - ] || [[ $plan =~ ^[a-z0-9][a-z0-9-]{0,99}$ ]] || die "bad --plan: $plan"
 case $type:$plan in execute:- | ship:- | chain:-) die "--type $type takes a plan name in --plan" ;; esac  # its ship trigger names the plan
@@ -50,6 +53,7 @@ MODEL_RE='^[A-Za-z][A-Za-z0-9.:_-]{0,79}(\[1m\])?$'  # the model_ok rule of reso
 cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || die "bad --cwd: not a directory"
 [ -f "$task_file" ] && [ -s "$task_file" ] && [ "$(wc -c < "$task_file")" -le 4000 ] && ! grep -qF '{{' "$task_file" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"
 command -v jq >/dev/null 2>&1 || die "jq not found"
+command -v git >/dev/null 2>&1 || die "git not found"
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$HERE/.." && pwd -P)
@@ -84,6 +88,11 @@ fill plugin_root "$ROOT"; fill task "$(cat "$task_file")"
 # No filled value may hold {{, so a placeholder left now is one the template misnames.
 left=$(grep -oE '\{\{[a-z_]+\}\}' <<<"$prompt" | grep -vx '{{worker_name}}' | head -1)
 [ -z "$left" ] || die "unfilled placeholder $left in templates/worker-$type.md"
+# Claude Code refuses a background session's file writes in a repo's main checkout, so such a worker starts in a linked worktree. The seat run needs the main checkout by design.
+if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ]; then
+  gd=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) && gc=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+    && [ "$gd" = "$gc" ] && { printf 'a worker of type %s writes repo files and %s is inside a main checkout or a bare repo, so start it in a linked worktree\n' "$type" "$cwd" >&2; finish 15 "INMAIN $cwd"; }
+fi
 # grep reads all of the help text, so claude never takes a SIGPIPE that pipefail would report.
 claude --help 2>/dev/null | grep -e '--bg' >/dev/null || finish 12 NOBG
 rec="$scratchpad/$WORKER_SPAWN_MODE_FILE"

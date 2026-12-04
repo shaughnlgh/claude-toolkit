@@ -84,7 +84,7 @@ Optional additions, each shown verbatim, explained in one line, and asked as the
         waits on an MR or PR pipeline or bot review and exits with one status line. The ship flow starts it in the background.
       - `bash <plugin-root>/scripts/seat-queue.sh <join|leave|list|wait> <repo> [--self <sessionId>] [--lead <sessionId>] [--bound <n>] [--interval <seconds>]` -
         keeps the seat queue of a repo's main checkout in its git common dir. The execute flow's seat run starts `wait` in the background.
-      - `bash <plugin-root>/scripts/worker-spawn.sh --scratchpad <dir> --type <type> --key <key> --plan <planName|-> --note <plan note|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>]` -
+      - `bash <plugin-root>/scripts/worker-spawn.sh --scratchpad <dir> --type <type> --key <key> --plan <planName|-> --note <plan note|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat]` -
         starts a worker session with `claude --bg` from the plugin's template for its type and records it in the lead's scratchpad.
       - `bash <plugin-root>/scripts/worker-watch.sh <wait|list|name> ...` -
         the lead's watch over its worker sessions; exits with one line per event. The lead starts `wait` in the background.

@@ -274,6 +274,40 @@ case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'mkdir "%s/plan - proj-12.spawn
   && ok "a failed placeholder removal warns once and keeps the exit code" || no "failed removal (rc=$RC): $ERR"
 rmdir "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"
 
+# A worker type that writes repo files never starts in a repo's main checkout, and only --seat lifts that for an execute worker.
+GMAIN="$T/gitmain"; GWT="$T/gitwt"; GBARE="$T/gitbare.git"
+git init -q "$GMAIN" && git -C "$GMAIN" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init && git -C "$GMAIN" worktree add -q -b wt "$GWT"
+mkdir -p "$GMAIN/sub/dir"; git init -q --bare "$GBARE"
+for ty in chain execute ship; do
+  case_; vnote "$OLD"; seen_before_start; run "${VBASE[@]}" --type "$ty" --cwd "$GMAIN"
+  { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ] && [ -n "$ERR" ]; } && ok "a $ty worker in a main checkout gives INMAIN exit 15 with a stderr line" || no "$ty in main (rc=$RC): $OUT $ERR"
+  { no_stub && no_spawn && [ ! -e "$SP/workers" ] && ! grep -qF "worker-$ty-proj-12" "$VNOTE"; } && ok "a refused $ty start calls no claude, writes no workers line and leaves no placeholder entry" || no "$ty refusal left traces: $(ls "$CASE") $(cat "$VNOTE")"
+  case_; run "${BASE[@]}" --type "$ty" --cwd "$GMAIN/sub/dir"
+  { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN/sub/dir" ]; } && ok "a $ty worker in a subdirectory of a main checkout gives INMAIN" || no "$ty in a main subdirectory (rc=$RC): $OUT $ERR"
+  case_; run "${BASE[@]}" --type "$ty" --cwd "$GBARE"
+  { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GBARE" ]; } && ok "a $ty worker with a bare repo as --cwd gives INMAIN" || no "$ty in a bare repo (rc=$RC): $OUT $ERR"
+  case_; run "${BASE[@]}" --type "$ty" --key proj-12-seat --cwd "$GMAIN"
+  { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ]; } && ok "a $ty worker whose key ends in -seat but passes no --seat gives INMAIN" || no "$ty -seat key in main (rc=$RC): $OUT $ERR"
+  case_; run "${BASE[@]}" --type "$ty" --cwd "$GWT"
+  { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-$ty-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GWT" ]; } && ok "a $ty worker in a linked worktree starts there" || no "$ty in a worktree (rc=$RC): $OUT $ERR"
+  case_; run "${BASE[@]}" --type "$ty" --cwd "$T/repo"
+  { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-$ty-proj-12" ]; } && ok "a $ty worker with --cwd outside any git repo starts" || no "$ty outside a repo (rc=$RC): $OUT $ERR"
+done
+for ty in chain ship; do
+  case_; run "${BASE[@]}" --type "$ty" --seat --cwd "$GMAIN"
+  { [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--seat with a $ty worker exits 2 and starts nothing" || no "--seat with $ty (rc=$RC): $OUT $ERR"
+done
+case_; run "${BASE[@]}" --seat --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GMAIN" ]; } && ok "an execute worker started with --seat starts in a main checkout, because the seat run needs it by design" || no "--seat in main (rc=$RC): $OUT $ERR"
+# The refusal reads git, so a PATH with no git must stop the script, never skip the check.
+mkdir -p "$T/nogit"; for c in basename dirname wc grep cat sed date jq claude awk head tr; do ln -sf "$(command -v "$c")" "$T/nogit/$c"; done
+case_; OUT="$(PATH="$T/nogit" /bin/bash "$SPAWN" "${BASE[@]}" --type chain --cwd "$GMAIN" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
+{ [ "$RC" -eq 2 ] && [ "$ERR" = "error: git not found" ] && no_spawn; } && ok "a PATH with no git exits 2 before any start, so the INMAIN refusal never fails open" || no "no git (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type plan --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-plan-proj-12" ]; } && ok "a plan worker in a main checkout starts, because it writes only vault notes" || no "plan in main (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type investigate --note - --plan - --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-investigate-proj-12" ]; } && ok "an investigate worker in a main checkout starts" || no "investigate in main (rc=$RC): $OUT $ERR"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

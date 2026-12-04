@@ -15,6 +15,8 @@ Status: Accepted
 
 Amended by [0021](0021-lead-removes-workers-through-a-script.md), which replaces the bullet that opens "The lead removes a worker with `claude stop` and then `claude rm`" and the closing step sentence of the Decision section, so the lead removes a worker through `worker-remove.sh`, and the closing step's stop item removes the workers that own no worktree and removes the older workers only after the cleanup.
 
+Amended by [0022](0022-lead-makes-the-worktree-for-every-file-writing-worker.md), which adds the `chain` worker to the workers that start in a lead-made worktree, makes `worker-spawn.sh` refuse a file-writing worker in a main checkout, and adds the `--seat` flag to the seat worker start in the bullet that opens "The seat run runs in a seat worker".
+
 ## Context
 
 Claude Code deletes a worktree it created together with the session that created it. A worker started with `--worktree` or one that called EnterWorktree with `name` owned its worktree, so [0015](0015-lead-and-worker-sessions.md) kept every finished worker stopped and never removed, and the worktree outlived its use only because the session did. Removal and cleanup were tied together, while the right trigger for cleanup is the merge.
