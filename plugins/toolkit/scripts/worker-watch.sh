@@ -80,7 +80,7 @@ self=$(basename "$(dirname "$scratchpad")")
 command -v jq >/dev/null 2>&1 || fail "jq not found"
 W="$scratchpad/$WORKERS_FILE"
 read_workers() { [ -e "$W" ] || return 0; cat "$W" 2>/dev/null; }
-PROJECTS="${TOOLKIT_PROJECTS_DIR:-$HOME/.claude/projects}"
+PROJECTS=$(projects_root)
 # Prints '<resetsAt> <line uuid>' when a session's newest assistant line is a usage-limit error, nothing otherwise.
 limit_of() {
   [[ $1 =~ ^[A-Za-z0-9-]{1,64}$ ]] || return 0

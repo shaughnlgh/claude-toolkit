@@ -9,7 +9,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`brief-template.md`](brief-template.md): the shape of the brief that opens a piece of work.
 - [`agents.md`](agents.md): the 14 worker agents and the conductor and leaf-worker model.
 - [`commands.md`](commands.md): the nine slash commands, among them `/toolkit:setup`, `/toolkit:topic`, `/toolkit:override`, `/toolkit:report-bug` and the thinking tools.
-- [`hooks.md`](hooks.md): the thirteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
+- [`hooks.md`](hooks.md): the fourteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
 - [`rules.md`](rules.md): the write-time rules injected into every session and every worker.
 - [`scripts.md`](scripts.md): the shipped scripts and their guardrails.
 - [`workflows.md`](workflows.md): the multi-agent workflows, which are the review engine, the plan flow, the execute flow and the ship flow.
@@ -51,6 +51,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0020`](decisions/0020-lead-owns-plan-worktrees.md): Lead owns plan worktrees. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0009`](decisions/0009-seat-queue-in-the-git-common-dir.md).
 - [`0021`](decisions/0021-lead-removes-workers-through-a-script.md): Lead removes workers through a script. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
 - [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md): Lead makes the worktree for every file-writing worker. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
+- [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md): Lead never runs the plan or execute flow. Amends [`0005`](decisions/0005-approval-offers-the-execute-flow.md) and [`0015`](decisions/0015-lead-and-worker-sessions.md).
 
 ## Context notes
 

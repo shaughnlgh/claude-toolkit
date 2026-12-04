@@ -8,8 +8,8 @@ The `agent-model.sh` hook adds an `effort` field to Agent tool calls. The toolki
 
 Worker sessions need three things:
 
-- A Claude Code CLI whose `claude --help` lists `--bg`. `/toolkit:setup` check 5 looks for it, and without it the lead runs every flow in its own session.
-- A repo you have opened in Claude Code once and whose trust prompt you accepted, because `claude --bg` refuses an untrusted repo and trust does not pass down from a parent directory.
+- A Claude Code CLI whose `claude --help` lists `--bg`. `/toolkit:setup` check 5 looks for it, and a session without it is not a lead and runs every flow in its own session.
+- A repo you have opened in Claude Code once and whose trust prompt you accepted, because `claude --bg` refuses an untrusted repo and trust does not pass down from a parent directory. Crawl checks this with `worker-spawn.sh --check` before it proposes the first worker and, when the repo is not trusted, asks you to open `claude` in that folder once and accept its trust prompt. Only that prompt records trust, and the toolkit never writes Claude Code's settings file.
 - On macOS, when the vault sits in a protected folder such as Documents or iCloud Drive, Claude Code's background host granted access to that folder in System Settings, Privacy & Security. The host asks for that access separately from the terminal, so a worker session can fail with `Operation not permitted` on a vault that the lead reads.
 
 ### gh (GitHub CLI)

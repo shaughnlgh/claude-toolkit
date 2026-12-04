@@ -15,6 +15,8 @@ Status: Accepted
 
 Amended by [0020](0020-lead-owns-plan-worktrees.md), which replaces the Stop bullet and the ended-worker sentence of the Refusal bullet, so the lead removes a worker session with claude stop and claude rm once it accepts its report, and a plan worker once the user approves the plan or drops it, and a later phase runs in a fresh worker inside the plan's worktree that the lead created.
 
+Amended by [0023](0023-lead-never-runs-the-plan-or-execute-flow.md), which removes the run-here choice from a lead's offers and replaces the No fallback bullet.
+
 ## Context
 
 A child session started from one command the parent handed the user, `claude -n 'child-<planName>'`, which the user pasted into a new terminal. Nothing watched the child, so the parent learned of a finished, stuck or waiting child only from a report message or from the user. Claude Code now offers `claude --bg`, which starts a background session with a first prompt, a name, a worktree, a permission mode, a model and an effort, and `claude agents --json`, which lists every session with its pid, state and `waitingFor`, beside cross-session messages and agent view. A probe found that auto mode treats an approval relayed by another session as untrusted, so a grant must sit in the background session's own first prompt.

@@ -1,0 +1,7 @@
+{
+  "name": "the ship-runner workflow is not guarded",
+  "stdin": { "session_id": "lfg-3", "transcript_path": "/tmp/proj/session.jsonl", "tool_name": "Workflow", "tool_input": { "scriptPath": "/repo/plugins/toolkit/workflows/ship-runner.js" } },
+  "env": { "TOOLKIT_LEAD_FLOWS": "0" },
+  "expect_exit": 0,
+  "expect_stdout_not_contains": ["deny"]
+}

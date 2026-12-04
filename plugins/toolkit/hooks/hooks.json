@@ -27,6 +27,12 @@
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/agent-model.sh\"", "timeout": 10 }
         ]
+      },
+      {
+        "matcher": "Workflow",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/lead-flow-guard.sh\"", "timeout": 10 }
+        ]
       }
     ],
     "PostToolUse": [

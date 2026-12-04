@@ -26,6 +26,13 @@ CTX=""
 add() { [ -n "$CTX" ] && CTX="${CTX}
 $1" || CTX="$1"; }
 
+# A session id change (fork, resume, compact) leaves the lead's records in the old scratchpad: copy them first, so the agent models read below finds flow-run-options.
+MOVED_LINE=""; MOVED=""
+if [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "$SESSION_ID" ] && [ -n "$TRANSCRIPT" ]; then
+  MOVED_LINE=$(lead_records_carry "$(scratchpad_root)/$(basename "$(dirname "$TRANSCRIPT")")/$SESSION_ID/scratchpad" "$TRANSCRIPT")
+  [ -n "$MOVED_LINE" ] && MOVED=1
+fi
+
 # The model and effort agent-model.sh adds per agent, listed so a spawn carries them before the auto mode classifier reviews it.
 # Added first: the harness keeps only the opening part of an over-limit output.
 AM_OPTS=(); AM_RO=""
@@ -38,6 +45,7 @@ if [ $? -eq 0 ] && [ -n "$AM_LIST" ]; then
 else
   add "Toolkit agent models: not resolved, so the agent-model hook adds model and effort to each toolkit agent spawn."
 fi
+[ -n "$MOVED_LINE" ] && add "$MOVED_LINE"
 
 # Write-time rules + doctrine pointer, live from the plugin (always current; no local
 # copies). Frontend rules stay on-demand via the frontend-designer agent.
@@ -240,7 +248,7 @@ if [ -n "$ROOT" ]; then
   [ -n "$VAULT_OK" ] && add "Task-scoped recall at plan or execute start: python3 $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/topic-recall.py") --repo $(printf '%q' "$REPO") --repo-root $(printf '%q' "$ROOT") <task words>"
 fi
 
-if { [ "$SOURCE" = resume ] || [ "$SOURCE" = compact ]; } && [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
+if { [ "$SOURCE" = resume ] || [ "$SOURCE" = compact ] || [ -n "$MOVED" ]; } && [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
   WF=$(session_workers_file "$SESSION_ID")
   if [ -s "$WF" ]; then
     REARM="Re-arm the worker watch unless one runs: start bash $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/worker-watch.sh") wait --scratchpad $(printf '%q' "$(dirname "$WF")") --self $(printf '%q' "$SESSION_ID") with run_in_background."
