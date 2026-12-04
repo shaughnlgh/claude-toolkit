@@ -47,7 +47,7 @@ _lfg_user_blocks() { jq -nc --arg c "$1" '{type:"user",message:{role:"user",cont
 _lfg_title() { jq -nc --arg c "$1" '{type:"custom-title",customTitle:$c}'; }
 
 run_lead_flow_guard_checks() {
-  local ok out lead
+  local ok out lead src
   LFG_TMP="$(mktemp -d)" || { echo "FATAL: mktemp failed for the lead-flow-guard checks" >&2; return 1; }
   mkdir -p "$LFG_TMP/bin"
   printf '#!/bin/sh\nif [ "$1" = "--help" ]; then\n  [ -f "%s/nobg" ] || echo "  --bg  run in the background"\n  exit 0\nfi\nexit 0\n' "$LFG_TMP" > "$LFG_TMP/bin/claude"
@@ -137,7 +137,8 @@ run_lead_flow_guard_checks() {
   ok=0; [[ "$out" == *'--type plan'* ]] && _lfg_denied "$out" && ok=1
   _lfg_report "a lead launching plan-builder by inline script text is denied" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "$(printf "export const meta = {\n  name: 'execute-runner',\n}")")"
+  src="$(printf "export const meta = {\n  name: 'execute-runner',\n}")"
+  out="$(_lfg_hook "$lead" "" "" "" "$src")"
   ok=0; [[ "$out" == *'--type execute'* ]] && ok=1
   _lfg_report "a lead launching execute-runner by multi-line inline script text is denied" "$ok"
 
