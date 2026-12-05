@@ -98,7 +98,7 @@
 <p>Under <code>draft_mr</code> the pull request or merge request opens as a draft. The runner marks it ready once the pipeline is green, watches the pipeline again if that changed it, and adds the reviewer named by the repo's <code>MR reviewer:</code> line after the bot threads are settled.</p>
 <p>When the repo's <code>CLAUDE.md</code> carries <code>MR review comment:</code> and <code>MR review bot:</code> lines, the runner posts that comment once on a GitHub pull request and waits for that bot's review. A comment line with no valid bot line stops the run at mr.</p>
 <p>When the repo holds a single-file pull request template, the pull request body fills its sections.</p>
-<p>When the execute flow deferred a Validation Step to the seat, the run stops at mr until the seat run passes on the commit it would merge.</p>
+<p>When the execute flow deferred a Validation Step to the seat, the run commits the slice and stops before the push until the seat run passes on that commit, so the PR or MR opens once every check has passed.</p>
 </section>
 
 <p class="source">Source: <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/plugins/toolkit/skills/ship-flow/SKILL.md">skills/ship-flow/SKILL.md</a> and <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/workflows.md">docs/workflows.md</a>.</p>

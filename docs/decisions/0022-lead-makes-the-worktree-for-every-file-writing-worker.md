@@ -15,6 +15,8 @@ Status: Accepted
 
 Amends [0020](0020-lead-owns-plan-worktrees.md): its Decision bullet names execute and ship workers as the ones that start inside the lead-made worktree, and its Consequences leave the `direct-drive` route in the main checkout. This decision adds the `chain` worker to the workers that start in a lead-made worktree.
 
+Amended by [0024](0024-seat-run-before-push.md), which replaces the bullet that opens "Before a `chain` worker starts" and the chain template's stop at `tests`: the chain worker defers its `tests` step to the seat run, and the lead no longer offers plan first on a repo whose tests run only from the main checkout or under `e2e: required`.
+
 ## Context
 
 Claude Code refuses a file write in a repo's shared checkout from a background session, and from that session's subagents, unless the session sits in a linked worktree. The `direct-chain` route started its `chain` worker with `--cwd` in the main checkout, so that worker met the refusal at its first write and stopped. The same start was possible for an execute or ship worker. A repo whose rules run its build or test commands only from the main checkout cannot run them in a worktree either, so a chain worker in a worktree there stops at the `tests` step, and one in the main checkout meets the write refusal. The stack check of `e2e: required` needs the main checkout in the same way.

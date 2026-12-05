@@ -17,6 +17,8 @@ Amended by [0021](0021-lead-removes-workers-through-a-script.md), which replaces
 
 Amended by [0022](0022-lead-makes-the-worktree-for-every-file-writing-worker.md), which adds the `chain` worker to the workers that start in a lead-made worktree, makes `worker-spawn.sh` refuse a file-writing worker in a main checkout, and adds the `--seat` flag to the seat worker start in the bullet that opens "The seat run runs in a seat worker".
 
+Amended by [0024](0024-seat-run-before-push.md), which makes the seat worker start after the commit and before the push, writes no repo file in the main checkout, and makes `--seat` refuse a lead that sits in the main checkout.
+
 ## Context
 
 Claude Code deletes a worktree it created together with the session that created it. A worker started with `--worktree` or one that called EnterWorktree with `name` owned its worktree, so [0015](0015-lead-and-worker-sessions.md) kept every finished worker stopped and never removed, and the worktree outlived its use only because the session did. Removal and cleanup were tied together, while the right trigger for cleanup is the merge.

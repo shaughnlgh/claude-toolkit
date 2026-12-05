@@ -71,7 +71,7 @@
 <li>
 <p class="types"><strong class="step-label">You type<span class="vh">:</span></strong> nothing yet. Read the report.</p>
 <p class="does"><strong class="step-label">The flow<span class="vh">:</span></strong> On a clean run the report opens with the Repo, Branch and Scope lines, then a line that begins <code>Suggested commit</code>, then the <code>Remember:</code> line and each file to stage, with a paste-ready block that names every path. A list under the line "To settle" holds the manual checks and open items, or "none". The plan note records the session as <code>execute-flow finished:</code>, which the ship flow reads.</p>
-<p>A Validation Step that needs the running local stack cannot run in a worktree. The report then begins with the line "Deferred to the seat" and one line per such step, and those steps run later in the seat run from the main checkout.</p>
+<p>A Validation Step that needs the running local stack cannot run in a worktree. The report then begins with the line "Deferred to the seat" and one line per such step, and those steps run later in the seat run from the main checkout, after the slice is committed and before it is pushed.</p>
 <p>On a blocked run the report opens with every blocked reason instead, says what you settle, and offers no commit.</p>
 </li>
 </ol>

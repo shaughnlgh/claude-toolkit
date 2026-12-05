@@ -15,6 +15,8 @@ Status: Accepted
 
 Amended by [0018](0018-seat-run-covers-several-repos.md), which has the seat run cover every repo.
 
+Amended by [0024](0024-seat-run-before-push.md), which replaces the first-pass bullet's open PR or MR for a repo set with deferred steps: every repo commits first, one seat run covers them all, and then every PR or MR opens.
+
 ## Context
 
 `plan-guide` lets a plan note list sibling top-level repos under `repos:` and nested vendor modules under `modules:`, but the execute and ship flows read one repo: one `repoRoot`, one capture, one shipping hash, and one PR or MR. A session isolated in a worktree cannot run git against another repo, because the harness guard refuses a command that targets git outside the worktree. A session loads `.claude/settings.json` hooks and `.claude/rules/` only for the directory it starts in. Composer installs a module under an ignored `vendor/`, and it installs the dist archive when the source clone fails, so a worktree install can leave no module git checkout.

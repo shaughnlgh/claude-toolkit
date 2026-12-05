@@ -64,7 +64,7 @@
 <div id="execute-flow">
 <dt><code>execute-flow</code></dt>
 <dd>
-<p>One run that builds an approved plan note end to end. It reads the run options and then asks nothing, opens a worktree when another session holds the main checkout, the checkout holds changes or it sits on its default branch, and runs the <code>execute-runner</code> workflow. When nothing blocked, it closes with a commit suggestion that you run yourself. Steps that need the running local stack wait for a seat run from the main checkout.</p>
+<p>One run that builds an approved plan note end to end. It reads the run options and then asks nothing, opens a worktree when another session holds the main checkout, the checkout holds changes or it sits on its default branch, and runs the <code>execute-runner</code> workflow. When nothing blocked, it closes with a commit suggestion that you run yourself. Steps that need the running local stack wait for a seat run from the main checkout, which runs after the slice is committed and before it is pushed.</p>
 <p class="ref__line"><span class="step-label">Trigger</span>You ask for the execute flow by name on an approved plan note, or reply <code>run the execute flow here</code>, or <code>yes</code> to the run-here question, which only a session that is not a lead gets, because a lead starts a worker session for that reply.</p>
 <p class="ref__example">Run the execute flow on the add-csv-export plan.</p>
 </dd>

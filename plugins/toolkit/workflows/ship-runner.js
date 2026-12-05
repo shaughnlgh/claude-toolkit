@@ -1,6 +1,6 @@
 export const meta = {
   name: 'ship-runner',
-  description: 'Ship flow: carries a reviewed slice up the stage ladder suggest, commit, push, mr, merge, release, and stops at the ceiling the plan note records: none at suggest, mr at mr, merge at merge, and merge with tag at release. Every git and host mutation runs inside an agent under a per-stage SHIP GIT RULE. A denied command ends the run with a paste-ready handoff. A merge never happens over a fix commit that changed a file outside the plan\'s paths or on a hands-off path, a commit the shipping record never saw, an open thread, or a head whose pipeline is not green on that exact commit, except in a repo with no CI configuration whose host showed no check for that commit in the pipeline watch and again in a read just before the merge. With mergeCheck at ceiling mr, the runner reads the same refusal reasons and runs no merge. Findings the execute flow carried to the PR get one fix commit after the MR stage, rechecked and tested before the pipeline watch. The script writes no file itself. An optional baseBranch is the branch the MR targets, the tag fetch reads and the cleanup switches to, in place of defaultBranch.',
+  description: 'Ship flow: carries a reviewed slice up the stage ladder suggest, commit, push, mr, merge, release, and stops at the ceiling the plan note records: none at suggest, mr at mr, merge at merge, and merge with tag at release. Every git and host mutation runs inside an agent under a per-stage SHIP GIT RULE. A denied command ends the run with a paste-ready handoff. A merge never happens over a fix commit that changed a file outside the plan\'s paths or on a hands-off path, a commit the shipping record never saw, an open thread, or a head whose pipeline is not green on that exact commit, except in a repo with no CI configuration whose host showed no check for that commit in the pipeline watch and again in a read just before the merge. With mergeCheck at ceiling mr, the runner reads the same refusal reasons and runs no merge. Findings the execute flow carried to the PR get one fix commit after the MR stage, rechecked and tested before the pipeline watch. With seatHold the run commits and stops at commit, and pushes nothing. The script writes no file itself. An optional baseBranch is the branch the MR targets, the tag fetch reads and the cleanup switches to, in place of defaultBranch.',
   phases: [
     { title: 'Prep', detail: 'when the merge check reads the log, implementer fetches the merge target first, then verifier checks the tree, the branch, the remote head, auth and any existing PR or MR' },
     { title: 'Commit', detail: 'implementer stages the listed paths and commits' },
@@ -22,7 +22,7 @@ if (typeof a === 'string') {
 const REQUIRED = ['planName', 'repoRoot', 'repoName', 'host', 'remotePath', 'defaultBranch', 'branch', 'commitMessage', 'mrTitle', 'mrBody', 'ceiling', 'scratchDir', 'pluginRoot']
 const isStrList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s)
 if (!a || REQUIRED.some((k) => typeof a[k] !== 'string' || !a[k]) || !isStrList(a.paths) || !a.paths.length) {
-  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?}')
+  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, seatHold?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?}')
 }
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const SESSION = /^[0-9a-f][0-9a-f-]{7,63}$/
@@ -60,6 +60,12 @@ if (a.noCiConfig != null && typeof a.noCiConfig !== 'boolean') {
 const NO_CI_CONFIG = a.noCiConfig === true
 if (a.mergeCheck != null && typeof a.mergeCheck !== 'boolean') throw new Error(`ship-runner mergeCheck must be a boolean, got ${JSON.stringify(a.mergeCheck)}`)
 if (a.mergeCheck === true && a.ceiling !== 'mr') throw new Error(`ship-runner mergeCheck needs ceiling mr, got ${JSON.stringify(a.ceiling)}`)
+if (a.seatHold != null && typeof a.seatHold !== 'boolean') throw new Error(`ship-runner seatHold must be a boolean, got ${JSON.stringify(a.seatHold)}`)
+const SEAT_HOLD = a.seatHold === true
+if (SEAT_HOLD && a.ceiling === 'none') throw new Error('ship-runner seatHold needs ceiling mr or merge, got none')
+if (SEAT_HOLD && a.seatSha != null) throw new Error('ship-runner seatHold and seatSha cannot both be set')
+if (SEAT_HOLD && a.mergeCheck === true) throw new Error('ship-runner seatHold and mergeCheck cannot both be set')
+if (SEAT_HOLD && RANK[START] > RANK.push) throw new Error(`ship-runner seatHold needs startAt commit or push, got ${JSON.stringify(START)}`)
 const isFinding = (f) => Boolean(f) && typeof f === 'object' && ['file', 'title', 'detail'].every((k) => typeof f[k] === 'string' && f[k]) && a.paths.includes(f.file)
 if (a.carriedFindings != null && !(Array.isArray(a.carriedFindings) && a.carriedFindings.every(isFinding))) throw new Error(`ship-runner carriedFindings must be a list of {file, title, detail} strings with each file one of paths, got ${JSON.stringify(a.carriedFindings)}`)
 const CARRIED = a.carriedFindings || []
@@ -71,8 +77,8 @@ const verifyOk = (v) => Boolean(v) && typeof v === 'object' && pathOk(v.dir) && 
   && (v.testDirs == null || (Array.isArray(v.testDirs) && v.testDirs.length <= 10 && v.testDirs.every(testDirOk)))
 if (a.carriedVerify != null && !verifyOk(a.carriedVerify)) throw new Error(`ship-runner carriedVerify must be {dir, command, failing?, testDirs?} with an absolute dir, a one-line command of 1 to 500 characters and at most 10 repo-relative testDirs ending with /, got ${JSON.stringify(a.carriedVerify)}`)
 if (CV && !CARRIED.length) throw new Error('ship-runner carriedVerify needs a non-empty carriedFindings')
-// The tag stage keeps its internal name release. It runs only under ceiling merge with tag true.
-const TAG_WANTED = a.ceiling === 'merge' && a.tag === true
+// The tag stage keeps its internal name release. It runs only under ceiling merge with tag true and no seat hold.
+const TAG_WANTED = a.ceiling === 'merge' && a.tag === true && !SEAT_HOLD
 const LOGIN = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[bot\])?$/
 const checkLogins = (name, v) => {
   if (v == null) return
@@ -153,7 +159,7 @@ const PRIOR_FIX_SHAS = a.priorFixShas ?? []
 const PRIOR_CARRIED = a.priorCarried ?? []
 const LOG_CMD = START === 'merge' && RECORDED_SHA ? `git log --format=%H ${RECORDED_SHA}..HEAD --not origin/${TARGET}` : ''
 
-const ceilingRank = CEILING[a.ceiling] + (TAG_WANTED ? 1 : 0)
+const ceilingRank = SEAT_HOLD ? RANK.commit : CEILING[a.ceiling] + (TAG_WANTED ? 1 : 0)
 const stopStage = Object.keys(RANK).find((k) => RANK[k] === ceilingRank)
 const startRank = RANK[START]
 

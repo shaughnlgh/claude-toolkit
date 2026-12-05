@@ -486,7 +486,7 @@ dr_sec="$(sed -n '/^## Direct route$/,/^## Runtime-Evidence Debugging$/p' "$P/sk
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/ship-flow/SKILL.md")"
 sf_fm="$(sed -n '2,/^---$/p' "$P/skills/ship-flow/SKILL.md")"
 dr_miss=""
-for t in 'Step done: <step>: <evidence>' 'Step skipped: <step>:' 'Step later: <step>:' 'Done:' 'Owed:' 'direct-drive' 'direct-chain' 'CAPTURE_PROMPT' 'skills/red-team/SKILL.md' 'Remember: skipped' 'direct-route finished:' 'so a reply that leaves a step for later starts no ship flow' 'The ship flow runs only when every step is done or carries a `Step skipped:` line' 'A `Step later:` step counts as owed here' 'Never ask it through AskUserQuestion, because the step lines quote' 'Failed: <step>: <reason>' 'A non-empty `dead` fails the step' 'no `Changed path:` line names' 'keep that record unchanged' 'whether to build on it or on a fresh branch' 'Only a `chain` worker session resumes chain mode' 'worker-watch.sh list'
+for t in 'Step done: <step>: <evidence>' 'Step skipped: <step>:' 'Step later: <step>:' 'Done:' 'Owed:' 'direct-drive' 'direct-chain' 'CAPTURE_PROMPT' 'skills/red-team/SKILL.md' 'Remember: skipped' 'direct-route finished:' 'so a reply that leaves a step for later starts no ship flow' 'The ship flow runs only when every step is done, is deferred to the seat, or carries a `Step skipped:` line' 'A `Step later:` step counts as owed here' 'Never ask it through AskUserQuestion, because the step lines quote' 'Failed: <step>: <reason>' 'A non-empty `dead` fails the step' 'no `Changed path:` line names' 'keep that record unchanged' 'whether to build on it or on a fresh branch' 'Only a `chain` worker session resumes chain mode' 'worker-watch.sh list'
 do
   [[ "$dr_sec" == *"$t"* ]] || dr_miss="${dr_miss} execution-guide:'${t}'"
 done
@@ -758,7 +758,7 @@ suite_ok "seat-queue behavior suite" "$out" 57
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 135
+suite_ok "worker-spawn behavior suite" "$out" 151
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -843,7 +843,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 535
+  suite_ok "ship-runner control-flow suite" "$out" 594
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -1103,9 +1103,50 @@ else
   elif [ -z "$bad" ]; then ok "every REVIEW.md high-risk path exists"; else no "REVIEW.md high-risk path missing -> $bad"; fi
 fi
 
+echo "== seat order =="
+# so_has: text, needle... -> 0 iff the text holds every needle as a literal.
+so_has() { local t="$1" n; shift; for n in "$@"; do [[ "$t" == *"$n"* ]] || return 1; done; }
+EF="$P/skills/execute-flow/SKILL.md"
+GS="$P/doctrine/git-safety.md"
+OR="$P/doctrine/orchestration.md"
+EG_DIRECT="$(sed -n '/^## Direct route$/,/^## Runtime-Evidence Debugging$/p' "$P/skills/execution-guide/SKILL.md")"
+so1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$EF")"
+so8="$(sed -n '/^## 8\. /,/^## 9\. /p' "$EF")"
+so11="$(sed -n '/^## 11\. Seat run$/,/^## 11b\. /p' "$EF")"
+so11b="$(sed -n '/^## 11b\. /,/^## 11c\. /p' "$EF")"
+so11c="$(sed -n '/^## 11c\. /,/^## 11d\. /p' "$EF")"
+so11d="$(sed -n '/^## 11d\. /,/^## Boundary$/p' "$EF")"
+so11_step11="$(printf '%s\n' "$so11" | awk '/^11\. /{f=1; print; next} f && (/^#/ || /^12\. /){exit} f')"
+so11_step8="$(printf '%s\n' "$so11" | grep '^8\. ')"
+so_flows="$(sed -n '/^## Flows$/,/^## Command shape under the permission classifier$/p' "$GS")"
+so_gloss="$(awk '/^### Flow$/{f=1;next} /^### /{f=0} f' "$ROOT/docs/glossary.md")"
+so_shold="$(sed -n '/^## 7\. Launch$/,/^## 7b\. /p' "$P/skills/ship-flow/SKILL.md")"
+so_orseat="$(grep '^- Seat\. ' "$OR")"
+# The list Validation Step 7 greps: fixed strings first, then the one pattern whose dots stand for backticks.
+so_stale=('names the ship flow first' 'seat worker starts only after the ship report' 'cap the run at mr until' 'caps the run at mr while' 'forbid running the tests in a worktree' 'committed and pushed in every repo' 'pushes the seat-run commit' 'cannot run without a plan on this repo yet' 'offers plan first')
+so_stale_args=(); for t in "${so_stale[@]}"; do so_stale_args+=(-e "$t"); done
+so_stale_hits="$( { grep -rnF "${so_stale_args[@]}" "$P" "$ROOT/docs" "$ROOT/site" "$ROOT/VERIFY.md" --exclude=release-notes.html --exclude-dir=decisions; grep -rnE 'main-only and .e2e: required. checks' "$P" "$ROOT/docs" "$ROOT/site" "$ROOT/VERIFY.md" --exclude=release-notes.html --exclude-dir=decisions; } 2>/dev/null)"
+if so_has "$(cat "$P/workflows/ship-runner.js")" 'seatHold' && so_has "$so_shold" 'seatHold' && grep -qF 'seatHold' "$ROOT/docs/workflows.md"; then ok "seat order: seatHold is named in ship-runner.js, ship-flow section 7 and docs/workflows.md"; else no "seat order: seatHold is missing from ship-runner.js, ship-flow section 7 or docs/workflows.md"; fi
+if [ -z "$so_stale_hits" ]; then ok "seat order: no stale seat-run order phrase is left outside the decision records and the release notes"; else no "seat order: stale phrase left -> $(printf '%s' "$so_stale_hits" | head -1 | cut -c1-120)"; fi
+if so_has "$so11" 'fixBudget: 0' && so_has "$so8" 'fixBudget: 0' && grep -q '^## 11c\. ' "$EF" && grep -q '^## 11d\. ' "$EF"; then ok "seat order: execute-flow names fixBudget: 0 in sections 8 and 11 and holds sections 11c and 11d"; else no "seat order: execute-flow lost fixBudget: 0 in section 8 or 11, or section 11c or 11d"; fi
+so_spent='Validation step failed with the plan'"'"'s fix budget spent:'
+if grep -qF "$so_spent" "$P/workflows/execute-runner.js" && so_has "$so11_step11" "$so_spent"; then ok "seat order: execute-runner.js and execute-flow step 11 hold the budget-spent prefix"; else no "seat order: the budget-spent prefix differs between execute-runner.js and execute-flow step 11"; fi
+if so_has "$so11_step8" "$so_spent" 'Fix budget spent:' && grep -qF 'Fix budget spent:' "$P/workflows/execute-runner.js"; then ok "seat order: execute-flow step 8 maps the budget-spent prefix and execute-runner.js holds Fix budget spent:"; else no "seat order: execute-flow step 8 lost the budget-spent mapping or execute-runner.js lost Fix budget spent:"; fi
+so_held=''; for t in "for a fix in the plan's worktree" 'came back fail'; do so_has "$so11_step11" "$t" && so_has "$so1" "$t" && so_has "$so11d" "$t" && so_has "$so_orseat" "$t" || so_held="${so_held} ${t}"; done
+if [ -z "$so_held" ]; then ok "seat order: the held reason phrases match in execute-flow steps 11, section 1 and 11d, and in orchestration"; else no "seat order: held reason phrase out of step in:$so_held"; fi
+if so_has "$so11d" 'route: direct-chain' && so_has "$EG_DIRECT" 'Validation deferred:' 'Seat run blocked:'; then ok "seat order: section 11d excludes a direct note by name and execution-guide Direct route names both lines"; else no "seat order: section 11d lost route: direct-chain or execution-guide Direct route lost Validation deferred: or Seat run blocked:"; fi
+if so_has "$so11d" '<name>: Seat fix:' && so_has "$so11b" 'before any push'; then ok "seat order: several repos get one Seat fix line per item and section 11b commits before any push"; else no "seat order: section 11d lost <name>: Seat fix: or section 11b lost before any push"; fi
+if so_has "$so11c" 'Seat run blocked: the run left paths that no fix wrote'; then ok "seat order: a direct seat run stops on a stray path that no fix wrote"; else no "seat order: section 11c lost the stray path stop"; fi
+if so_has "$(sed -n '/^### Validation Steps$/,/^### Reuse check/p' "$P/skills/plan-guide/SKILL.md")" 'only from the main checkout'; then ok "seat order: plan-guide Validation Steps names the main-checkout-only step"; else no "seat order: plan-guide Validation Steps lost only from the main checkout"; fi
+if grep -qF 'LEADSEAT' "$P/scripts/worker-spawn.sh" && grep -qF 'LEADSEAT' "$ROOT/docs/scripts.md" && so_has "$so_orseat" 'LEADSEAT'; then ok "seat order: worker-spawn.sh, docs/scripts.md and the orchestration Seat bullet name LEADSEAT"; else no "seat order: LEADSEAT missing from worker-spawn.sh, docs/scripts.md or the orchestration Seat bullet"; fi
+if so_has "$EG_DIRECT" 'direct-route finished: seat fix' && so_has "$(cat "$OR")" 'direct-route finished: seat fix' && so_has "$(sed -n '/^## 3b\. /,/^## 4\. /p' "$P/skills/ship-flow/SKILL.md")" 'no `seatHold` and no `mergeCheck`' && so_has "$so1" 'still equals its last'; then ok "seat order: the fix loop rules are named in execution-guide, orchestration, ship-flow 3b and execute-flow section 1"; else no "seat order: a fix loop rule is missing from execution-guide, orchestration, ship-flow 3b or execute-flow section 1"; fi
+if so_has "$so11d" 'Seat fix commit:' 'git commit -F -' && [[ "$so11d" != *'new shipping record'* ]] && so_has "$EG_DIRECT" 'Seat fix commit:' && so_has "$so_flows" 'seat fix commit' 'only on a note whose ceiling is' && so_has "$so_gloss" 'seat fix commit'; then ok "seat order: the seat fix commit is named in section 11d, execution-guide, git-safety Flows and the glossary Flow entry"; else no "seat order: the seat fix commit is missing from section 11d, execution-guide, git-safety Flows or the glossary Flow entry, or 11d names a new shipping record"; fi
+if grep -qE '^  seat\)' "$ROOT/functional-test.sh"; then ok "seat order: functional-test.sh dispatches a seat) mode"; else no "seat order: functional-test.sh has no seat) mode"; fi
+if grep -qF 'if (!SEAT_RUN) {' "$P/workflows/execute-runner.js" && grep -qF 'if (!blocked.length && !SEAT_RUN) {' "$P/workflows/execute-runner.js"; then ok "seat guard: the runner skips the doc pass and the remember pass on a seat run"; else no "seat guard: execute-runner.js lost the SEAT_RUN guard on the doc pass or the remember pass"; fi
+
 echo
 echo "RESULT: $pass passed, $skip skipped, $fail failed"
 # Floor, not just zero-failures: silently deleting real checks must not read green.
 # Floor on pass+skip, not pass alone: an environment-dependent skip (no claude CLI,
 # no node, no local plugin install) must not read as a vanished check.
-[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 231 ]
+[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 246 ]

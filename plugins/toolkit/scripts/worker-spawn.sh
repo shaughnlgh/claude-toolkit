@@ -127,6 +127,24 @@ if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ]; then
 fi
 # grep reads all of the help text, so claude never takes a SIGPIPE that pipefail would report.
 lead_capable || finish 12 NOBG
+# A seat run stops with LEAD while its own lead holds the main checkout, so the spawn refuses first. A --cwd outside any git repo, such as a projects root, holds no checkout.
+# claude agents does not list an interactive lead, so the shell's own directory is read too.
+if [ "$seat" -eq 1 ] && git -C "$cwd" rev-parse --git-common-dir >/dev/null 2>&1; then
+  main=$(main_root "$cwd") here=$(pwd -P)
+  case $here/ in
+    "$main"/.claude/worktrees/?*/*) ;;
+    "$main"/*) printf 'this shell sits in the main checkout %s, so the seat run would stop with LEAD\n' "$main" >&2
+      finish 17 "LEADSEAT $main" ;;
+  esac
+  for try in 1 2 3; do   # a single claude agents call can stall past the 3 s cap
+    held=$(bash "$HERE/seat-check.sh" "$cwd" 2>/dev/null); src=$?
+    { [ "$src" -eq 0 ] || [ "$src" -eq 10 ]; } && break
+    [ "$try" -eq 3 ] || sleep 1
+  done
+  { [ "$src" -eq 0 ] || [ "$src" -eq 10 ]; } || fail "seat-check gave no answer in 3 reads"
+  awk -F'\t' -v s="$self" '/^holder: / && $4 == s { f = 1 } END { exit !f }' <<<"$held" \
+    && { printf 'the lead session %s sits in the main checkout, so the seat run would stop with LEAD\n' "$self" >&2; finish 17 "LEADSEAT $main"; }
+fi
 rec="$scratchpad/$WORKER_SPAWN_MODE_FILE"
 # The lead writes the task file before each spawn call, so a record older than it came from an earlier spawn.
 [ -f "$rec" ] && ! [ "$task_file" -nt "$rec" ] || finish 13 NOMODE
