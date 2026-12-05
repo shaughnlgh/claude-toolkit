@@ -52,6 +52,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0021`](decisions/0021-lead-removes-workers-through-a-script.md): Lead removes workers through a script. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
 - [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md): Lead makes the worktree for every file-writing worker. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
 - [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md): Lead never runs the plan or execute flow. Amends [`0005`](decisions/0005-approval-offers-the-execute-flow.md) and [`0015`](decisions/0015-lead-and-worker-sessions.md).
+- [`0024`](decisions/0024-seat-run-before-push.md): Seat run before push. Amends [`0004`](decisions/0004-execute-flow-asks-nothing-after-approval.md), [`0020`](decisions/0020-lead-owns-plan-worktrees.md) and [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md).
 
 ## Context notes
 

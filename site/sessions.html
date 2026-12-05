@@ -103,7 +103,7 @@
 <li>When its flow finishes or stops, the worker session reports to the lead by message. The lead checks the report against the plan note. To continue inside the grant it sends <code>&lt;planName&gt;: run the ship flow</code>, which never adds a flow and never raises the ceiling.</li>
 <li>When auto mode refuses a worker session's commit, push, MR or merge inside the grant, the lead runs the ship flow itself up to the ceiling and says so in its final summary.</li>
 <li>The lead removes a worker session with <code>worker-remove.sh</code>, which runs <code>claude stop</code> and <code>claude rm</code>, once it accepts the worker's report. Removal takes only the session, so the worktree and branch stay until the plan's closing step, which runs after the merge.</li>
-<li>The seat run, which runs the Validation Steps that need the running local stack, needs the main checkout to itself.</li>
+<li>The seat run, which runs the Validation Steps that need the running local stack, needs the main checkout to itself. It runs after the commit and before the push, and it writes no file there, so a fix lands in the plan's worktree.</li>
 </ul>
 <p class="source">Source: <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/plugins/toolkit/doctrine/orchestration.md">doctrine/orchestration.md</a>, section Lead and worker sessions.</p>
 </div>

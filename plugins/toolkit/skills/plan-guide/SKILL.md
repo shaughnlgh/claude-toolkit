@@ -255,6 +255,7 @@ Every Implementation Step in a plan the execute flow runs is work an implementer
 - Number the steps 1, 2, 3, so the execute runner reads each as its own step.
 - A step is a unit step unless `[e2e]` follows its number on the step's own first line, as in `3. [e2e] Run npx playwright test checkout.spec.ts against the local site`. An intro paragraph before the list does not hide that marker.
 - An end-to-end step needs the running local stack: the site's URL, a browser, or the repo's own end-to-end command. Mark every step that needs the stack, because an unmarked one can read as pre-existing on the seat.
+- A step whose command the repo's rules run only from the main checkout carries `[e2e]`, because only the main checkout runs it. Such a step runs only under `e2e: required`, where the worktree run defers it and the seat run runs it. Under `e2e: skip` the execute report names it as not run. The seat run reports a failing `[e2e]` step as fail, never pre-existing.
 - The toolkit installs no end-to-end tool. The repo supplies the command a step names.
 - If a step needs a cache flush, a rebuild, or a sync wait first, the step names that command.
 - An end-to-end step writes no file into the repo unless an ignore rule covers that file.

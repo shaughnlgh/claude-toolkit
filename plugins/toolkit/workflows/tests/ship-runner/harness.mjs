@@ -603,6 +603,50 @@ const cases = [
     const { result } = await run({}, { ...ARGS, seatSha: C.slice(0, 12) })
     return same({ blocked: result.blocked, merged: result.merged }, { blocked: [], merged: { sha: M, kind: 'merge' } })
   }],
+  ['seatHold under ceiling merge commits, pushes nothing and stops at commit', async () => {
+    const { result, prompts } = await run({}, { ...ARGS, seatHold: true })
+    const got = labels(prompts)
+    return same({ commit: got.includes('commit:paths'), push: got.includes('push:branch'), stopStage: result.stopStage, stoppedAt: result.stoppedAt }, { commit: true, push: false, stopStage: 'commit', stoppedAt: 'commit' })
+  }],
+  ['seatHold under ceiling mr commits and stops at commit', async () => {
+    const { result, prompts } = await run({}, { ...ARGS, ceiling: 'mr', seatHold: true })
+    const got = labels(prompts)
+    return same({ commit: got.includes('commit:paths'), push: got.includes('push:branch'), stopStage: result.stopStage, stoppedAt: result.stoppedAt }, { commit: true, push: false, stopStage: 'commit', stoppedAt: 'commit' })
+  }],
+  ['seatHold under ceiling merge with tag true needs no tagName and runs no release stage', async () => {
+    const { result, prompts, error } = await run({}, { ...ARGS, seatHold: true, tagName: undefined, tagMessage: undefined })
+    return same({ error: Boolean(error), release: labels(prompts).some((l) => l.startsWith('release:')), stopStage: result && result.stopStage }, { error: false, release: false, stopStage: 'commit' })
+  }],
+  ['seatHold with startAt push runs prep:state only and stops at commit', async () => {
+    const { result, prompts } = await run(prepWith({ porcelain: [] }), { ...ARGS, seatHold: true, startAt: 'push', recordedSha: A })
+    return same({ labels: labels(prompts), stopStage: result.stopStage, stoppedAt: result.stoppedAt }, { labels: ['prep:state'], stopStage: 'commit', stoppedAt: 'commit' })
+  }],
+  ['a non-boolean seatHold throws', () => throwsWith({ ...ARGS, seatHold: 'yes' }, 'ship-runner seatHold must be a boolean, got "yes"')],
+  ['seatHold under ceiling none throws', () => throwsWith({ ...ARGS, ceiling: 'none', seatHold: true }, 'ship-runner seatHold needs ceiling mr or merge, got none')],
+  ['seatHold with seatSha throws', () => throwsWith({ ...ARGS, seatHold: true, seatSha: C.slice(0, 12) }, 'ship-runner seatHold and seatSha cannot both be set')],
+  ['seatHold with mergeCheck throws', () => throwsWith({ ...MERGE_CHECK, seatHold: true }, 'ship-runner seatHold and mergeCheck cannot both be set')],
+  ['seatHold with startAt mr throws', () => throwsWith({ ...ARGS, seatHold: true, startAt: 'mr' }, 'ship-runner seatHold needs startAt commit or push, got "mr"')],
+  ['a startAt push run pushes the recorded commit and merges under a matching seatSha', async () => {
+    const resumed = { ...ARGS, startAt: 'push', recordedSha: A, seatSha: A }
+    const { result, prompts } = await run({ ...prepWith({ porcelain: [] }), 'push:branch': { localSha: A, remoteSha: A, ...ok }, 'pipeline:watch:1': watchOf('green', A) }, resumed)
+    const got = labels(prompts)
+    return same({ push: got.includes('push:branch'), merge: got.includes('merge:mr'), blocked: result.blocked }, { push: true, merge: true, blocked: [] })
+  }],
+  ['a held commit run under seatHold runs no review:request and reports reviewRequest null', async () => {
+    const { result, prompts } = await run({}, { ...REQUEST, seatHold: true })
+    return same({ ran: 'review:request' in prompts, reviewRequest: result.reviewRequest }, { ran: false, reviewRequest: null })
+  }],
+  ['a startAt push run posts the review request once and waits with --requested', async () => {
+    const resumed = { ...REQUEST, startAt: 'push', recordedSha: A, seatSha: A }
+    const { calls, prompts } = await run({ ...prepWith({ porcelain: [] }), 'push:branch': { localSha: A, remoteSha: A, ...ok }, 'pipeline:watch:1': watchOf('green', A) }, resumed)
+    const requestedAtA = GH_REQUESTED.replace(`--sha ${C}`, `--sha ${A}`)
+    return same({ requests: calls.filter((l) => l === 'review:request').length, requested: prompts['threads:settle'].includes(requestedAtA) }, { requests: 1, requested: true })
+  }],
+  ['a merge relaunch merges when knownShas holds the recorded sha and the seat-reviewed fix sha', async () => {
+    const prep = prepWith({ headSha: C, remoteSha: C, porcelain: [], logShas: [A, C] })
+    const { result, prompts } = await run(prep, { ...MERGE_START, knownShas: [A, C] })
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: true, blocked: [] })
+  }],
   ['a pipeline fix that returns the pre-fix sha blocks with no new commit', async () => {
     const { result } = await run({ ...RED, 'pipeline:fix:1': { sha: C, pushed: true, changedPaths: ['src/a.js'], ...ok } })
     return same(result.blocked, ['The implementer pipeline:fix:1 pushed no new commit.'])

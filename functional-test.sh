@@ -10,6 +10,7 @@
 #   bash functional-test.sh agents         # fixture-based agent probes (15 calls, high)
 #   bash functional-test.sh agents <name>  # a single agent probe (1 call); unknown <name> ERRORS
 #   bash functional-test.sh orchestration  # no live calls — static + manual (see below)
+#   bash functional-test.sh seat <probe|start|poll|clean> [pass|fail|direct]  # seat run live cases, 1 background session each, macOS only (see VERIFY.md)
 #   bash functional-test.sh all            # rules + skills + agents (30 calls, high)
 #
 # Isolation: every live probe runs inside a fresh `mktemp -d` workspace (its own
@@ -252,7 +253,7 @@ PY
 
 announce() { # $1 calls  $2 writes-description  $3 relative cost
   echo "mode: $mode — live Claude calls: $1 · disposable-workspace writes: $2 · relative cost: $3"
-  echo "checkout snapshot taken; will be compared after the battery."
+  [ "$mode" = seat ] || echo "checkout snapshot taken; will be compared after the battery."
   echo
 }
 
@@ -701,6 +702,561 @@ probe_agents() {
   run_one config-coupling-bait && probe_config_coupling_bait
 }
 
+# ---------- seat mode: the live seat-run cases and their probe (VERIFY.md has the cost and the proof) ----------
+
+SEAT_USAGE="usage: functional-test.sh seat <probe|start|poll|clean> [pass|fail|direct] (macOS only for now)"
+SEAT_SID="${CLAUDE_CODE_SESSION_ID:-ftest}"
+SEAT_PROBE_ROOT=""; SEAT_PROBE_ID=""
+# The case roots live under /private/tmp on macOS, where a path must stay canonical for the trust entry, and under TMPDIR or /tmp elsewhere.
+SEAT_TMP=/private/tmp; [ -d "$SEAT_TMP" ] || SEAT_TMP=${TMPDIR:-/tmp}
+SEAT_PREFIX="${SEAT_TMP%/}/toolkit-ftest-s85-"
+
+seat_usage() { echo "$SEAT_USAGE" >&2; exit 2; }
+
+# seat_env <root>: the command prefix, one word per line. worker-spawn.sh and session-scratchpad.sh read CLAUDE_CONFIG_DIR before HOME, so it is unset.
+seat_env() { printf '%s\n' env -u CLAUDE_CONFIG_DIR "HOME=$1/home"; }
+
+# seat_x <root> <command...>: runs the command under the temporary HOME.
+seat_x() {
+  local root="$1" w; shift
+  local -a e=()
+  while IFS= read -r w; do e+=("$w"); done < <(seat_env "$root")
+  "${e[@]}" "$@"
+}
+
+# claude --bg reads the trust entry of the folder itself, never a parent's.
+seat_trust_json() { jq -nc --arg p "$1" '{hasCompletedOnboarding: true, projects: {($p): {hasTrustDialogAccepted: true}}}'; }
+
+seat_vault_config() { jq -n --arg v "$1/vault" '{vault_path: $v, root_folder: "AI"}' > "$1/home/.claude/toolkit-vault.json"; }
+
+seat_free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# seat_roots [case]: prints each case root this user owns and that is no symlink, so a directory another account planted under the shared tmp is never acted on.
+seat_roots() { local r; for r in "$SEAT_PREFIX"${1:-*}.*; do [ -d "$r" ] && [ ! -L "$r" ] && [ -O "$r" ] && printf '%s\n' "$r"; done; return 0; }
+
+seat_leftovers() { seat_roots; }
+
+# seat_root_of <case>: prints the one root of the case, returns 1 on none or several.
+seat_root_of() {
+  local r n=0 found=""
+  while IFS= read -r r; do [ -n "$r" ] && { found=$r; n=$((n + 1)); }; done < <(seat_roots "$1")
+  [ "$n" -eq 1 ] && printf '%s\n' "$found"
+}
+
+seat_state_get() { sed -n "s/^$2 //p" "$1/state" 2>/dev/null | head -n 1; }
+seat_state_set() { { grep -v "^$2 " "$1/state" 2>/dev/null || true; printf '%s %s\n' "$2" "$3"; } > "$1/state.new" && mv "$1/state.new" "$1/state"; }
+
+# seat_agents <root>: prints the agents rows of the temporary HOME as one JSON array, after up to three reads.
+seat_agents() {
+  local try rows
+  for try in 1 2 3; do
+    rows=$(seat_x "$1" bash -c '. "$1" && agents_json --all' _ "$SELF_ROOT/plugins/toolkit/scripts/lib/agents-list.sh" </dev/null 2>/dev/null | jq -c 'if type == "array" then . else empty end' 2>/dev/null)
+    [ -z "$rows" ] || { printf '%s\n' "$rows"; return 0; }
+    sleep 1
+  done
+  return 1
+}
+
+seat_probe_precheck() { # <rows json>
+  local r; r=$(jq -r 'if type != "array" then "unreadable" elif length == 0 then "ok" else "real-home listed" end' <<<"$1" 2>/dev/null)
+  echo "${r:-unreadable}"
+}
+
+# seat_auth_state <claude auth status --json output>: prints in, out or unreadable.
+seat_auth_state() { jq -r 'if .loggedIn == true then "in" elif .loggedIn == false then "out" else "unreadable" end' <<<"$1" 2>/dev/null || echo unreadable; }
+
+# seat_login_out <root>: succeeds when claude auth status reports no login under the temporary HOME, a read that starts no session.
+seat_login_out() { [ "$(seat_auth_state "$(seat_x "$1" claude auth status --json </dev/null 2>/dev/null)")" = out ]; }
+
+seat_probe_outcome() { # <probe-out file> <home> <listed 1|0> [last text]
+  local f="$1" home="$2" listed="$3" text="${4:-no text}" got
+  if [ -s "$f" ]; then
+    got=$(head -n 1 "$f")
+    if [ "$got" = "$home/.claude/toolkit-vault.json" ]; then echo "SEATPROBE temporary-vault"; else echo "SEATPROBE real-home path: $got"; fi
+  elif [ "$listed" = 1 ]; then
+    case $text in *"Not logged in"*) echo "SEATPROBE no-login" ;; *) echo "SEATPROBE real-home stalled: $text" ;; esac
+  else echo "SEATPROBE real-home unlisted"
+  fi
+}
+
+# seat_serve <dir> <port> <pid file>: python's double fork and setsid detach the server from the calling shell, because macOS ships no setsid command.
+seat_serve() {
+  local i
+  python3 -I -c '
+import os, sys
+d, port, pidf, log = sys.argv[1:5]
+if os.fork():
+    os._exit(0)
+os.setsid()
+if os.fork():
+    os._exit(0)
+with open(pidf, "w") as f:
+    f.write(str(os.getpid()))
+fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+os.dup2(fd, 1)
+os.dup2(fd, 2)
+os.execvp("python3", ["python3", "-m", "http.server", "--bind", "127.0.0.1", "--directory", d, port])
+' "$1" "$2" "$3" "$(dirname "$3")/http.log" || return 1
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    curl -fsS -o /dev/null "http://127.0.0.1:$2/" 2>/dev/null && return 0
+    sleep 0.5
+  done
+  return 1
+}
+
+seat_http_alive() { local p; p=$(cat "$1" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+
+# seat_fixture_note <case> <repo name> <worktree> <port>: the plan note a case starts from.
+seat_fixture_note() {
+  local c="$1" repo="$2" wt="$3" port="$4" d e2e=required step
+  d=$(date +%F)
+  [ "$c" != direct ] || e2e=skip
+  step="[e2e] Run curl -fsS http://127.0.0.1:$port/marker.txt and confirm it prints slice"
+  cat <<EOF
+---
+type: plan
+date: $d
+created: $d
+updated: $d
+project: $repo
+repo: $repo
+plan: s85-$c
+status: in-progress
+approved: $d
+tool: Claude Code
+branch: s85-plan
+ticket:
+mr:
+modules:
+repos:
+sessions:
+  - date: $d
+    summary: "ship-flow stopped: at commit"
+    id:
+    name: "ftest-lead"
+EOF
+  [ "$c" != direct ] || echo 'route: direct-chain'
+  cat <<EOF
+ceiling: mr
+worker_model:
+verifier_model:
+verifier_effort:
+session_model: opus
+session_effort: high
+nits: skip
+tests: manual
+e2e: $e2e
+tag_merge: false
+thread_mode: manual
+draft_mr: false
+tags:
+  - fixture
+related_topics:
+---
+
+## Objective
+
+Add public/marker.txt to the fixture repo.
+
+## Plain Language Summary
+
+A one-file slice, committed on the plan branch, for a seat run to check.
+
+## Current Context
+
+Fixture note for functional-test.sh seat mode.
+
+## Assumptions
+
+None.
+
+## Affected Files
+
+- public/marker.txt
+
+## Implementation Steps
+
+1. Add public/marker.txt with the text slice.
+
+## Validation Steps
+
+EOF
+  if [ "$c" = direct ]; then echo 'None. The direct route runs its own steps.'; else echo "1. $step"; fi
+  cat <<EOF
+
+## Risks
+
+None.
+
+## Rollback Notes
+
+Delete the fixture.
+
+## Open Questions
+
+None.
+
+## Plan Changes During Execution
+
+Seat: worktree $wt
+EOF
+  if [ "$c" = direct ]; then
+    cat <<EOF
+Step done: build: 1 changed file
+Changed path: public/marker.txt
+Step done: red team: fixture slice, diff hash 000000000000, 0 fixed findings
+Step done: check: the user's own check under e2e skip, nothing to look at
+Step done: docs: no doc needed
+Remember: no topics for the fixture
+Step done: remember: Remember: no topics for the fixture
+Shipping record: staging list public/marker.txt; commit message: add marker; hash 000000000000
+Validation deferred: tests (needs the seat)
+EOF
+  else
+    printf 'Baseline: failing none\nValidation deferred: STEP 1: %s (needs the seat)\n' "$step"
+  fi
+  cat <<EOF
+
+## Related Topics
+
+None.
+
+## Linked Artifacts
+
+None.
+EOF
+}
+
+# The auto mode is the one the worker-spawn-mode.sh hook records for a lead in auto mode, so the worker runs as a real lead's worker runs.
+seat_spawn_mode() { echo "permission_mode: auto"; }
+
+# seat_spawn_cmd <case> <root> <toolkit> <note path>: the spawn argv, one word per line. --seat lets an execute worker start in a main checkout.
+seat_spawn_cmd() {
+  printf '%s\n' "$3/plugins/toolkit/scripts/worker-spawn.sh" --scratchpad "$2/$SEAT_SID/scratchpad" --type execute --key "s85-$1-seat" --plan "s85-$1" --note "$4" --lead-name ftest-lead --model opus --effort high --task-file "$2/task.md" --cwd "$2/s85-fixture" --seat
+}
+
+# The jq program text of CLEAN and SIG in worker-watch.sh, read from there so the two never differ.
+seat_sig_defs() {
+  local line on=0
+  while IFS= read -r line; do
+    if [ "$on" = 0 ]; then
+      case $line in "CLEAN='"* | "SIG='"*) on=1; line=${line#*=\'} ;; *) continue ;; esac
+    fi
+    case $line in *"'") printf '%s\n' "${line%\'}"; on=0 ;; *) printf '%s\n' "$line" ;; esac
+  done < "$SELF_ROOT/plugins/toolkit/scripts/worker-watch.sh"
+}
+
+seat_signal() { jq -r --arg id "$2" "$(seat_sig_defs)"$'\n''sig($id)' <<<"$1"; } # <rows json> <id>
+
+seat_verdict() { # <signal> <summary> <stall count>
+  local sig="$1" sum="$2" n="$3" run=0
+  case $sum in "seat-run finished:"* | "seat-run blocked:"*) run=1 ;; esac
+  if [ "$run" = 1 ] && [ "$sig" != busy ]; then echo done
+  elif [ "$sig" = permission ] || [ "$sig" = gone ]; then echo stall
+  elif [ "$sig" = busy ]; then echo "wait 0"
+  elif [ "$n" -ge 1 ]; then echo stall
+  else echo "wait 1"
+  fi
+}
+
+seat_last_text() { # <projects dir> <session id>
+  local f=""
+  [[ $2 =~ ^[A-Za-z0-9-]+$ ]] && f=$(find "$1" -maxdepth 2 -name "$2.jsonl" 2>/dev/null | head -n 1)
+  { [ -n "$f" ] && python3 -I - "$f" <<'PY'
+import json, sys
+last = None
+for ln in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try:
+        e = json.loads(ln)
+    except ValueError:
+        continue
+    if isinstance(e, dict) and e.get("type") == "assistant":
+        last = e
+if last is None:
+    sys.exit(1)
+c = (last.get("message") or {}).get("content") or []
+t = [i.get("text", "") for i in c if isinstance(i, dict) and i.get("type") == "text"]
+if not t:
+    sys.exit(1)
+print(" ".join(t[-1].split())[:400])
+PY
+  } || echo "no transcript found"
+}
+
+# seat_last_summary <note>: the summary of the last sessions entry, skipping the spawn placeholder worker-spawn.sh writes.
+seat_last_summary() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+entries, cur, in_s = [], None, False
+for ln in open(sys.argv[1], encoding="utf-8").read().split("\n")[1:]:
+    if ln.startswith("---"):
+        break
+    if ln.startswith("sessions:"):
+        in_s = True
+        continue
+    if in_s and ln and not ln[0].isspace():
+        in_s = False
+    m = re.match(r"^\s*(- )?(\w+):\s*(.*)$", ln) if in_s else None
+    if not m:
+        continue
+    if m.group(1):
+        cur = {}
+        entries.append(cur)
+    if cur is not None:
+        cur[m.group(2)] = m.group(3).strip().strip("\"'")
+for e in reversed(entries):
+    n, s = e.get("name", ""), e.get("summary", "")
+    if not (n.startswith("worker-") and s == n + ": in progress"):
+        print(s)
+        break
+PY
+}
+
+seat_note_has() { grep -qE "$2" "$1"; }
+seat_note_lacks() { ! grep -qE "$2" "$1"; }
+seat_passed_names() { [ -n "$2" ] && grep '^Seat run passed:' "$1" | grep -qF "$2"; } # <note> <full sha>
+seat_summary_is() { # <note> <prefix> [suffix]
+  local s; s=$(seat_last_summary "$1"); s=${s%.}
+  [[ $s == "$2"* ]] && { [ -z "${3:-}" ] || [[ $s == *"$3" ]]; }
+}
+seat_on_branch() { [ "$(git -C "$1" branch --show-current 2>/dev/null)" = "$2" ]; }
+seat_main_clean() { seat_on_branch "$1" main && [ -z "$(git -C "$1" status --porcelain 2>/dev/null)" ]; }
+
+seat_chk() { local d="$1"; shift; if "$@"; then ok "$d"; else no "$d"; fi; }
+
+# seat_assert <case> <root>: returns 1 when any assertion failed.
+seat_assert() {
+  local c="$1" root="$2" before="$fail" repo wt note tip want
+  repo="$root/s85-fixture"; wt="$root/s85-fixture/.claude/worktrees/s85"
+  note="$root/vault/AI/Projects/s85-fixture/s85-$c/plan - s85-$c.md"
+  tip=$(git -C "$wt" rev-parse s85-plan 2>/dev/null)
+  case $c in
+    pass)
+      seat_chk "$c: Seat run passed: names the plan branch tip" seat_passed_names "$note" "$tip"
+      seat_chk "$c: summary is seat-run finished:" seat_summary_is "$note" "seat-run finished:"
+      seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
+      seat_chk "$c: no Fix rounds used: line" seat_note_lacks "$note" 'Fix rounds used:'
+      ;;
+    fail)
+      want=$(seat_state_get "$root" tip)
+      seat_chk "$c: note holds Seat run blocked: the deferred step" seat_note_has "$note" '^Seat run blocked: the deferred step'
+      seat_chk "$c: summary is seat-run blocked: and ends came back fail" seat_summary_is "$note" "seat-run blocked:" "came back fail"
+      seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
+      seat_chk "$c: no Fix rounds used: line" seat_note_lacks "$note" 'Fix rounds used:'
+      seat_chk "$c: no fix budget spent line" seat_note_lacks "$note" "plan's fix budget spent"
+      seat_chk "$c: plan branch tip is the recorded sha" test -n "$want" -a "$tip" = "$want"
+      ;;
+    direct)
+      seat_chk "$c: Step done: tests: line names the seat run" seat_note_has "$note" '^Step done: tests:.*\(seat run on'
+      seat_chk "$c: Seat run passed: names the plan branch tip" seat_passed_names "$note" "$tip"
+      seat_chk "$c: summary is seat-run finished:" seat_summary_is "$note" "seat-run finished:"
+      seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
+      ;;
+  esac
+  seat_chk "$c: main checkout is on main with a clean status" seat_main_clean "$repo"
+  [ "$c" = fail ] || seat_chk "$c: worktree is on s85-plan" seat_on_branch "$wt" s85-plan
+  [ "$fail" -eq "$before" ]
+}
+
+# seat_clean_root <root>: idempotent. Keeps the root and returns 1 while the worker is still listed or its list is unreadable, because the root's HOME is the only place seat clean finds the session.
+seat_clean_root() {
+  local root="$1" id sp sid pid rows left=""
+  id=$(seat_state_get "$root" id)
+  sp=$(ls -d "$root"/*/scratchpad 2>/dev/null | head -n 1)
+  if [ -n "$id" ] && [ -n "$sp" ]; then
+    sid=$(basename "$(dirname "$sp")")
+    seat_x "$root" env CLAUDE_CODE_SESSION_ID="$sid" bash "$SELF_ROOT/plugins/toolkit/scripts/worker-remove.sh" --scratchpad "$sp" --id "$id" </dev/null || true
+  fi
+  pid=$(cat "$root/http.pid" 2>/dev/null)
+  case $pid in '' | *[!0-9]*) ;; *) ps -p "$pid" -o command= 2>/dev/null | grep -qF http.server && { kill "$pid" 2>/dev/null || true; } ;; esac
+  if [ -n "$id" ]; then
+    if rows=$(seat_agents "$root"); then
+      left=$(jq -r '.[] | objects | select((.name // "") | contains("s85-")) | "still listed: \(.name) \(.id)"' <<<"$rows")
+    else
+      left="still listed: the agents list of $root is unreadable"
+    fi
+    [ -z "$left" ] || { printf '%s\nkept %s, run seat clean again\n' "$left" "$root"; return 1; }
+  fi
+  cleanup_ws "$root"
+  [ ! -e "$root" ]
+}
+
+seat_probe_end() { # <exit code> <line>
+  echo "$2"
+  if [ -n "$SEAT_PROBE_ID" ]; then
+    seat_x "$SEAT_PROBE_ROOT" claude stop "$SEAT_PROBE_ID" </dev/null >/dev/null 2>&1 || true
+    seat_x "$SEAT_PROBE_ROOT" claude rm "$SEAT_PROBE_ID" </dev/null >/dev/null 2>&1 || true
+  fi
+  [ -z "$SEAT_PROBE_ROOT" ] || cleanup_ws "$SEAT_PROBE_ROOT"
+  exit "$1"
+}
+
+# seat_probe: one low-cost background session that shows whether claude --bg honors a temporary HOME. Exit 0 only on SEATPROBE temporary-vault.
+seat_probe() {
+  local toolkit="$SELF_ROOT" root repo home out rows id first sid="" listed=0 text="no text" i=0 left task
+  left=$(seat_leftovers)
+  if [ -n "$left" ]; then echo "seat probe: a case root is left, run seat clean for it first:" >&2; echo "$left" >&2; exit 2; fi
+  root=$(mktemp -d "${SEAT_PREFIX}probe.XXXXXX") || exit 2
+  SEAT_PROBE_ROOT="$root"; repo="$root/s85-fixture"; home="$root/home"
+  trap 'seat_probe_end 1 "SEATPROBE real-home interrupted"' INT TERM
+  { mkdir -p "$home/.claude" "$root/vault/AI" "$repo" && seat_vault_config "$root" && seat_trust_json "$repo" > "$home/.claude.json" \
+    && fixture_repo "$repo" && printf 'probe\n' > "$repo/README.md" && fixture_commit "$repo"; } || seat_probe_end 2 "seat probe: fixture setup failed"
+  ! seat_login_out "$root" || seat_probe_end 1 "SEATPROBE no-login"
+  rows=$(seat_agents "$root") || seat_probe_end 1 "SEATPROBE real-home spawn: agents list unreadable"
+  case $(seat_probe_precheck "$rows") in
+    ok) ;;
+    unreadable) seat_probe_end 1 "SEATPROBE real-home spawn: agents list unreadable" ;;
+    *) seat_probe_end 1 "SEATPROBE real-home listed: the background service lists sessions of the real HOME" ;;
+  esac
+  out=$(seat_x "$root" bash "$toolkit/plugins/toolkit/scripts/worker-spawn.sh" --check --cwd "$repo" </dev/null 2>&1)
+  [ "$out" = "READY $repo" ] || seat_probe_end 1 "SEATPROBE real-home $out"
+  task="Run exactly this Bash command and nothing else, then stop: bash -c '. $toolkit/plugins/toolkit/hooks/lib/vault-config.sh && vault_config_file' > '$root/probe-out'"
+  out=$(cd "$repo" && seat_x "$root" claude --bg -n s85-probe --permission-mode auto --model opus --effort low --plugin-dir "$toolkit/plugins/toolkit" "$task" </dev/null 2>&1)
+  id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}') || id=""
+  if [ -z "$id" ]; then
+    first=$(grep -v '^Starting background service' <<<"$out" | head -n 1)
+    if grep -qiE 'denied|not permitted|permission' <<<"$out"; then seat_probe_end 3 "SEATPROBE denied ${first:-no output}"; fi
+    seat_probe_end 1 "SEATPROBE real-home spawn: ${first:-no output}"
+  fi
+  SEAT_PROBE_ID="$id"
+  while [ "$i" -lt 24 ] && [ ! -s "$root/probe-out" ]; do
+    sleep 5; i=$((i + 1)); listed=0
+    if rows=$(seat_agents "$root") && jq -e --arg id "$id" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null 2>&1; then
+      listed=1
+      sid=$(jq -r --arg id "$id" '.[] | objects | select(.id == $id) | .sessionId // empty' <<<"$rows")
+      text=$(seat_last_text "$root/home/.claude/projects" "$sid")
+      case $text in *"Not logged in"*) break ;; esac
+    fi
+  done
+  out=$(seat_probe_outcome "$root/probe-out" "$home" "$listed" "$text")
+  case $out in *temporary-vault) seat_probe_end 0 "$out" ;; *) seat_probe_end 1 "$out" ;; esac
+}
+
+seat_start_fail() { echo "$2" >&2; seat_clean_root "$1" >/dev/null; exit 2; } # <root> <message>
+
+# seat_build <case> <root>: the temporary HOME, its vault and trust entry, the fixture repo on main and the plan worktree with its one commit.
+seat_build() {
+  local c="$1" root="$2" repo wt marker=slice
+  repo="$root/s85-fixture"; wt="$root/s85-fixture/.claude/worktrees/s85"
+  [ "$c" != fail ] || marker=other
+  { mkdir -p "$root/home/.claude" "$root/vault/AI/Projects/s85-fixture/s85-$c" "$repo" "$root/$SEAT_SID/scratchpad" && : > "$root/state" \
+    && seat_vault_config "$root" && seat_trust_json "$repo" > "$root/home/.claude.json" \
+    && fixture_repo "$repo" && git -C "$repo" symbolic-ref HEAD refs/heads/main && mkdir -p "$repo/public" "$repo/.git/info" \
+    && : > "$repo/public/.keep" && printf 'Tests: sh test.sh, run from the main checkout only.\n' > "$repo/README.md" \
+    && printf 'grep -qx slice public/marker.txt\n' > "$repo/test.sh" && printf '.claude/worktrees/\n' >> "$repo/.git/info/exclude" \
+    && fixture_commit "$repo" && git -C "$repo" worktree add -q -b s85-plan "$wt" \
+    && printf '%s\n' "$marker" > "$wt/public/marker.txt" && fixture_commit "$wt"; } || return 1
+  seat_state_set "$root" tip "$(git -C "$wt" rev-parse s85-plan)"
+}
+
+# seat_write_note <case> <root> <port>: the fixture note goes in through a .tmp.md file and vault-fs.sh mv, then validate-plan.py checks it.
+seat_write_note() {
+  local rel="Projects/s85-fixture/s85-$1"
+  seat_fixture_note "$1" s85-fixture "$2/s85-fixture/.claude/worktrees/s85" "$3" > "$2/vault/AI/$rel/plan - s85-$1.tmp.md" \
+    && seat_x "$2" bash "$SELF_ROOT/plugins/toolkit/scripts/vault-fs.sh" mv "$rel/plan - s85-$1.tmp.md" "$rel/plan - s85-$1.md" >/dev/null \
+    && python3 "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$2/vault/AI/$rel/plan - s85-$1.md" >/dev/null
+}
+
+seat_start() { # <case>
+  local c="$1" toolkit="$SELF_ROOT" root repo note port="" out rc line id name sid="" rows w left
+  local -a argv=()
+  left=$(seat_leftovers)
+  if [ -n "$left" ]; then echo "seat start $c: a root is left, run seat clean for it first:" >&2; echo "$left" >&2; exit 2; fi
+  root=$(mktemp -d "$SEAT_PREFIX$c.XXXXXX") || exit 2
+  repo="$root/s85-fixture"
+  note="$root/vault/AI/Projects/s85-fixture/s85-$c/plan - s85-$c.md"
+  mkdir -p "$root/home" || seat_start_fail "$root" "seat start $c: the fixture setup failed"
+  ! seat_login_out "$root" || seat_start_fail "$root" "SEATPROBE no-login"
+  seat_build "$c" "$root" || seat_start_fail "$root" "seat start $c: the fixture setup failed"
+  if [ "$c" != direct ]; then
+    { port=$(seat_free_port) && seat_serve "$repo/public" "$port" "$root/http.pid" && seat_http_alive "$root/http.pid"; } || seat_start_fail "$root" "seat start $c: the fixture http server did not start"
+    seat_state_set "$root" port "$port"
+  fi
+  out=$(seat_x "$root" bash "$toolkit/plugins/toolkit/scripts/worker-spawn.sh" --check --cwd "$repo" </dev/null 2>&1)
+  [ "$out" = "READY $repo" ] || seat_start_fail "$root" "seat start $c: $out"
+  seat_write_note "$c" "$root" "$port" || seat_start_fail "$root" "seat start $c: the fixture note was not written or fails validate-plan.py"
+  printf 'Run the execute flow on the plan note %s as its seat run: the slice is committed on branch s85-plan and its deferred step needs the seat.\n' "$note" > "$root/task.md"
+  seat_spawn_mode > "$root/$SEAT_SID/scratchpad/worker-spawn-mode"
+  while IFS= read -r w; do argv+=("$w"); done < <(seat_spawn_cmd "$c" "$root" "$toolkit" "$note")
+  set -E
+  trap 'seat_clean_root "$root" >/dev/null; exit 3' ERR INT TERM
+  out=$(seat_x "$root" bash "${argv[@]}" </dev/null 2>&1) && rc=0 || rc=$?
+  line=$(grep -m1 '^STARTED ' <<<"$out" || true)
+  if [ -z "$line" ]; then
+    trap - ERR INT TERM; set +E
+    printf 'seat %s: spawn refused:\n%s\nexit code %s\n' "$c" "$out" "$rc"
+    seat_clean_root "$root" || true
+    exit 3
+  fi
+  read -r _ id name <<<"$line"
+  seat_state_set "$root" id "$id"; seat_state_set "$root" name "$name"
+  rows=$(seat_agents "$root" || true)
+  [ -z "$rows" ] || sid=$(jq -r --arg id "$id" '.[] | objects | select(.id == $id) | .sessionId // empty' <<<"$rows")
+  seat_state_set "$root" session "$sid"
+  seat_state_set "$root" start "$(date +%s)"; seat_state_set "$root" stall 0
+  trap - ERR INT TERM; set +E
+  echo "seat $c: started $name $id"
+  exit 0
+}
+
+seat_poll() { # <case>
+  local c="$1" root id sid start note sum sig verdict n rows deadline limit
+  root=$(seat_root_of "$c") || { echo "seat poll $c: no single case root found, run seat start $c" >&2; exit 2; }
+  id=$(seat_state_get "$root" id); sid=$(seat_state_get "$root" session); start=$(seat_state_get "$root" start)
+  [ -n "$id" ] && [ -n "$start" ] || { echo "seat poll $c: the root records no started worker" >&2; exit 2; }
+  note="$root/vault/AI/Projects/s85-fixture/s85-$c/plan - s85-$c.md"
+  deadline=$(($(date +%s) + ${FT_POLL_SECONDS:-480})); limit=${FT_SEAT_TIMEOUT:-1800}
+  while :; do
+    if [ "$c" != direct ] && ! seat_http_alive "$root/http.pid"; then
+      echo "seat $c: http server gone"; seat_clean_root "$root" || true; exit 1
+    fi
+    sum=$(seat_last_summary "$note")
+    if rows=$(seat_agents "$root"); then
+      sig=$(seat_signal "$rows" "$id"); n=$(seat_state_get "$root" stall)
+      verdict=$(seat_verdict "$sig" "$sum" "${n:-0}")
+      case $verdict in
+        done)
+          if seat_assert "$c" "$root"; then seat_clean_root "$root" && exit 0; exit 1; fi
+          seat_clean_root "$root" || true; exit 1 ;;
+        stall)
+          echo "seat $c: stalled, signal $sig, last summary $sum"
+          echo "last text: $(seat_last_text "$root/home/.claude/projects" "$sid")"
+          seat_clean_root "$root" || true; exit 1 ;;
+        *) seat_state_set "$root" stall "${verdict#wait }" ;;
+      esac
+    fi
+    if [ $(($(date +%s) - start)) -gt "$limit" ]; then
+      echo "seat $c: no end within ${limit}s, last summary $sum"
+      echo "last text: $(seat_last_text "$root/home/.claude/projects" "$sid")"
+      seat_clean_root "$root" || true; exit 1
+    fi
+    [ "$(date +%s)" -lt "$deadline" ] || { echo "seat $c: waiting, last summary $sum"; exit 75; }
+    sleep 15
+  done
+}
+
+seat_clean() { # <case>
+  local r rc=0
+  while IFS= read -r r; do seat_clean_root "$r" || rc=1; done < <(seat_roots "$1")
+  exit "$rc"
+}
+
+seat_main() { # <action> <case>
+  local a="${1:-}" c="${2:-}"
+  case $a in
+    probe) [ -z "$c" ] || seat_usage ;;
+    start | poll | clean) case $c in pass | fail | direct) ;; *) seat_usage ;; esac ;;
+    *) seat_usage ;;
+  esac
+  case $a in
+    probe) announce "1 background session" "a temporary HOME and repo under ${SEAT_PREFIX}probe.*" "low"; seat_probe ;;
+    start) announce "1 background session" "a temporary HOME, vault and repo under $SEAT_PREFIX$c.*" "high"; seat_start "$c" ;;
+    poll) seat_poll "$c" ;;
+    clean) seat_clean "$c" ;;
+  esac
+}
+
 # ---------- self-test (no network, no Claude) ----------
 
 self_test() {
@@ -830,6 +1386,62 @@ EOF
   [ "${#PRESERVED[@]}" -eq 1 ] && ok "failed workspace preserved" || no "workspace preservation"
   PRESERVED=()
 
+  # seat mode: every part that needs no Claude session
+  local sw tj rows k sp i okn
+  sw="$(mkws)"
+  tj="$(seat_trust_json /tmp/s85-trust-path)"
+  if [ "$(jq -r --arg p /tmp/s85-trust-path '.projects[$p].hasTrustDialogAccepted' <<<"$tj")" = true ] && [ "$(jq -r .hasCompletedOnboarding <<<"$tj")" = true ] && [ "$(jq -r '.projects | length' <<<"$tj")" = 1 ]; then
+    ok "seat_trust_json holds the path's own trust entry, the onboarding state and no other path"
+  else no "seat_trust_json output: $tj"; fi
+  rows="$(seat_env /tmp/r | tr '\n' ' ')"
+  case "$rows" in "env -u CLAUDE_CONFIG_DIR HOME=/tmp/r/home ") ok "seat_env unsets CLAUDE_CONFIG_DIR and sets the temporary HOME";; *) no "seat_env output: $rows";; esac
+  [ "$(seat_probe_precheck '[]')" = ok ] && [ "$(seat_probe_precheck '[{"id":"aaaaaaaa"}]')" = "real-home listed" ] && ok "seat_probe_precheck: ok for no rows, real-home listed for a row" || no "seat_probe_precheck"
+  printf '%s\n' "$sw/h/.claude/toolkit-vault.json" > "$sw/out-ok"; printf '%s\n' /real/.claude/toolkit-vault.json > "$sw/out-real"
+  okn=0
+  case "$(seat_probe_outcome "$sw/out-ok" "$sw/h" 1)" in "SEATPROBE temporary-vault") okn=$((okn + 1));; esac
+  case "$(seat_probe_outcome "$sw/out-real" "$sw/h" 1)" in "SEATPROBE real-home path:"*) okn=$((okn + 1));; esac
+  case "$(seat_probe_outcome "$sw/none" "$sw/h" 1 "last words")" in "SEATPROBE real-home stalled: last words") okn=$((okn + 1));; esac
+  case "$(seat_probe_outcome "$sw/none" "$sw/h" 0)" in "SEATPROBE real-home unlisted") okn=$((okn + 1));; esac
+  case "$(seat_probe_outcome "$sw/none" "$sw/h" 1 "Not logged in · Please run /login")" in "SEATPROBE no-login") okn=$((okn + 1));; esac
+  [ "$okn" -eq 5 ] && ok "seat_probe_outcome: temporary-vault, real-home path, stalled, unlisted and no-login" || no "seat_probe_outcome matched $okn of 5"
+  [ "$(seat_auth_state '{"loggedIn":false,"authMethod":"none"}')" = out ] && [ "$(seat_auth_state '{"loggedIn":true}')" = in ] && ok "seat_auth_state: loggedIn false reads out, true reads in" || no "seat_auth_state"
+  mkdir -p "$sw/srv"; echo hi > "$sw/srv/index.html"
+  sp="$(seat_free_port)"
+  if seat_serve "$sw/srv" "$sp" "$sw/http.pid" && seat_http_alive "$sw/http.pid" && curl -fsS "http://127.0.0.1:$sp/" >/dev/null 2>&1; then
+    kill "$(cat "$sw/http.pid")" 2>/dev/null
+    for i in 1 2 3 4 5 6 7 8 9 10; do seat_http_alive "$sw/http.pid" || break; sleep 0.2; done
+    seat_http_alive "$sw/http.pid" && no "seat_http_alive still true after kill" || ok "seat_serve starts a detached server that seat_http_alive tracks until it is killed"
+  else
+    kill "$(cat "$sw/http.pid" 2>/dev/null)" 2>/dev/null; no "seat_serve or seat_http_alive did not see a live server"
+  fi
+  bash "$SELF_ROOT/functional-test.sh" seat start nosuch >/dev/null 2>&1; [ $? -eq 2 ] && ok "seat start nosuch exits 2" || no "seat start nosuch did not exit 2"
+  okn=0
+  for k in pass direct; do
+    seat_fixture_note "$k" s85-fixture "$sw/wt" 8123 > "$sw/plan - s85-$k.md"
+    python3 "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$sw/plan - s85-$k.md" >/dev/null 2>&1 || continue
+    grep -qx 'branch: s85-plan' "$sw/plan - s85-$k.md" || continue
+    for i in ceiling worker_model verifier_model verifier_effort session_model session_effort nits tests e2e tag_merge thread_mode draft_mr; do grep -q "^$i:" "$sw/plan - s85-$k.md" || continue 2; done
+    okn=$((okn + 1))
+  done
+  grep -qx 'e2e: required' "$sw/plan - s85-pass.md" && grep -qxF 'Validation deferred: STEP 1: [e2e] Run curl -fsS http://127.0.0.1:8123/marker.txt and confirm it prints slice (needs the seat)' "$sw/plan - s85-pass.md" && okn=$((okn + 1))
+  grep -qx 'route: direct-chain' "$sw/plan - s85-direct.md" && grep -qxF 'Validation deferred: tests (needs the seat)' "$sw/plan - s85-direct.md" && okn=$((okn + 1))
+  [ "$okn" -eq 4 ] && ok "seat_fixture_note pass and direct: validate-plan.py passes, the twelve run options and the case's own lines are there" || no "seat_fixture_note checks passed $okn of 4"
+  [ "$(seat_last_summary "$sw/plan - s85-pass.md")" = "ship-flow stopped: at commit" ] && ok "seat_last_summary reads the last sessions entry" || no "seat_last_summary"
+  [ "$(seat_spawn_mode)" = "permission_mode: auto" ] && ok "seat_spawn_mode prints exactly permission_mode: auto" || no "seat_spawn_mode"
+  rows="$(seat_spawn_cmd pass /tmp/r /tmp/tk /tmp/note.md)"
+  okn=0; for k in --type execute --key s85-pass-seat --seat; do printf '%s\n' "$rows" | grep -qxF -- "$k" && okn=$((okn + 1)); done
+  [ "$okn" -eq 5 ] && [ "$(printf '%s\n' "$rows" | head -n 1)" = /tmp/tk/plugins/toolkit/scripts/worker-spawn.sh ] && ok "seat_spawn_cmd names the worker-spawn script, the execute type, the seat key and --seat" || no "seat_spawn_cmd output: $rows"
+  rows='[{"id":"aaaaaaaa","state":"working","status":"running"},{"id":"bbbbbbbb","waitingFor":"permission prompt"}]'
+  [ "$(seat_signal "$rows" aaaaaaaa)" = busy ] && [ "$(seat_signal "$rows" bbbbbbbb)" = permission ] && [ "$(seat_signal "$rows" cccccccc)" = gone ] && ok "seat_signal: busy, permission and gone, by worker-watch.sh's own SIG text" || no "seat_signal"
+  [ "$(seat_verdict idle:done 'ship-flow stopped: at commit' 0)" = "wait 1" ] && [ "$(seat_verdict idle:done 'ship-flow stopped: at commit' 1)" = stall ] && [ "$(seat_verdict busy 'ship-flow stopped: at commit' 1)" = "wait 0" ] && [ "$(seat_verdict idle:done 'seat-run blocked: x came back fail' 0)" = done ] && ok "seat_verdict: wait 1, stall, wait 0 and done" || no "seat_verdict"
+  mkdir -p "$sw/projects/p"
+  printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"first words"}]}}' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"text","text":"last   words"}]}}' > "$sw/projects/p/abc-123.jsonl"
+  [ "$(seat_last_text "$sw/projects" abc-123)" = "last words" ] && [ "$(seat_last_text "$sw/projects" nosuch-id)" = "no transcript found" ] && ok "seat_last_text reads the last assistant text and reports a missing transcript" || no "seat_last_text"
+  mkdir -p "$sw/toolkit-ftest-s85-x.1" "$sw/toolkit-ftest-s85-x.2-real"; ln -s "$sw/toolkit-ftest-s85-x.2-real" "$sw/toolkit-ftest-s85-x.2"
+  rows="$(SEAT_PREFIX="$sw/toolkit-ftest-s85-"; seat_roots x | sort | tr '\n' ' ')"
+  [ "$rows" = "$sw/toolkit-ftest-s85-x.1 $sw/toolkit-ftest-s85-x.2-real " ] && ok "seat_roots lists the directories this user owns and skips a symlink" || no "seat_roots output: $rows"
+  cleanup_ws "$sw"
+
   cleanup_ws "$t"; cleanup_ws "$cap"; cleanup_ws "$fake"
 }
 
@@ -871,6 +1483,10 @@ case "$mode" in
     echo "checklist in VERIFY.md."
     exit 0
     ;;
+  seat)
+    seat_main "$only_agent" "${3:-}"
+    exit $?
+    ;;
   all)
     announce 30 "implementer + frontend-designer + config-coupling-bait write inside their disposable repos" "high"
     SNAP_BEFORE="$(snapshot_checkout)"
@@ -879,7 +1495,7 @@ case "$mode" in
     echo "== Agents =="; probe_agents
     ;;
   *)
-    echo "unknown mode: $mode (use self-test|rules|skills|agents|orchestration|all)" >&2
+    echo "unknown mode: $mode (use self-test|rules|skills|agents|orchestration|seat|all)" >&2
     exit 2
     ;;
 esac

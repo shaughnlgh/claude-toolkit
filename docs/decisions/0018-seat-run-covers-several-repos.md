@@ -13,6 +13,8 @@ Date: 2026-12-01
 
 Status: Accepted
 
+Amended by [0024](0024-seat-run-before-push.md), which moves the seat run before the push and replaces its own fix round under a lead with a fix by a worker in the plan's worktree.
+
 Amends [0010](0010-plans-span-several-repos.md): the bullet that keeps the seat run single-repo now has the seat run cover every repo of a several-repos note.
 
 ## Context
