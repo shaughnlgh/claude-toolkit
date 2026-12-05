@@ -121,7 +121,8 @@ left=$(grep -oE '\{\{[a-z_]+\}\}' <<<"$prompt" | grep -vx '{{worker_name}}' | he
 [ -z "$left" ] || die "unfilled placeholder $left in templates/worker-$type.md"
 # Claude Code refuses a background session's file writes in a repo's main checkout, so such a worker starts in a linked worktree. The seat run needs the main checkout by design.
 if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ]; then
-  gd=$(git -C "$cwd" rev-parse --path-format=absolute --git-dir 2>/dev/null) && gc=$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+  gd=$(git -C "$cwd" rev-parse --git-dir 2>/dev/null) && gc=$(git -C "$cwd" rev-parse --git-common-dir 2>/dev/null) \
+    && gd=$(cd "$cwd" && cd "$gd" && pwd -P) && gc=$(cd "$cwd" && cd "$gc" && pwd -P) \
     && [ "$gd" = "$gc" ] && { printf 'a worker of type %s writes repo files and %s is inside a main checkout or a bare repo, so start it in a linked worktree\n' "$type" "$cwd" >&2; finish 15 "INMAIN $cwd"; }
 fi
 # grep reads all of the help text, so claude never takes a SIGPIPE that pipefail would report.

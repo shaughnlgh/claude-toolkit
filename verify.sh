@@ -934,7 +934,13 @@ from urllib.parse import urlsplit
 ROOT=sys.argv[1]
 S=os.path.join(ROOT,"site")
 repo=json.load(open(os.path.join(ROOT,"plugins/toolkit/.claude-plugin/plugin.json")))["repository"].rstrip("/")
+# A repo is added here when the site links it.
+extra=[]
+def allowed(v,repos): return any(v==r or v.startswith(r+"/") for r in repos)
 bad=[]
+sample=[repo,"https://github.com/o/listed"]
+if not allowed("https://github.com/o/listed/pulls",sample): bad.append("self-check: a listed repo link fails")
+if allowed("https://github.com/o/listed-two",sample) or allowed("https://github.com/o/unlisted",sample): bad.append("self-check: an unlisted repo link passes")
 class Page(HTMLParser):
     def __init__(self,name):
         super().__init__(); self.name=name
@@ -946,8 +952,8 @@ class Page(HTMLParser):
             asset=k=="src" or tag=="link"
             if u.scheme or u.netloc:
                 if asset: bad.append(f"{self.name}: asset from another host {v}")
-                if u.netloc.lower() in ("github.com","www.github.com") and not (v==repo or v.startswith(repo+"/")):
-                    bad.append(f"{self.name}: github link outside the repository {v}")
+                if u.netloc.lower() in ("github.com","www.github.com") and not allowed(v,[repo]+extra):
+                    bad.append(f"{self.name}: github link outside the repository and the listed repos {v}")
             elif u.path:
                 t=os.path.normpath(os.path.join(S,u.path))
                 if not t.startswith(S+os.sep) or not os.path.isfile(t):
@@ -962,7 +968,7 @@ for h in sorted(glob.glob(os.path.join(ROOT,"plugins/toolkit/hooks/*.sh"))):
 print("BAD:"+("; ".join(bad) if bad else "NONE"))
 PY
 )"
-case "$site" in *"BAD:NONE"*) ok "site pages resolve their relative links, load nothing from another host, hold no script, link only into the repository on github.com, and index.html names every hook";; *) no "site -> ${site#*BAD:}";; esac
+case "$site" in *"BAD:NONE"*) ok "site pages resolve their relative links, load nothing from another host, hold no script, link only into the repository or a listed repo on github.com, and index.html names every hook";; *) no "site -> ${site#*BAD:}";; esac
 
 echo "== Docs coverage (every shipped component is documented) =="
 cov="$(python3 - "$P" "$ROOT" <<'PY'

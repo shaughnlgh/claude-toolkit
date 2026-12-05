@@ -212,14 +212,14 @@ Status lines and exit codes:
 | `STARTED <id> <name>` | 0 | the worker session started and is recorded |
 | `NOBG` | 12 | `claude --help` lists no `--bg`, so this Claude Code cannot start a worker session, or the session holds `TOOLKIT_LEAD_FLOWS=1` and is no lead |
 | `NOMODE` | 13 | no mode record newer than the task file, or an unknown mode |
-| `INMAIN <cwd>` | 15 | a `chain`, `execute` or `ship` worker was asked to start in a main checkout, with one line on stderr, and nothing started or recorded |
+| `INMAIN <cwd>` | 15 | a `chain`, `execute` or `ship` worker was asked to start in a main checkout, which the script detects by comparing the resolved git dir with the resolved common dir, so it needs no `--path-format` support in git, with one line on stderr, and nothing started or recorded |
 | `UNTRUSTED <main>` | 16 | `--check` found no `hasTrustDialogAccepted: true` for the repo's main checkout, or Claude Code refused the spawn with `Workspace not trusted`, so the user opens `claude` in that folder once and accepts its trust prompt, and a refused spawn started and recorded nothing |
 | `READY <main>` | 0 | `--check` only: `claude --bg` can start in that main checkout |
 | `UNRECORDED <name>` | 14 | the worker session started, but no 8-hex id was printed or the `workers` write failed, so the watch does not cover it, with one `error:` line on stderr |
 | none | 2 | error: a bad or missing argument, a missing `--model` or `--effort`, a `--worktree` option, `--seat` with a type other than `execute`, a note with no ceiling, `--plan -` for an execute, ship or chain worker session, an unfilled placeholder, a missing or bad `--cwd` with `--check`, or a missing `jq`, `scripts/lib/agents-list.sh`, `hooks/lib/session-scratchpad.sh` or `hooks/lib/vault-config.sh`, with one `error:` line on stderr |
 | none | 3 | failure: a missing template, three failed agents reads, no free name after `-9`, or a non-zero `claude --bg` exit other than a trust refusal, with its first line, with one `error:` line on stderr |
 
-Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (128 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh` (141 behavior cases against a stub `claude` first on the `PATH` that answers `--help`, the agents read and the spawn and records each spawn's argv, working directory and prompt; also run by `verify.sh`).
 
 ## worker-watch.sh
 
@@ -250,7 +250,7 @@ Events, one line each, in this order within one exit:
 - `IDLE <name> <id> <state>` when a worker session turns idle
 - `NOSTART <name> <id>` when a pending worker session passes `--start-grace`
 - `GONE <name> <id>` when a worker session disappears or stops mid-task. A worker session that was idle before it went gives no `GONE`.
-- `UNOWNED <count>: <name> (<id>), ...` when the set of live background sessions that no live session's `workers` file records, other than the lead, changes and is not empty
+- `UNOWNED <count>: <name> (<id>), ...` when the set of live background sessions that no live session's `workers` file records, other than the lead, changes and is not empty. Only sessions whose cwd equals the lead row's cwd or sits under it count, and the lead row is the one whose `sessionId` is `--self`. An interactive lead has no row in `claude agents`, so every unowned session counts.
 - `LIMIT <name> <id> <resetsAt> <sessionId>` once per limit line of a worker session, after its reset and the lead's have passed, with the full session id to resume, and `LIMIT self - <resetsAt> <sessionId>` once per limit line of the lead, first among the `LIMIT` lines of its round
 
 A round whose agents read fails is skipped. After `MAX_BAD_ROUNDS`, three failed reads in a row, `wait` exits 3 and leaves the state file unchanged, so one stalled call does not end the watch.
@@ -338,7 +338,7 @@ Waits on one MR or PR until a terminal condition and prints one status line to s
 Invoke:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>]
+bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested]
 ```
 
 - `remotePath` is `owner/repo` or `group/sub/repo`. The script URL-encodes the whole path once for the GitLab API. `glab` resolves the GitLab host from the git remote of the working directory, or uses its default host when run elsewhere, so run the script from the repo.
@@ -350,6 +350,7 @@ bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <p
 - `--bot` names a login whose review or note counts and can repeat. With one or more `--bot` logins, only those logins count, compared with any trailing `[bot]` removed from both sides, so `coderabbitai` matches `coderabbitai[bot]`. Without `--bot`, GitHub threads and review modes count an author whose `user.type` is `Bot`. GitLab threads mode requires `--bot`, because the GitLab notes API carries no bot flag on its basic user object. GitLab review mode without `--bot` counts the in-progress marker from any author and never reads `LANDED`, so the ship runner passes its `botAuthors` as `--bot` to review mode.
 - `--review-status` names an external commit status that a GitLab pipeline watch does not wait on, and can repeat. It applies to pipeline mode only, and GitHub pipeline mode accepts and ignores it.
 - `--pipeline` names a GitLab pipeline id that the pipeline watch reads in place of the MR's head pipeline. It applies to GitLab pipeline mode only and takes a number. A pipeline whose `sha` is not `--sha` reads as no pipeline.
+- `--requested` takes no value and applies to review mode only. It floors the settle window at ten minutes, so a wait for a review the run just requested does not end `QUIET` early. On GitHub, with `--bot <login>`, it lands on that login's review on the head or on its issue comment that names the head in prose, and without `--bot` only a review on the head lands.
 - Review mode is busy while a comment carries the marker `review in progress by coderabbit.ai`: on GitHub an issue comment by a bot, and on GitLab a non-system note, from a `--bot` login when any are given. Issue comments count only in review mode.
 
 | Exit | Line | Meaning |
@@ -370,7 +371,7 @@ The script never exits 1. Codes 0 and 10 to 16 are outcomes, and codes 2 and 3 a
 
 The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and the ship-flow conductor runs it as a background command with `--bound 180` to wait out a pending pipeline or review.
 
-Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (119 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (142 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
 
 ## override.sh
 

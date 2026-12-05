@@ -96,6 +96,8 @@
 <p>Under <code>ceiling: none</code> the report is a commit handoff: the three header lines, a line that begins <code>Suggested commit</code>, and a paste-ready block that names each path. Under <code>ceiling: mr</code> the run stops once the pull request is open, its pipeline watched and its bot threads handled. Raise the note's ceiling to <code>merge</code> and ask again to merge it.</p>
 <p>Under <code>thread_mode: manual</code> an open bot thread stops a <code>merge</code> run at mr, so you settle the thread and ask again.</p>
 <p>Under <code>draft_mr</code> the pull request or merge request opens as a draft. The runner marks it ready once the pipeline is green, watches the pipeline again if that changed it, and adds the reviewer named by the repo's <code>MR reviewer:</code> line after the bot threads are settled.</p>
+<p>When the repo's <code>CLAUDE.md</code> carries <code>MR review comment:</code> and <code>MR review bot:</code> lines, the runner posts that comment once on a GitHub pull request and waits for that bot's review. A comment line with no valid bot line stops the run at mr.</p>
+<p>When the repo holds a single-file pull request template, the pull request body fills its sections.</p>
 <p>When the execute flow deferred a Validation Step to the seat, the run stops at mr until the seat run passes on the commit it would merge.</p>
 </section>
 

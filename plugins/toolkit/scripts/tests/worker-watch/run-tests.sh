@@ -44,11 +44,11 @@ case_() {
 }
 worker() { printf '%s\tworker-execute-%s\texecute\tp-%s\t%s\n' "$1" "$1" "$1" "${2:-$(date +%s)}" >> "$SP/workers"; }
 stored() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "${3:-$(date +%s)}" "${4:-0}" >> "$ST"; }
-# $1 id, $2 status, $3 state, $4 waitingFor or "", $5 pid or null, $6 kind, $7 sessionId
+# $1 id, $2 status, $3 state, $4 waitingFor or "", $5 pid or null, $6 kind, $7 sessionId, $8 cwd or ""
 row() {
-  jq -cn --arg id "$1" --arg st "$2" --arg s "$3" --arg w "${4:-}" --arg p "${5:-4242}" --arg k "${6:-background}" --arg sid "${7:-sess-$1}" \
+  jq -cn --arg id "$1" --arg st "$2" --arg s "$3" --arg w "${4:-}" --arg p "${5:-4242}" --arg k "${6:-background}" --arg sid "${7:-sess-$1}" --arg cwd "${8:-}" \
     '{id: $id, name: ("worker-execute-" + $id), sessionId: $sid, kind: $k, pid: (if $p == "null" then null else ($p | tonumber) end),
-      status: $st, state: $s, waitingFor: (if $w == "" then null else $w end)}'
+      status: $st, state: $s, waitingFor: (if $w == "" then null else $w end)} + (if $cwd == "" then {} else {cwd: $cwd} end)'
 }
 agents() { local IFS=,; printf '[%s]\n' "$*" > "${AGF:-$CASE/agents}"; }
 run() { OUT="$(bash "$WATCH" "$@" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"; }
@@ -157,6 +157,14 @@ agents "$(BUSY "$A")" "$(BUSY "$C")" "$(row f6f6f6f6 busy working '' 77 backgrou
 grep -qxF "unowned"$'\t'"$C" "$ST" && ok "the state file stores the unowned ids" || no "unowned state: $(cat "$ST")"
 watch
 { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "an unchanged unowned set does not repeat" || no "unowned repeat (rc=$RC): $OUT"
+
+case_; worker "$A"; stored "$A" busy
+agents "$(BUSY "$A")" "$(row f6f6f6f6 busy working '' 77 background "$SELF" /repo/lead)" "$(row "$C" busy working '' 4242 background '' /repo/other)" "$(row "$D" busy working '' 4242 background '' /repo/lead-sibling)"; watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "an unowned session whose cwd is outside the lead's repo gives no UNOWNED" || no "unowned outside (rc=$RC): $OUT"
+
+case_; worker "$A"; stored "$A" busy
+agents "$(BUSY "$A")" "$(row f6f6f6f6 busy working '' 77 background "$SELF" /repo/lead/)" "$(row "$C" busy working '' 4242 background '' /repo/lead/.claude/worktrees/x)" "$(row "$D" busy working '' 4242 background '' /repo/other)"; watch
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "UNOWNED 1: worker-execute-$C ($C)" ]; } && ok "an unowned session whose cwd is under the lead's repo still gives UNOWNED" || no "unowned inside (rc=$RC): $OUT"
 
 case_; mkdir "$SP/worker-watch.lock"; echo 1 > "$SP/worker-watch.lock/pid"; watch
 { [ "$RC" -eq 12 ] && [ "$OUT" = RUNNING ] && [ -e "$SP/worker-watch.lock/pid" ]; } && ok "a live lock gives RUNNING exit 12 and stays" || no "live lock (rc=$RC): $OUT"

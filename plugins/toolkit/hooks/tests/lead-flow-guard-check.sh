@@ -139,8 +139,61 @@ run_lead_flow_guard_checks() {
 
   src="$(printf "export const meta = {\n  name: 'execute-runner',\n}")"
   out="$(_lfg_hook "$lead" "" "" "" "$src")"
-  ok=0; [[ "$out" == *'--type execute'* ]] && ok=1
+  ok=0; [[ "$out" == *'--type execute'* ]] && _lfg_denied "$out" && ok=1
   _lfg_report "a lead launching execute-runner by multi-line inline script text is denied" "$ok"
+
+  src="$(printf "export const meta = {\r\n  name: 'plan-builder' }")"
+  out="$(_lfg_hook "$lead" "" "" "" "$src")"
+  ok=0; [[ "$out" == *'--type plan'* ]] && _lfg_denied "$out" && ok=1
+  _lfg_report "a lead launching plan-builder by CRLF inline script text is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { 'name': 'plan-builder', description: 'x' }")"
+  ok=0; [[ "$out" == *'--type plan'* ]] && _lfg_denied "$out" && ok=1
+  _lfg_report "a lead launching plan-builder with a single-quoted name key is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" 'export const meta = { "name": "plan-builder" }')"
+  ok=0; [[ "$out" == *'--type plan'* ]] && _lfg_denied "$out" && ok=1
+  _lfg_report "a lead launching plan-builder with a double-quoted name key is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { description: 'x', name: 'execute-runner' }")"
+  ok=0; [[ "$out" == *'--type execute'* ]] && _lfg_denied "$out" && ok=1
+  _lfg_report "a lead launching execute-runner with name as a later meta key is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { filename: 'plan-builder' }")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "a key that only ends in name does not name the flow and passes" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { rename: 'plan-builder' }")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "a key that only starts with a prefix before name does not name the flow and passes" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { filename: 'x.md', name: 'plan-builder' }")"
+  ok=0; _lfg_denied "$out" && ok=1
+  _lfg_report "a name key after a key that ends in name is read and denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner', description: 'see, name: \"plan-builder\"' }")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "name: inside a quoted value does not override the real name and passes" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { description: 'see, name: \"ship-runner\"', name: 'execute-runner' }")"
+  ok=0; _lfg_denied "$out" && ok=1
+  _lfg_report "name: inside a quoted value before the real name is skipped and the real name is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'plan-builder', phases: [{ title: 'a', name: 'step' }] }")"
+  ok=0; _lfg_denied "$out" && ok=1
+  _lfg_report "a nested name after the real name does not override it and a plan-builder launch is denied" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner', phases: [{ title: 'a', name: 'plan-builder' }] }")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "a nested plan-builder name after another real name passes" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { phases: [{ title: 'a', name: 'plan-builder' }], name: 'ship-runner' }")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "a nested plan-builder name before another real name passes" "$ok"
+
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { phases: [{ title: 'a' }], name: 'plan-builder' }")"
+  ok=0; _lfg_denied "$out" && ok=1
+  _lfg_report "a real name after a nested object is read and denied" "$ok"
 
   out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner' }")"
   ok=0; [[ -z "$out" ]] && ok=1

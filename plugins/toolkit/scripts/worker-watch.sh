@@ -158,7 +158,10 @@ def needs($n; $w; $i): ev(if $n == "permission" then 0 else 1 end; $i; "NEEDS \(
       | .state[$w.id].sig as $k
       | (if $k == "gone" or ($k != null and ($k | startswith("idle:")) and $k == $n) then . else .open = true end)
       | if .held | has($w.id) then (if .held[$w.id] == $n then .open = true else del(.held[$w.id]) end) else . end)
+# An unowned session counts only at or under the cwd of the lead row, or anywhere when that row has no cwd.
+| ([$rows[] | objects | select(.sessionId == $me) | .cwd | strings | select(length > 0)] | first) as $lc
 | ($rows | map(objects | select(.kind == "background" and .pid != null and .sessionId != $me
+    and ($lc == null or (.cwd | strings | . == $lc or startswith(($lc | rtrimstr("/")) + "/")))
     and ($lst[(.id // "") | tostring] | not))) | sort_by(.id | tostring)) as $u
 | ($u | map(.id | clean) | join(",")) as $uids
 | if $uids != stored_unowned and ($u | length) > 0
