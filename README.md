@@ -36,9 +36,11 @@ The toolkit shells out to a few CLIs rather than holding any credentials of its 
 ## Install
 
 ```
-claude plugin marketplace add https://github.com/shaughnlgh/claude-toolkit.git
+claude plugin marketplace add https://github.com/shaughnlgh/claude-toolkit.git --sparse .claude-plugin plugins
 claude plugin install toolkit@shaughn-toolkit
 ```
+
+The `--sparse` option gives a plugin-only clone, without the `site/` directory.
 
 If the install reports `Plugin "toolkit" not found in marketplace "shaughn-toolkit"`, the `marketplace add` failed and there is nothing local to install from. Fix the error the add printed, re-run it, or run `claude plugin marketplace update shaughn-toolkit` if the marketplace half-exists, then install.
 

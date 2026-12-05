@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>]\n' "$1" >&2
+  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested]\n' "$1" >&2
   exit 2
 }
 # Minutes by default, seconds with a trailing s.
@@ -19,8 +19,9 @@ command -v jq >/dev/null 2>&1 || { echo "watch-mr: jq not found on PATH" >&2; ex
 [ $# -ge 4 ] || usage "missing arguments"
 host=$1 path=$2 num=$3 mode=$4
 shift 4
-sha="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe=""
+sha="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe="" requested=""
 while [ $# -gt 0 ]; do
+  if [ "$1" = --requested ]; then requested=1; shift; continue; fi
   [ $# -ge 2 ] || usage "missing value for $1"
   case $1 in
     --sha) sha=$2 ;;
@@ -39,6 +40,7 @@ done
 case $host in github | gitlab) ;; *) usage "unknown host: $host" ;; esac
 case $mode in pipeline | threads | review) ;; *) usage "unknown mode: $mode" ;; esac
 [ -n "$sha" ] || usage "missing --sha"
+[ -z "$requested" ] || [ "$mode" = review ] || usage "--requested applies to review mode only"
 [ -z "$none" ] || [ "$mode" = pipeline ] || usage "--none applies to pipeline mode only"
 [ "$reviews" = '[]' ] || [ "$mode" = pipeline ] || usage "--review-status applies to pipeline mode only"
 [ -z "$pipe" ] || { [ "$host$mode" = gitlabpipeline ] && [[ $pipe =~ ^[0-9]+$ ]]; } || usage "--pipeline applies to gitlab pipeline mode and takes a number"
@@ -52,6 +54,8 @@ interval=$((10#$interval)); [ "$interval" -ge 1 ] || interval=1
 to_secs bound_s "$bound"
 to_secs stuck_s "$stuck"
 to_secs settle_s "$settle"
+# A review someone asked for outlasts a bot that answers in minutes, so it never ends QUIET before this floor.
+[ -z "$requested" ] || [ "$settle_s" -ge 600 ] || settle_s=600
 none_s=""
 [ -z "$none" ] || to_secs none_s "$none"
 enc=$(jq -rn --arg p "$path" '$p | @uri')
@@ -63,12 +67,14 @@ TS='def ts: capture("^(?<d>.{19})(?<f>\\.[0-9]+)?(Z|(?<sg>[+-])(?<h>[0-9]{2}):?(
   | (.d + "Z" | fromdateiso8601) + ("0" + (.f // "") | tonumber)
     - (if .sg then (if .sg == "-" then -1 else 1 end) * ((.h | tonumber) * 3600 + (.m | tonumber) * 60) else 0 end);
 def nb: sub("\\[bot\\]$"; "");
-def isbot: if ($bots | length) > 0 then ((.username // .login) | nb) as $l | any($bots[]; nb == $l) else (.bot == true) or (.type == "Bot") end;
+def isbot: if ($bots | length) > 0 then ((.username // .login) | nb) as $l | (.username != null or .type == "Bot") and any($bots[]; nb == $l) else (.bot == true) or (.type == "Bot") end;
 # A Copilot refusal opens the body, so only its first 1000 characters are read; a CodeRabbit rate-limit note is keyed on its marker.
 def refusal: (.body // "") as $b | first(
   ($b | .[0:1000] | gsub("\\s+"; " ") | capture("^ ?(?<t>Copilot [^.]{0,40}(was unable to review|wasn.t able to review any files in) this pull request[^.]*\\.?)"; "i").t),
   ($b | select(contains("rate limited by coderabbit.ai")) | capture("(?<t>[^.>]*has exceeded the limit for the number of commits or files that can be reviewed[^.]*[.])").t | ltrimstr(" ")));
-def refused: [refusal] | length > 0;'
+def refused: [refusal] | length > 0;
+def receipt: ascii_downcase | gsub("<!--[\\s\\S]*?-->"; "") | sub("<!--[\\s\\S]*$"; "") | split("\n") | map(select(test("\\|") | not)) | join("\n")
+  | [scan("(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])")] | any(.[]; . as $h | $s | startswith($h));'
 
 # Paginated output may arrive as several concatenated arrays, so slurp and merge.
 get() {
@@ -196,6 +202,13 @@ gl_landed() {
   unrev=$(q 'first(.[] | select(refused) | "\(.author.username) \(refusal)") // empty' "$gl_notes") || return 1
 }
 
+# Runs only under --bot, so no unlisted Bot lands. Lands the first listed-bot comment that names the head in prose, because a status comment keeps the sha in a hidden marker and a table row. $1 is the comments JSON.
+gh_named() {
+  local who
+  who=$(q 'first(.[] | select((.user | isbot) and (.body // "" | receipt)) | .user.login) // empty' "$1") || return 1
+  [ -z "$who" ] || finish 0 "LANDED $sha $who"
+}
+
 # Lands the first bot review on the head that is not a refusal, else keeps the first refusal there in unrev. $1 is the reviews JSON.
 gh_landed() {
   local who
@@ -235,13 +248,15 @@ quiet_check() {
 
 github_review() {
   github_head || return 1
-  local busy
+  local busy comments
   get gh api "repos/$path/issues/$num/comments" --paginate || return 1
-  busy=$(q 'any(.[]; (.user | isbot) and ((.body // "") | contains($mark)))' "$out") || return 1
+  comments=$out
+  busy=$(q 'any(.[]; (.user | isbot) and ((.body // "") | contains($mark)))' "$comments") || return 1
   unrev=""
   if [ "$busy" = false ]; then
     get gh api "repos/$path/pulls/$num/reviews" --paginate || return 1
     gh_landed "$out" || return 1
+    if [ -n "$requested" ] && [ "$bots" != '[]' ]; then gh_named "$comments" || return 1; fi
   fi
   quiet_check "$busy"
 }

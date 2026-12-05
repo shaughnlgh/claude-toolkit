@@ -35,6 +35,7 @@ The seat is a repo's main checkout, the directory whose `.git` is a directory. `
 - The script resolves the `--worktree` path with `cd` and `pwd -P` after it resolves the main checkout, and a path that does not resolve exits 2 with `not a directory`.
 - The session loop collects the `live:` lines after the `kill -0` liveness test and before the `--self` skip, so `--live` lists the caller too. It collects occupants after that skip and before the holder test. `inside()` tests only the resolved worktree directory, so a session whose `cwd` is the main checkout is a holder and never an occupant, unless `--worktree` names the main checkout itself.
 - The `occupant:` lines print after the `holder:` lines, and the `live:` lines after them, with the same tab-separated fields. The exit code still reflects holders only: 0 free, 10 held, 2 error. An occupant never changes it, so a caller must read the `occupant:` lines, not the exit code.
+- On Claude Code 2.1.332, a `claude agents --json --all` row carries `cwd`, `id`, `kind`, `name`, `pid`, `sessionId`, `startedAt`, `state` and `status`. A row that is not running has no `pid` key. An interactive session, one not started with `--bg`, has no row at all, so a caller that looks up its own row by `sessionId` gets none when it runs in an interactive session. `worker-watch.sh` scopes its `UNOWNED` event by the `cwd` of the caller's own row, and it counts every unowned session when that row is missing.
 
 ## The main: line
 

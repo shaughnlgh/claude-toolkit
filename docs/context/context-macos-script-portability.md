@@ -4,7 +4,7 @@ summary: Constraints that the macOS system Python and a piped stdin put on the t
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-10-28
+last_reviewed: 2026-12-05
 source_refs:
   - plugins/toolkit/scripts/topic-recall.py
   - plugins/toolkit/hooks/session-start.sh
@@ -12,6 +12,7 @@ source_refs:
   - plugins/toolkit/scripts/seat-check.sh
   - plugins/toolkit/scripts/lib/agents-list.sh
   - plugins/toolkit/scripts/worker-remove.sh
+  - plugins/toolkit/hooks/lead-flow-guard.sh
 ---
 <!-- managed-by: toolkit -->
 
@@ -39,6 +40,10 @@ The toolkit's Python scripts run under whatever `python3` the PATH resolves firs
 ## awk comparisons
 
 - awk compares a field and a variable as numbers when both look numeric, so `$1 == id` is true for `00000001` and `1e000000`, which both read as 1. An 8-character hex id can look numeric, including in exponent shapes such as `1e000000`. A script that matches ids must force a string comparison with `$1 "" == id ""`, and a not-equal test needs the same form. `worker-remove.sh` uses this form for its `workers` record check and its line drop.
+
+## awk parsing
+
+- An awk parser that counts only a space and a tab as whitespace misses a block with CRLF line endings, because the carriage return stays in each record. `lead-flow-guard.sh` reads a workflow script's `meta` block with an awk parser whose whitespace test is `[ \t\r\n]`. A parser that uses a regex for whitespace uses the POSIX `[[:space:]]` class.
 
 ## Related docs
 

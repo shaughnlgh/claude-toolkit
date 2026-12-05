@@ -14,15 +14,56 @@ INPUT=$(cat 2>/dev/null); [ -n "$INPUT" ] || exit 0
 T=$(printf '%s' "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null)
 case "$T" in */subagents/*) exit 0 ;; esac
 # The flow is named by the script's meta name: inline tool_input.script, else the file at scriptPath, else a case-insensitive basename or name.
-META_RE="meta[[:space:]]*=[[:space:]]*\{[[:space:]]*name:[[:space:]]*['\"]([^'\"]+)['\"]"
+# Prints the string value of the first top-level name key of the meta object, quoted or bare; depth and string state keep a nested or quoted name out.
+META_AWK='
+function str(q,   j, c, v) {
+  v = ""
+  for (j = i + 1; j <= n; j++) {
+    c = substr(s, j, 1)
+    if (c == "\\") { j++; v = v substr(s, j, 1); continue }
+    if (c == q) break
+    v = v c
+  }
+  i = j + 1
+  return v
+}
+function ws() { while (i <= n && substr(s, i, 1) ~ /[ \t\r\n]/) i++ }
+{ s = s $0 " " }
+END {
+  if (!match(s, /meta[ \t\r\n]*=[ \t\r\n]*\{/)) exit
+  i = RSTART + RLENGTH; n = length(s); d = 1; key = 1
+  while (i <= n && d > 0) {
+    c = substr(s, i, 1)
+    if (key && c ~ /[ \t\r\n]/) { i++; continue }
+    if (key && d == 1 && (c ~ /[A-Za-z0-9_$]/ || c == "\047" || c == "\"")) {
+      if (c ~ /[A-Za-z0-9_$]/) { k = ""; while (i <= n && substr(s, i, 1) ~ /[A-Za-z0-9_$]/) { k = k substr(s, i, 1); i++ } }
+      else k = str(c)
+      key = 0
+      if (k == "name") {
+        ws(); if (substr(s, i, 1) != ":") exit
+        i++; ws(); c = substr(s, i, 1)
+        if (c == "\047" || c == "\"") print str(c)
+        exit
+      }
+      continue
+    }
+    key = 0
+    if (c == "\047" || c == "\"" || c == "`") { str(c); continue }
+    if (c ~ /[{[(]/) d++
+    else if (c ~ /[})\]]/) d--
+    else if (c == "," && d == 1) key = 1
+    i++
+  }
+}'
 SRC=$(printf '%s' "$INPUT" | jq -r '.tool_input.script // empty' 2>/dev/null)
 if [ -z "$SRC" ]; then
   SP=$(printf '%s' "$INPUT" | jq -r '.tool_input.scriptPath // empty' 2>/dev/null)
   [ -n "$SP" ] && [ -r "$SP" ] && SRC=$(head -c 4000 "$SP" 2>/dev/null)
 fi
 W=""
-if [[ "$SRC" =~ $META_RE ]]; then
-  CAND=$(printf '%s' "${BASH_REMATCH[1]}" | tr '[:upper:]' '[:lower:]')
+MNAME=$(printf '%s' "$SRC" | awk "$META_AWK" 2>/dev/null)
+if [ -n "$MNAME" ]; then
+  CAND=$(printf '%s' "$MNAME" | tr '[:upper:]' '[:lower:]')
 else
   CAND=$(printf '%s' "$INPUT" | jq -r '[.tool_input.scriptPath // "", .tool_input.name // ""] | map(split("/") | last // "" | ascii_downcase | rtrimstr(".js"))[]' 2>/dev/null)
 fi

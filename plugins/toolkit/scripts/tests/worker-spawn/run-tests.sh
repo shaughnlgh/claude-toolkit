@@ -302,6 +302,15 @@ for ty in chain ship; do
 done
 case_; run "${BASE[@]}" --seat --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GMAIN" ]; } && ok "an execute worker started with --seat starts in a main checkout, because the seat run needs it by design" || no "--seat in main (rc=$RC): $OUT $ERR"
+# A git before 2.31 has no --path-format, and the refusal must still hold there.
+REALGIT=$(command -v git); mkdir -p "$T/oldgit"
+printf '#!/bin/sh\ncase " $* " in *--path-format*) echo "fatal: unknown option --path-format" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$T/oldgit/git"; chmod +x "$T/oldgit/git"
+case_; PATH="$T/oldgit:$PATH" run "${BASE[@]}" --cwd "$GMAIN"
+{ [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ]; } && ok "an execute worker in a main checkout gives INMAIN with a git that lacks --path-format" || no "old git main (rc=$RC): $OUT $ERR"
+case_; PATH="$T/oldgit:$PATH" run "${BASE[@]}" --cwd "$GMAIN/sub/dir"
+{ [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN/sub/dir" ]; } && ok "an execute worker in a main checkout subdirectory gives INMAIN with a git that lacks --path-format" || no "old git main subdir (rc=$RC): $OUT $ERR"
+case_; PATH="$T/oldgit:$PATH" run "${BASE[@]}" --cwd "$GWT"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$GWT" ]; } && ok "an execute worker in a linked worktree starts with a git that lacks --path-format" || no "old git worktree (rc=$RC): $OUT $ERR"
 # The refusal reads git, so a PATH with no git must stop the script, never skip the check.
 mkdir -p "$T/nogit"; for c in basename dirname wc grep cat sed date jq claude awk head tr; do ln -sf "$(command -v "$c")" "$T/nogit/$c"; done
 case_; OUT="$(PATH="$T/nogit" /bin/bash "$SPAWN" "${BASE[@]}" --type chain --cwd "$GMAIN" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
@@ -351,8 +360,7 @@ case_; trust "$SUPER/mod" true; run --check --cwd "$SUPER/mod"
 [[ $OUT == "READY $SUPER/mod" ]] && ok "--check on a submodule reads the submodule checkout's own record" || no "check submodule (rc=$RC): $OUT $ERR"
 case_; trust "$SEPD/work" true; run --check --cwd "$SEPD/work"
 [[ $OUT == "READY $SEPD/work" ]] && ok "--check on a repo with a separate git dir reads its checkout's record" || no "check separate git dir (rc=$RC): $OUT $ERR"
-REALGIT=$(command -v git); mkdir -p "$T/oldgit" "$TMAIN/sub"
-printf '#!/bin/sh\ncase " $* " in *--path-format*) echo "fatal: unknown option --path-format" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$T/oldgit/git"; chmod +x "$T/oldgit/git"
+mkdir -p "$TMAIN/sub"
 case_; trust "$TMAIN" true; PATH="$T/oldgit:$PATH" run --check --cwd "$TMAIN/sub"
 [[ $OUT == "READY $TMAIN" ]] && ok "--check from a main checkout subfolder resolves the root with a git that lacks --path-format" || no "check old git subfolder (rc=$RC): $OUT $ERR"
 case_; trust "$TMAIN" true; PATH="$T/oldgit:$PATH" run --check --cwd "$TWT"
