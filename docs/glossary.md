@@ -9,7 +9,15 @@ The branch a repo's work starts from and its MR targets, named by the repo's `Ba
 
 ### Brief
 
-The verbatim planning input: the user's words plus any ticket content, captured exactly and never paraphrased. Every piece of new work enters the planning workflow as a brief, whatever its source.
+The verbatim planning input: the user's words plus any ticket content, captured exactly and never paraphrased. Every piece of new work enters the planning workflow as a brief, whatever its source. Crawl stores it as a [brief note](#brief-note).
+
+### Brief note
+
+The note crawl creates first, before any plan exists, in a directory named for the brief. It holds the user's words verbatim at the top and the lead's notes below them, and its frontmatter `status` is `open` or `closed`. See [ADR 0027](decisions/0027-brief-note-is-the-leads-desk.md).
+
+### Build worker
+
+The worker session `worker-build-<key>` that runs straight to execute in a worktree the lead made. A `chain` type in an older record reads as `build`.
 
 ### Ceiling
 
@@ -17,7 +25,7 @@ The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the sta
 
 ### Closing step
 
-The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan it runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
+The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
 
 ### Draft MR
 
@@ -39,9 +47,25 @@ The grill the crawl runs on the wayfinder route, before the work is split into c
 
 A skill whose name ends in `-guide`, the manual a session follows by hand. `plan-guide` holds the plan note contract: artifact locations, naming, frontmatter and sections, the planning steps, the status lifecycle, session recording, and session closure. `execution-guide` holds the execution steps, the progress report format, the Doc Update Pass, and the runtime-evidence debugging method. The flows run the same work for you, and `plan-flow` and `execute-flow` read these guides where they need the contract.
 
+### Investigate
+
+The route for a brief whose outcome is a finding and not a change, run by an `investigate` worker that changes no repo file and reports the finding to the lead.
+
+### Lead chores
+
+The work a lead does itself. It talks to the user, crawls, decides, starts, steers and removes workers, keeps the brief note, passes the user's typed word on to the worker that performs a refused git step, and decides when the closing step runs. It runs no flow. Its only git commands are the `git worktree add` that [ADR 0022](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md) gives the lead, run through its implementer subagent, and the read-only `git ls-remote` and `git rev-parse` reads the closing step needs. It runs no other git command. Everything else is work, and a worker does it. See [ADR 0025](decisions/0025-lead-directs-and-never-does-the-work.md).
+
 ### Lead session
 
-The session the user starts that can start worker sessions, because its `claude --help` lists `--bg`, and whose transcript does not open as a worker. It owns the worker sessions it spawns, is the gate between their phases, and never runs the plan flow or the execute flow itself. A session that cannot start worker sessions, or that holds `TOOLKIT_LEAD_FLOWS=1`, is not a lead. It may carry the optional `lead-<name>` name that crawl suggests, with a name for the whole job.
+The session the user starts that can start worker sessions, because its `claude --help` lists `--bg`, and whose transcript does not open as a worker. It owns the worker sessions it spawns, is the gate between their phases, and runs no flow itself and does only its chores. A session that cannot start worker sessions, or that holds `TOOLKIT_LEAD_FLOWS=1`, is not a lead. It may carry the optional `lead-<name>` name that crawl suggests, with a name for the whole job.
+
+### Lead's desk
+
+All brief notes of a project whose `status` is open.
+
+### Lead's notes
+
+The `## Lead's notes` section of a brief note, below the user's words, with the items, the decisions made on the user's behalf, and what waits on the user. The lead never edits the user's sections above it.
 
 ### Model ceiling
 
@@ -73,7 +97,7 @@ A `Reviewed by user: <sha>` plan note line naming a commit the user read, which 
 
 ### Seat queue
 
-The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. When that session is the waiting run's own lead and the only live session with the lead's name, the run starts no watcher and stops at once with `LEAD`, and tells the lead to move into its own worktree and message the worker again. Otherwise the run waits for it as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
+The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. The waiting run's own lead holds no seat and never blocks it. The run waits for any other such session as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
 
 ### Seat run
 
@@ -81,7 +105,15 @@ Section 11 of the `execute-flow` skill. It runs the Validation Steps that a work
 
 ### Seat worker
 
-The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat` and `--cwd` in the main checkout to run the seat run while the lead sits in its own detached worktree. It starts after the ship flow's commit and before its push, and it writes no repo file. `worker-spawn.sh` refuses it with `LEADSEAT` while the lead sits in the main checkout. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0024](decisions/0024-seat-run-before-push.md).
+The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat` and `--cwd` in the main checkout to run the seat run. It starts after the ship flow's commit and before its push, and it writes no repo file. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0024](decisions/0024-seat-run-before-push.md).
+
+### Standing grant
+
+The user's own words, recorded in a brief note's Lead's notes, that let the lead approve the plans and merge the PRs of a named set of items. It ends when those items close or on his word, and it never covers a release, anything destructive, a ticket filing or an edit of his own files.
+
+### Straight to execute
+
+The route that builds with no plan note, run by a build worker in a worktree the lead made. Its note records `route: execute`, and an older note that records `direct-chain` or `direct-drive` reads the same.
 
 ### Thread mode
 

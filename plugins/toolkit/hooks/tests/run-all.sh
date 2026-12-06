@@ -215,6 +215,12 @@ declare -F run_lead_flow_guard_checks >/dev/null || { echo "FATAL: run_lead_flow
 echo "== lead-flow-guard (non-fixture) =="
 run_lead_flow_guard_checks
 
+# Checks that need stub claude, gh and glab on PATH, scratch git repos and temp transcripts, which JSON fixtures cannot express.
+source "$ROOT/tests/merge-guard-check.sh" || { echo "FATAL: cannot source merge-guard-check.sh" >&2; exit 2; }
+declare -F run_merge_guard_checks >/dev/null || { echo "FATAL: run_merge_guard_checks not defined" >&2; exit 2; }
+echo "== merge-guard (non-fixture) =="
+run_merge_guard_checks
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then

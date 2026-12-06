@@ -1,7 +1,7 @@
 #!/bin/bash
 # PreToolUse hook (Workflow): lead flow guard. A lead session, one whose claude lists --bg and whose
 # transcript does not open as a worker (transcript_is_worker in lib/session-scratchpad.sh), never runs the
-# plan-builder or execute-runner workflow itself: the guard refuses the launch and the refusal reason names
+# plan-builder, execute-runner or ship-runner workflow itself: the guard refuses the launch and the refusal reason names
 # the worker spawn command. Subagents (agent_id or a */subagents/* transcript) and workers pass untouched.
 # TOOLKIT_LEAD_FLOWS=1 is the override, set outside the conversation: by the user's shell, or by a launcher
 # for the one session it starts to run one flow. Fails open without jq, because a session without jq cannot
@@ -68,14 +68,14 @@ else
   CAND=$(printf '%s' "$INPUT" | jq -r '[.tool_input.scriptPath // "", .tool_input.name // ""] | map(split("/") | last // "" | ascii_downcase | rtrimstr(".js"))[]' 2>/dev/null)
 fi
 for c in $CAND; do
-  case "${c#toolkit:}" in plan-builder|execute-runner) W="${c#toolkit:}"; break ;; esac
+  case "${c#toolkit:}" in plan-builder|execute-runner|ship-runner) W="${c#toolkit:}"; break ;; esac
 done
 [ -n "$W" ] || exit 0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/session-scratchpad.sh"
 transcript_is_worker "$T" && exit 0
 claude --help 2>/dev/null | grep -e '--bg' >/dev/null || exit 0
 
-case "$W" in plan-builder) TYPE=plan ;; *) TYPE=execute ;; esac
+case "$W" in plan-builder) TYPE=plan ;; ship-runner) TYPE=ship ;; *) TYPE=execute ;; esac
 R=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-jq -n --arg w "$W" --arg type "$TYPE" --arg r "$R" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:("Lead flow guard: this lead session tried to launch " + $w + ". A lead never runs the plan flow or the execute flow itself, whatever the user typed, and after this refusal it neither plans nor builds by hand. Start the worker instead: offer it in the worker form of crawl'"'"'s plan flow offer or plan-guide § After approval, and on the user'"'"'s typed yes run bash '"'"'" + $r + "/scripts/worker-spawn.sh'"'"' --type " + $type + " with the other arguments that form gives. When a worker cannot start, say why in one line, ask the user to fix that cause, and offer start the worker again. Only the user can lift this guard, with TOOLKIT_LEAD_FLOWS=1 set outside the conversation (orchestration.md, Gate).")}}'
+jq -n --arg w "$W" --arg type "$TYPE" --arg r "$R" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:("Lead flow guard: this lead session tried to launch " + $w + ". A lead never runs the plan flow, the execute flow or the ship flow itself, whatever the user typed, and after this refusal it neither plans, builds nor ships by hand. Start the worker instead: offer it in the worker form of crawl'"'"'s plan flow offer, plan-guide § After approval or ship-flow, and on the user'"'"'s typed yes run bash '"'"'" + $r + "/scripts/worker-spawn.sh'"'"' --type " + $type + " with the other arguments that form gives. When a worker cannot start, say why in one line, ask the user to fix that cause, and offer start the worker again. Only the user can lift this guard, with TOOLKIT_LEAD_FLOWS=1 set outside the conversation (orchestration.md, Gate).")}}'
 exit 0

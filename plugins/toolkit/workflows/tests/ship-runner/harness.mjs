@@ -92,6 +92,7 @@ const DEFAULTS = {
   'pipeline:watch:ready': watchOf('green', C),
   'mr:reviewer': { added: true, ...ok },
   'review:request': { active: false, posted: true, ...ok },
+  'review:landed': { landed: true, ...ok },
   'merge:paths': { fixPaths: [D, E, G2, G3].map((sha) => ({ sha, paths: ['src/a.js'] })), ...ok },
   'merge:mr': { state: 'MERGED', mergedSha: M, kind: 'merge', ...ok },
   'release:tag': { tagged: true, pushed: true, ...ok },
@@ -135,8 +136,8 @@ const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, 
 const GL = { 'mr:create': { url: MR_URL, number: 7, reviewDecision: '', ...ok }, ...glMerge('merge') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
-const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
+const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'review:landed': V, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
+const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'review:landed': 'Merge', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
 const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'reviewRequest', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'releaseEntry', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
@@ -2375,6 +2376,93 @@ const cases = [
     const requested = await run({ 'threads:settle': settleOf('busy') }, REQUEST)
     const plain = await run({ 'threads:settle': settleOf('busy') })
     return same([requested.result.blocked, plain.result.blocked], [[`A requested review of ${PR_URL} was still pending for ${C} at the watch bound.`], [`A bot review of ${PR_URL} was still in progress for ${C} at the watch bound.`]])
+  }],
+  ['a requested wait that reads QUIET with no review on the head runs no merge and names the reviewBot and the merge command', async () => {
+    const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [`The merge was refused because the review requested from ${REVIEW_BOT} has not landed on ${PR_URL}, and the merge command is ${MERGE_CMD(C)}.`] })
+  }],
+  ['the same QUIET at ceiling mr with mergeCheck gives a mergeRefusal that names the reviewBot', async () => {
+    const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, { ...REQUEST, ceiling: 'mr', mergeCheck: true })
+    return same({ ready: result.mergeReady, refusal: result.mergeRefusal, merge: 'merge:mr' in prompts }, { ready: false, refusal: `The merge would be refused because the review requested from ${REVIEW_BOT} has not landed on ${PR_URL}.`, merge: false })
+  }],
+  ['a requested wait that exits LANDED from the reviewBot merges and runs no review:landed read', async () => {
+    const { result, prompts } = await run({ 'threads:settle': settleOf('landed', REVIEW_BOT) }, REQUEST)
+    const bare = await run({ 'threads:settle': settleOf('landed', 'chatgpt-codex-connector') }, REQUEST)
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts, bare: [bare.result.blocked, 'review:landed' in bare.prompts] }, { merged: M, blocked: [], read: false, bare: [[], false] })
+  }],
+  ['a QUIET wait followed by a review:landed read of true still merges', async () => {
+    const { result, prompts } = await run({}, REQUEST)
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: true })
+  }],
+  ['a LANDED from another account does not satisfy the requested review', async () => {
+    const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'coderabbitai'), 'review:landed': { landed: false, ...ok } }, REQUEST)
+    return same({ read: 'review:landed' in prompts, merge: 'merge:mr' in prompts, blocked: result.blocked.length }, { read: true, merge: false, blocked: 1 })
+  }],
+  ['a round-1 wait that exits LANDED from the requested reviewer runs no review:landed read', async () => {
+    const { result, prompts } = await run({ 'threads:wait': { landed: true, login: 'bob', ...ok } }, { ...ARGS, reviewer: 'bob', botAuthors: ['coderabbitai', 'bob'] })
+    return same({ merged: result.merged && result.merged.sha, wait: 'threads:wait' in prompts, read: 'review:landed' in prompts }, { merged: M, wait: true, read: false })
+  }],
+  ['a round-1 wait that exits LANDED from another account in botAuthors does not satisfy the requested review', async () => {
+    const { prompts } = await run({ 'threads:wait': { landed: true, login: 'coderabbitai', ...ok }, 'review:landed': { landed: false, ...ok } }, { ...ARGS, reviewer: 'bob', botAuthors: ['coderabbitai', 'bob'] })
+    return same({ wait: 'threads:wait' in prompts, read: 'review:landed' in prompts, merge: 'merge:mr' in prompts }, { wait: true, read: true, merge: false })
+  }],
+  ['a rerun of a known PR lists the known shas in review:landed', async () => {
+    const { prompts } = await run({ ...mergeStartPrep }, { ...MERGE_START, reviewer: 'bob', knownShas: [A, C] })
+    return same({ listed: prompts['review:landed'].split('COMMITS:\n')[1].split('\n\n')[0].split('\n').includes(A) }, { listed: true })
+  }],
+  ['a run with a reviewer and no reviewBot merges after a LANDED from that reviewer', async () => {
+    const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'bob') }, { ...ARGS, reviewer: 'bob' })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+  }],
+  ['a reviewer-only QUIET with no review blocks with a reason that names the reviewer login', async () => {
+    const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, { ...ARGS, reviewer: 'bob' })
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [`The merge was refused because the review requested from bob has not landed on ${PR_URL}, and the merge command is ${MERGE_CMD(C)}.`] })
+  }],
+  ['a GitLab run with a reviewer and no reviewBot blocks the same way, reads notes and approvals, and no reason says undefined', async () => {
+    const { result, prompts } = await run({ ...GL, 'review:landed': { landed: false, ...ok } }, { ...GL_ARGS, reviewer: 'bob' })
+    const p = prompts['review:landed']
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked, undef: result.blocked.some((b) => b.includes('undefined')), notes: p.includes(`${rule(`glab api --paginate projects/g%2Fr/merge_requests/7/notes, glab api projects/g%2Fr/merge_requests/7/approvals`)}`) }, { merge: false, blocked: [`The merge was refused because the review requested from bob has not landed on ${MR_URL}, and the merge command is glab mr merge 7 --sha ${C} --auto-merge=false --yes.`], undef: false, notes: true })
+  }],
+  ['a rerun of a known PR with a reviewer, a QUIET wait and review:landed false blocks at mr with a reason that names the reviewer', async () => {
+    const { result, prompts } = await run({ ...mergeStartPrep, 'review:landed': { landed: false, ...ok } }, { ...MERGE_START, ceiling: 'mr', mergeCheck: true, reviewer: 'bob', knownShas: [A, C] })
+    return same({ merge: 'merge:mr' in prompts, refusal: result.mergeRefusal }, { merge: false, refusal: `The merge would be refused because the review requested from bob has not landed on ${PR_URL}.` })
+  }],
+  ['a rerun with priorFixShas lists them in review:landed and merges when the review sits on one of them', async () => {
+    const { result, prompts } = await run({ 'merge:paths': { fixPaths: [{ sha: F, paths: ['src/a.js'] }], ...ok } }, { ...ARGS, reviewer: 'bob', priorFixShas: [F] })
+    const p = prompts['review:landed']
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, listed: p.includes(`COMMITS:\n${C}\n${F}`) }, { merged: M, blocked: [], listed: true })
+  }],
+  ['a draft run with a reviewer reads review:landed for that reviewer before the merge', async () => {
+    const { prompts } = await run({}, DRAFT)
+    return same({ account: prompts['review:landed'].includes('REQUESTED ACCOUNT:\nbob\n'), merge: 'merge:mr' in prompts }, { account: true, merge: true })
+  }],
+  ['a draft run whose requested reviewer never reviews runs no merge and names the reviewer', async () => {
+    const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, DRAFT)
+    return same({ reviewer: 'mr:reviewer' in prompts, merge: 'merge:mr' in prompts, blocked: result.blocked }, { reviewer: true, merge: false, blocked: [`The merge was refused because the review requested from bob has not landed on ${PR_URL}, and the merge command is ${MERGE_CMD(C)}.`] })
+  }],
+  ['a draft run whose requested reviewer reviews merges once a LANDED from that reviewer arrives', async () => {
+    const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'bob') }, DRAFT)
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+  }],
+  ['the review:landed prompt names the requested account, runs as a verifier in the Merge phase and carries the git rule', async () => {
+    const { prompts, agents } = await run({}, REQUEST)
+    const p = prompts['review:landed']
+    return same({ who: agents['review:landed'].agentType, phase: agents['review:landed'].phase, account: p.includes(`REQUESTED ACCOUNT:\n${REVIEW_BOT}\n`), rule: p.includes(rule(`${REQUEST_READS}`)) }, { who: V, phase: 'Merge', account: true, rule: true })
+  }],
+  ['the merge command each host prompt names matches the pinned regex of merge-guard.sh and the allow rule of setup check 13', async () => {
+    const guard = readFileSync(new URL('../../../hooks/merge-guard.sh', import.meta.url), 'utf8')
+    const setup = readFileSync(new URL('../../../commands/setup.md', import.meta.url), 'utf8')
+    const pin = (name) => new RegExp(guard.match(new RegExp(`^${name}='(.*)'$`, 'm'))[1])
+    const glob = (host) => new RegExp('^' + setup.match(new RegExp(`Bash\\((${host} [^)]*)\\)`))[1].replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$')
+    const cmdOf = ({ prompts }) => prompts['merge:mr'].match(/run ((?:gh pr|glab mr) merge .+?) once/)[1]
+    const gh = cmdOf(await run())
+    const gl = cmdOf(await run(GL, { ...GL_ARGS, ceiling: 'merge' }))
+    return same({ gh: [pin('PIN_GH').test(gh), glob('gh pr merge').test(gh)], gl: [pin('PIN_GL').test(gl), glob('glab mr merge').test(gl)] }, { gh: [true, true], gl: [true, true] })
+  }],
+  ['the merge:mr prompt tells the implementer to run the merge command alone from the session directory', async () => {
+    const { prompts } = await run()
+    const p = prompts['merge:mr']
+    return same({ sentence: p.includes(`Run the merge command as its own Bash call, exactly as shown, with no cd, env or other command joined to it, from the session's working directory.`), from: p.includes('From /repo,') }, { sentence: true, from: false })
   }],
 ]
 

@@ -64,6 +64,15 @@ run_lead_flow_guard_checks() {
   ok=0; [[ "$out" == *'--type plan'* ]] && ok=1
   _lfg_report "the plan-builder denial names --type plan" "$ok"
 
+  out="$(_lfg_hook "$lead" "/repo/plugins/toolkit/workflows/ship-runner.js" "" "")"
+  ok=0; [[ "$out" == *'--type ship'* ]] && _lfg_denied "$out" && ok=1
+  _lfg_report "a lead launching ship-runner is denied and the denial names --type ship" "$ok"
+
+  _lfg_transcript "$LFG_TMP/w6.jsonl" "$(_lfg_user "$LFG_WORKER_OPEN")"
+  out="$(_lfg_hook "$LFG_TMP/w6.jsonl" "/repo/plugins/toolkit/workflows/ship-runner.js" "" "")"
+  ok=0; [[ -z "$out" ]] && ok=1
+  _lfg_report "a worker launching ship-runner passes" "$ok"
+
   out="$(_lfg_hook "$lead" "" "toolkit:plan-builder" "")"
   ok=0; _lfg_denied "$out" && ok=1
   _lfg_report "a lead launching toolkit:plan-builder by name is denied" "$ok"
@@ -171,11 +180,11 @@ run_lead_flow_guard_checks() {
   ok=0; _lfg_denied "$out" && ok=1
   _lfg_report "a name key after a key that ends in name is read and denied" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner', description: 'see, name: \"plan-builder\"' }")"
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'review-mr', description: 'see, name: \"plan-builder\"' }")"
   ok=0; [[ -z "$out" ]] && ok=1
   _lfg_report "name: inside a quoted value does not override the real name and passes" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { description: 'see, name: \"ship-runner\"', name: 'execute-runner' }")"
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { description: 'see, name: \"review-mr\"', name: 'execute-runner' }")"
   ok=0; _lfg_denied "$out" && ok=1
   _lfg_report "name: inside a quoted value before the real name is skipped and the real name is denied" "$ok"
 
@@ -183,11 +192,11 @@ run_lead_flow_guard_checks() {
   ok=0; _lfg_denied "$out" && ok=1
   _lfg_report "a nested name after the real name does not override it and a plan-builder launch is denied" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner', phases: [{ title: 'a', name: 'plan-builder' }] }")"
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'review-mr', phases: [{ title: 'a', name: 'plan-builder' }] }")"
   ok=0; [[ -z "$out" ]] && ok=1
   _lfg_report "a nested plan-builder name after another real name passes" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { phases: [{ title: 'a', name: 'plan-builder' }], name: 'ship-runner' }")"
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { phases: [{ title: 'a', name: 'plan-builder' }], name: 'review-mr' }")"
   ok=0; [[ -z "$out" ]] && ok=1
   _lfg_report "a nested plan-builder name before another real name passes" "$ok"
 
@@ -195,7 +204,7 @@ run_lead_flow_guard_checks() {
   ok=0; _lfg_denied "$out" && ok=1
   _lfg_report "a real name after a nested object is read and denied" "$ok"
 
-  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'ship-runner' }")"
+  out="$(_lfg_hook "$lead" "" "" "" "export const meta = { name: 'review-mr' }")"
   ok=0; [[ -z "$out" ]] && ok=1
   _lfg_report "an inline script with another meta name passes" "$ok"
 

@@ -55,11 +55,12 @@ run() { OUT="$(bash "$WATCH" "$@" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err"
 watch() { run wait --scratchpad "$SP" --interval 1 --bound "${BOUND:-3s}" "$@"; }
 ago() { local e=$(( $(date +%s) - $1 )); date -r "$e" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$e" +%Y%m%d%H%M.%S; }
 sig_of() { awk -F'\t' -v id="$1" '$1 == id { print $2 }' "$ST" 2>/dev/null; }
-# $1 sessionId, $2 seconds since the reset (negative for a future reset), $3 line uuid, $4 project folder. Sets LAT to the reset.
+# $1 sessionId, $2 seconds since the reset (negative for a future reset), $3 line uuid, $4 project folder, $5 rateLimitType. Sets LAT to the reset.
 limit() {
   LAT=$(( $(date +%s) - $2 )); mkdir -p "$T/projects/${4:--repo-a}"
-  jq -c --argjson at "$LAT" --arg u "${3:-u-1}" --arg s "$1" \
-    '.quotaLimits.resetsAt = $at | .apiErrorParams.rate_limit_info.resetsAt = $at | .uuid = $u | .sessionId = $s' "$FIX" >> "$T/projects/${4:--repo-a}/$1.jsonl"
+  jq -c --argjson at "$LAT" --arg u "${3:-u-1}" --arg s "$1" --arg ty "${5:-five_hour}" \
+    '.quotaLimits.resetsAt = $at | .apiErrorParams.rate_limit_info.resetsAt = $at | .uuid = $u | .sessionId = $s
+     | .quotaLimits.rateLimitType = $ty | .apiErrorParams.rate_limit_info.rateLimitType = $ty' "$FIX" >> "$T/projects/${4:--repo-a}/$1.jsonl"
 }
 said() { printf '{"type":"assistant","uuid":"r-1","message":{"model":"claude-opus-5-5"}}\n' >> "$T/projects/-repo-a/$1.jsonl"; }
 BUSY() { row "$1" busy working; }
@@ -207,7 +208,7 @@ agents "$(row "$A" waiting blocked 'input needed')"; BOUND=6s watch
 
 WAITING() { row "$1" waiting blocked 'input needed'; }
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "sess-$A" -600; watch
-{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$A")" = limit ]; } && ok "a future reset holds a waiting worker with no NEEDS until the bound" || no "limit hold (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$A")" = busy ]; } && ok "a future reset holds a waiting worker with no NEEDS and no state change until the bound" || no "limit hold (rc=$RC): $OUT $ERR"
 
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "sess-$A" 120; watch
 { [ "$RC" -eq 0 ] && [ "$OUT" = "LIMIT worker-execute-$A $A $LAT sess-$A" ]; } && ok "a reset more than 60 seconds past gives one LIMIT with the session id" || no "limit (rc=$RC): $OUT $ERR"
@@ -231,8 +232,8 @@ case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "sess-$A" 
 [ "$OUT" = "LIMIT worker-execute-$A $A $LAT sess-$A" ] && ok "a malformed transcript line is skipped" || no "limit malformed (rc=$RC): $OUT"
 
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; mkdir -p "$T/projects/-repo-a"
-jq -c 'del(.quotaLimits.resetsAt, .apiErrorParams.rate_limit_info.resetsAt) | .sessionId = "x"' "$FIX" > "$T/projects/-repo-a/sess-$A.jsonl"; watch
-[ "$OUT" = "LIMIT worker-execute-$A $A 0 sess-$A" ] && ok "a limit line with no resetsAt gives LIMIT at once with 0" || no "limit no reset (rc=$RC): $OUT"
+jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" 'del(.quotaLimits.resetsAt, .apiErrorParams.rate_limit_info.resetsAt) | .sessionId = "x" | .timestamp = $ts' "$FIX" > "$T/projects/-repo-a/sess-$A.jsonl"; watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a limit line with no resetsAt and a current timestamp gives no event before the bound" || no "limit no reset (rc=$RC): $OUT"
 
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; mkdir -p "$T/projects/-repo-a"
 printf '{"type":"user","pad":"%s"}\n' "$(head -c 70000 /dev/zero | tr '\0' x)" > "$T/projects/-repo-a/sess-$A.jsonl"; limit "sess-$A" 120; watch
@@ -278,6 +279,32 @@ case_; worker "$A"; stored "$A" busy; agents "$(IDLE_DONE "$A")"; limit "$LEAD" 
 { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$A")" = busy ]; } && ok "a worker gone idle while the lead limit holds gives no IDLE and no state change" || no "lead hold idle (rc=$RC): $OUT"
 BOUND=20s watch --self "$LEAD"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "IDLE worker-execute-$A $A done"$'\n'"LIMIT self - $LAT $LEAD" ]; } && ok "the held IDLE fires once the lead hold ends" || no "lead hold ends (rc=$RC): $OUT"
+
+case_; worker "$A"; worker "$B"; stored "$A" busy; stored "$B" busy; agents "$(WAITING "$A")" "$(IDLE_DONE "$B")"; limit "sess-$A" 50; watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$B")" = busy ]; } && ok "a limited worker with a reset ahead holds another worker's IDLE" || no "account hold (rc=$RC): $OUT"
+BOUND=20s watch
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "IDLE worker-execute-$B $B done"$'\n'"LIMIT worker-execute-$A $A $LAT sess-$A" ]; } && ok "after the reset the held IDLE and the LIMIT come in one exit" || no "account hold ends (rc=$RC): $OUT"
+
+case_; stored "$A" busy; printf '%s\tworker-plan-%s\tplan\tp-%s\t%s\n' "$A" "$A" "$A" "$(date +%s)" >> "$SP/workers"
+agents "$(WAITING "$A")"; limit "sess-$A" 120; watch
+[ "$OUT" = "LIMIT worker-plan-$A $A $LAT sess-$A" ] && ok "a plan worker that hits a limit gives LIMIT after the reset" || no "plan limit (rc=$RC): $OUT"
+
+case_; worker "$A"; worker "$B"; stored "$A" busy; stored "$B" busy; agents "$(WAITING "$A")" "$(IDLE_DONE "$B")"; limit "sess-$A" -600 u-1 -repo-a seven_day; watch
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "IDLE worker-execute-$B $B done" ]; } && ok "a weekly limit with a reset ahead holds only its worker" || no "weekly limit (rc=$RC): $OUT"
+
+for ts in '"2026-01-01T00:00:00.000+00:00"' null; do
+  case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; mkdir -p "$T/projects/-repo-a"
+  jq -c --argjson ts "$ts" 'del(.quotaLimits.resetsAt, .apiErrorParams.rate_limit_info.resetsAt) | .sessionId = "x" | .timestamp = $ts' "$FIX" > "$T/projects/-repo-a/sess-$A.jsonl"; watch
+  { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a limit line with no resetsAt and an unreadable timestamp ($ts) holds for five hours" || no "limit unreadable timestamp $ts (rc=$RC): $OUT"
+done
+
+case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; mkdir -p "$T/projects/-repo-a"
+jq -c 'del(.quotaLimits.resetsAt, .apiErrorParams.rate_limit_info.resetsAt) | .sessionId = "x" | .timestamp = null' "$FIX" > "$T/projects/-repo-a/sess-$A.jsonl"; touch -t "$(ago 21600)" "$T/projects/-repo-a/sess-$A.jsonl"; watch
+case $OUT in "LIMIT worker-execute-$A $A "*" sess-$A") ok "a limit line with no resetsAt and an unreadable timestamp resets five hours after the transcript mtime" ;; *) no "limit mtime anchor (rc=$RC): $OUT" ;; esac
+
+case_; worker "$A"; worker "$B"; stored "$A" busy; stored "$B" busy; agents "$(WAITING "$A")" "$(IDLE_DONE "$B")"; limit "sess-$A" 50
+jq -c 'del(.quotaLimits.rateLimitType, .apiErrorParams.rate_limit_info.rateLimitType)' "$T/projects/-repo-a/sess-$A.jsonl" > "$T/typeless.jsonl" && mv "$T/typeless.jsonl" "$T/projects/-repo-a/sess-$A.jsonl"; watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$B")" = busy ]; } && ok "a limit line with no rateLimitType holds another worker's IDLE" || no "typeless limit hold (rc=$RC): $OUT"
 
 case_; watch --self 'bad id'
 [ "$RC" -eq 2 ] && ok "a bad --self id exits 2" || no "bad self (rc=$RC): $ERR"

@@ -176,7 +176,7 @@ reset; agents "$(row "$LIVE" me "$WT")"; q join "$MAIN" --self 'a/b'
 { [ "$RC" -eq 2 ] && [ -z "$(ls -A "$Q" 2>/dev/null)" ]; } && ok "35 a --self value with a slash exits 2 and writes nothing" || no "35 bad self (rc=$RC): $(ls -A "$Q" 2>/dev/null)"
 
 reset; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$MAIN")"; q join "$MAIN" --self me --lead p
-{ [ "$RC" -eq 15 ] && [ "$OUT" = "LEAD p" ] && [ -z "$(names)" ]; } && ok "36 an unqueued lead in the main checkout gives LEAD and no entry" || no "36 lead (rc=$RC): $OUT [$(names)]"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "36 an unqueued own lead in the main checkout holds no seat and gives TURN" || no "36 own lead (rc=$RC): $OUT [$(names)]"
 
 reset; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s1 "$MAIN")"; q join "$MAIN" --self me --lead x
 { [ "$RC" -eq 10 ] && [ "$OUT" = "WAIT 0 1 1 0" ]; } && ok "37 a --lead id that holds nothing falls back to the wait" || no "37 unknown lead (rc=$RC): $OUT"
@@ -186,15 +186,15 @@ reset; enter 1000000000 p seated; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" 
 
 reset; enter 1000000000 me
 stub agents.1.json "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$WT2")" "$(row "$L3" s1 "$MAIN")"
-stub agents.last.json "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$MAIN")" "$(row "$L3" s1 "$MAIN")"
+stub agents.last.json "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$MAIN")" "$(row "$L3" s1 "$WT2")"
 qs wait "$MAIN" --self me --lead p --interval 1 --bound 30s
-{ [ "$RC" -eq 15 ] && [ "$OUT" = "LEAD p" ] && [ -z "$(names)" ]; } && ok "39 wait prints LEAD when the lead moves into the main checkout" || no "39 lead moves (rc=$RC): $OUT [$(names)]"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "39 wait gives TURN when the own lead moves into the main checkout" || no "39 own lead moves (rc=$RC): $OUT [$(names)]"
 
 reset; agents "$(row "$LIVE" me "$WT")"; q join "$MAIN" --self me --lead 'a/b'
 { [ "$RC" -eq 2 ] && [ -z "$(ls -A "$Q" 2>/dev/null)" ]; } && ok "40 a --lead value with a slash exits 2 and writes nothing" || no "40 bad lead (rc=$RC): $(ls -A "$Q" 2>/dev/null)"
 
 reset; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$MAIN")"; q join "$MAIN" --self me --parent p
-{ [ "$RC" -eq 15 ] && [ "$OUT" = "LEAD p" ] && [ -z "$(names)" ]; } && ok "41 the pre-1.1 --parent name still gives LEAD with exit 15" || no "41 parent alias (rc=$RC): $OUT [$(names)]"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "41 the pre-1.1 --parent name still names the own lead, which holds no seat" || no "41 parent alias (rc=$RC): $OUT [$(names)]"
 
 reset; enter 1000000000 me seated; agents "$(row "$L2" s1 "$WT2")"; q join "$MAIN" --self me
 { [ "$RC" -eq 10 ] && [ "$OUT" = "WAIT 0 0 0 0" ] && [ -e "$Q/1000000000-me" ]; } && ok "42 a rejoin whose read misses its own row keeps its entry and waits" || no "42 rejoin miss (rc=$RC): $OUT [$(names)]"
@@ -265,6 +265,15 @@ stub agents.1.json "$(row "$LIVE" me "$T")" "$(row "$L2" s1 "$MAIN2")" "$(row "$
 stub agents.last.json "$(row "$LIVE" me "$T")" "$(row "$L3" s3 "$T")"
 qs wait "$MAIN2" --self me --interval 1 --bound 30s
 { [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "57 the session's wait on the second queue prints no LEFT and ends in TURN once the holder leaves" || no "57 wait on the second queue (rc=$RC): $OUT"
+
+reset; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$WT2")" "$(row "$L3" s1 "$MAIN")"; q join "$MAIN" --self me --lead p
+{ [ "$RC" -eq 10 ] && [ "$OUT" = "WAIT 0 1 1 0" ]; } && ok "58 an unqueued session in the main checkout that is not the --lead id still gives WAIT" || no "58 other holder (rc=$RC): $OUT"
+
+reset; enter 1000000000 s1 seated
+stub agents.1.json "$(row "$L2" other "$WT2")"
+stub agents.last.json "$(row "$LIVE" s1 "$WT")"
+qs list "$MAIN"
+[ "$(tagged)" = "seated s1;" ] && ok "59 list reads again when a seated entry's live row is missing from the first read" || no "59 list missed row (rc=$RC): $OUT"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
