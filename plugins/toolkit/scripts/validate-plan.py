@@ -81,7 +81,13 @@ REPO_OVERRIDE_RES = {
     "base_branch": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$"),
     "mr_reviewer": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$"),
 }
-VALIDATED_KEYS = set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS) | set(REPO_OVERRIDE_RES)
+# route, approval and brief keys (orchestration doctrine). Optional, checked only when non-blank.
+# The two old route values read as execute.
+ROUTES = {"plan", "execute", "direct-chain", "direct-drive"}
+APPROVED_BY_RE = re.compile(r"^(user|lead-grant-[0-9]{4}-[0-9]{2}-[0-9]{2})$")
+ROUTE_KEYS = ["route", "approved_by", "brief"]
+VALIDATED_KEYS = (set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS) | set(REPO_OVERRIDE_RES)
+                  | set(ROUTE_KEYS))
 
 
 def die(msg):
@@ -240,6 +246,35 @@ def check_run_options(fm, violations):
             violations.append(f"{key}: must match {pattern.pattern} with no '..', got {v!r}")
 
 
+def brief_exists(path, name):
+    """True when 'brief - <name>.md' sits beside the note or in a sibling directory '*-<name>'."""
+    here = os.path.dirname(os.path.abspath(path))
+    if os.path.isfile(os.path.join(here, f"brief - {name}.md")):
+        return True
+    root = os.path.dirname(here)
+    return any(os.path.isfile(os.path.join(root, d, f"brief - {name}.md"))
+               for d in os.listdir(root) if d.endswith("-" + name))
+
+
+def check_route_keys(fm, path, violations):
+    """Value-check route, approved_by and brief. An absent or blank key is never a violation."""
+    for key in ROUTE_KEYS:
+        v = fm.get(key, "")
+        if v == "":
+            continue
+        if not isinstance(v, str):
+            violations.append(f"{key}: must be a single value, not a list")
+        elif key == "route":
+            if v not in ROUTES:
+                violations.append("route: must be one of execute, plan (direct-chain and direct-drive "
+                                  f"read as execute), got {v!r}")
+        elif key == "approved_by":
+            if not APPROVED_BY_RE.match(v):
+                violations.append("approved_by: must be user or lead-grant-<date>")
+        elif not SLUG_RE.match(v) or not brief_exists(path, v):
+            violations.append("brief: no 'brief - <v>.md' beside the note or in a sibling directory")
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: validate-plan.py <path to 'plan - <slug>.md'>", file=sys.stderr)
@@ -298,6 +333,7 @@ def main():
 
     # -- run options (validated only when they carry a value) --
     check_run_options(fm, violations)
+    check_route_keys(fm, path, violations)
 
     # -- parent/child directory relationship (only when parent: is present) --
     parent = fm.get("parent")

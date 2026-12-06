@@ -81,19 +81,24 @@ command -v jq >/dev/null 2>&1 || fail "jq not found"
 W="$scratchpad/$WORKERS_FILE"
 read_workers() { [ -e "$W" ] || return 0; cat "$W" 2>/dev/null; }
 PROJECTS=$(projects_root)
-# Prints '<resetsAt> <line uuid>' when a session's newest assistant line is a usage-limit error, nothing otherwise.
+# Prints '<resetsAt> <line uuid> <rateLimitType>' when a session's newest assistant line is a usage-limit error, nothing otherwise.
+# A line with no resetsAt resets five hours after its timestamp, or five hours after the transcript's mtime when the timestamp is missing or unreadable.
 limit_of() {
   [[ $1 =~ ^[A-Za-z0-9-]{1,64}$ ]] || return 0
   local f; for f in "$PROJECTS"/*/"$1".jsonl; do [ -f "$f" ] && break; done
   [ -f "$f" ] || return 0
   local t; t=$(tail -c 65536 "$f") || return 0
   grep -q usage_limit_reached <<<"$t" || return 0
-  jq -Rrn '[inputs | fromjson? | objects | select(.type == "assistant")] | last
+  local mt; mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || mt=$(date +%s)
+  jq -Rrn --argjson mt "$mt" '[inputs | fromjson? | objects | select(.type == "assistant")] | last
     | select(. != null and .apiError == "usage_limit_reached")
-    | ((.quotaLimits.resetsAt // .apiErrorParams.rate_limit_info.resetsAt // 0) | tostring) + " " + ((.uuid // .timestamp // "none") | tostring | gsub("[^A-Za-z0-9-]"; ""))' <<<"$t" 2>/dev/null
+    | ((.quotaLimits.resetsAt // .apiErrorParams.rate_limit_info.resetsAt
+      // ((((.timestamp // "") | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601?) // $mt) + 18000)) | floor | tostring)
+      + " " + ((.uuid // .timestamp // "none") | tostring | gsub("[^A-Za-z0-9-]"; ""))
+      + " " + ((.quotaLimits.rateLimitType // .apiErrorParams.rate_limit_info.rateLimitType // "none") | tostring | gsub("[^A-Za-z0-9_-]"; ""))' <<<"$t" 2>/dev/null
 }
-# Turns one '<at> <key>' string into {at, key}; an empty key reads as none, so it never matches an empty stored reset.
-LIMIT_OBJ='split(" ") | {at: (.[0] | tonumber? // 0), key: (.[1] // "" | if . == "" then "none" else . end)}'
+# Turns one '<at> <key> <type>' string into {at, key, type}; an empty key reads as none, so it never matches an empty stored reset.
+LIMIT_OBJ='split(" ") | {at: (.[0] | tonumber? // 0), key: (.[1] // "" | if . == "" then "none" else . end), type: (.[2] // "" | if . == "" then "none" else . end)}'
 
 if [ "$sub" = list ]; then
   ws=$(read_workers) || fail "cannot read $W"
@@ -201,6 +206,9 @@ while :; do
     | ($rows | map(objects | select(.id == $id)) | first | .sessionId | strings) as $sid | "\($id)\t\($sid)"' <<<"$rows")
   limits=$(jq -cRn '[inputs | select(length > 0) | (index(" ")) as $c
     | {(.[:$c]): (.[$c + 1:] | '"$LIMIT_OBJ"')}] | add // {}' <<<"$lim") || fail "cannot read the usage limits"
+  # An account-wide five hour limit holds every event: the lead's own, or a worker's of type five_hour or none.
+  hold_until=$(jq -n --argjson l "$limits" --argjson s "$selfl" '[($l[] | select(.type == "five_hour" or .type == "none") | .at), ($s | objects | .at)] | max // 0') || fail "cannot read the usage limit hold"
+  [ "$(date +%s)" -ge $((hold_until + 60)) ] || { pause; continue; }
   res=$(jq -c --arg ws "$ws" --arg st "$old" --arg listed "$listed" --arg me "$self" --argjson held "$held" \
     --argjson limits "$limits" --argjson self "$selfl" --arg selfKey "$selfkey" --arg selfId "$self_sid" \
     --argjson now "$(date +%s)" --argjson start "$start" --argjson grace "$grace" --argjson pa "$push_after" "$ROUND" <<<"$rows") \

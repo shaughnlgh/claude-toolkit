@@ -1,0 +1,6 @@
+---
+type: brief
+---
+
+## Goal
+x

@@ -4,7 +4,7 @@ summary: How worker-spawn.sh records a worker in the plan note's sessions list, 
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-03
+last_reviewed: 2026-12-06
 source_refs:
   - plugins/toolkit/scripts/worker-spawn.sh
   - plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh
@@ -15,7 +15,7 @@ source_refs:
 
 # Worker session entries
 
-A lead starts each worker through `scripts/worker-spawn.sh`. When the call carries `--note`, the script adds one entry to the plan note's `sessions` list before it starts the worker with `claude --bg`, and writes nothing to the note after the start. The arguments and exit codes are in [scripts.md](../scripts.md), and the lead's side of the lifecycle is in [orchestration.md](../../plugins/toolkit/doctrine/orchestration.md). This page lists what a change to the entry, or to a gate that reads the list, must keep.
+A lead starts each worker through `scripts/worker-spawn.sh`, and the worker is named `worker-<type>-<key>` for the types `investigate`, `plan`, `execute`, `ship` and `build`. An older record's `chain` type reads as `build`, so an entry named `worker-chain-<key>` stays a spawn placeholder under the rule below. When the call carries `--note`, the script adds one entry to the plan note's `sessions` list before it starts the worker with `claude --bg`, and writes nothing to the note after the start. The arguments and exit codes are in [scripts.md](../scripts.md), and the lead's side of the lifecycle is in [orchestration.md](../../plugins/toolkit/doctrine/orchestration.md). This page lists what a change to the entry, or to a gate that reads the list, must keep.
 
 ## The placeholder entry
 

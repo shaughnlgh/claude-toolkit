@@ -5,8 +5,8 @@ set -uo pipefail
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
-WRITES_REPO_TYPES="chain execute ship"  # worker types that write repo files, which verify.sh reads from this line
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|chain> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
+WRITES_REPO_TYPES="build execute ship"  # worker types that write repo files, which verify.sh reads from this line
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
 
 claude_config() { printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"; }
 # claude --bg reads hasTrustDialogAccepted from the main checkout's own entry, never a parent's. A submodule names its checkout in core.worktree, a repo whose git dir is not <checkout>/.git has it at the top of the work tree the caller is in, and any other repo keeps its git dir at <checkout>/.git. Returns 1 and prints nothing for a path that is not a directory.
@@ -38,9 +38,10 @@ if [ "${1:-}" = --check ]; then
   trusted "$root" && finish 0 "READY $root" || finish 16 "UNTRUSTED $root"
 fi
 
-scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0
+scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0 main_ok=0
 while [ $# -gt 0 ]; do
   [ "$1" != --seat ] || { seat=1; shift; continue; }
+  [ "$1" != --main ] || { main_ok=1; shift; continue; }  # --type ship only: the closing cleanup
   [ "$1" != --worktree ] || die "--worktree is not an option: no worker session owns a worktree, pass --cwd <worktree>"
   [ $# -ge 2 ] || die "$1 needs a value"
   case $1 in
@@ -62,11 +63,13 @@ done
 [ -d "$scratchpad" ] && [ "$(basename "$scratchpad")" = scratchpad ] || die "bad --scratchpad: $scratchpad. $USAGE"
 self=$(basename "$(dirname "$scratchpad")")
 [[ $self =~ ^[A-Za-z0-9-]{1,64}$ ]] || die "bad --scratchpad: its parent is no session id"
-case $type in investigate | plan | execute | ship | chain) ;; *) die "bad --type: $type. $USAGE" ;; esac
+case $type in chain) type=build ;; esac  # old records and older leads name the build worker chain
+case $type in investigate | plan | execute | ship | build) ;; *) die "bad --type: $type. $USAGE" ;; esac
 [ "$seat" -eq 0 ] || [ "$type" = execute ] || die "--seat is for --type execute only"
+[ "$main_ok" -eq 0 ] || { [ "$type" = ship ] && [ "$seat" -eq 0 ]; } || die "--main is for --type ship only and takes no --seat"
 [[ $key =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad --key: $key"
 [ "$plan" = - ] || [[ $plan =~ ^[a-z0-9][a-z0-9-]{0,99}$ ]] || die "bad --plan: $plan"
-case $type:$plan in execute:- | ship:- | chain:-) die "--type $type takes a plan name in --plan" ;; esac  # its ship trigger names the plan
+case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # its ship trigger names the plan
 if [ "$type" = investigate ]; then
   [ "$note" = - ] || die "an investigate worker takes --note -"
 else
@@ -92,7 +95,7 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 . "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
 lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl" >&2
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
-tmpl="$ROOT/templates/worker-$type.md"  # --type chain runs a direct-chain note's route in a worker session
+tmpl="$ROOT/templates/worker-$type.md"
 [ -s "$tmpl" ] || fail "templates/worker-$type.md not found"
 ceiling="" run_opts="" note_text=none
 if [ "$note" != - ]; then
@@ -119,31 +122,19 @@ fill plugin_root "$ROOT"; fill task "$(cat "$task_file")"
 # No filled value may hold {{, so a placeholder left now is one the template misnames.
 left=$(grep -oE '\{\{[a-z_]+\}\}' <<<"$prompt" | grep -vx '{{worker_name}}' | head -1)
 [ -z "$left" ] || die "unfilled placeholder $left in templates/worker-$type.md"
-# Claude Code refuses a background session's file writes in a repo's main checkout, so such a worker starts in a linked worktree. The seat run needs the main checkout by design.
-if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ]; then
+# Claude Code refuses a background session's file writes in a repo's main checkout, so such a worker starts in a linked worktree. The seat run and the closing --main cleanup need the main checkout by design.
+if [[ " $WRITES_REPO_TYPES " == *" $type "* ]] && [ "$seat" -eq 0 ] && [ "$main_ok" -eq 0 ]; then
   gd=$(git -C "$cwd" rev-parse --git-dir 2>/dev/null) && gc=$(git -C "$cwd" rev-parse --git-common-dir 2>/dev/null) \
     && gd=$(cd "$cwd" && cd "$gd" && pwd -P) && gc=$(cd "$cwd" && cd "$gc" && pwd -P) \
     && [ "$gd" = "$gc" ] && { printf 'a worker of type %s writes repo files and %s is inside a main checkout or a bare repo, so start it in a linked worktree\n' "$type" "$cwd" >&2; finish 15 "INMAIN $cwd"; }
 fi
 # grep reads all of the help text, so claude never takes a SIGPIPE that pipefail would report.
 lead_capable || finish 12 NOBG
-# A seat run stops with LEAD while its own lead holds the main checkout, so the spawn refuses first. A --cwd outside any git repo, such as a projects root, holds no checkout.
-# claude agents does not list an interactive lead, so the shell's own directory is read too.
-if [ "$seat" -eq 1 ] && git -C "$cwd" rev-parse --git-common-dir >/dev/null 2>&1; then
-  main=$(main_root "$cwd") here=$(pwd -P)
-  case $here/ in
-    "$main"/.claude/worktrees/?*/*) ;;
-    "$main"/*) printf 'this shell sits in the main checkout %s, so the seat run would stop with LEAD\n' "$main" >&2
-      finish 17 "LEADSEAT $main" ;;
-  esac
-  for try in 1 2 3; do   # a single claude agents call can stall past the 3 s cap
-    held=$(bash "$HERE/seat-check.sh" "$cwd" 2>/dev/null); src=$?
-    { [ "$src" -eq 0 ] || [ "$src" -eq 10 ]; } && break
-    [ "$try" -eq 3 ] || sleep 1
-  done
-  { [ "$src" -eq 0 ] || [ "$src" -eq 10 ]; } || fail "seat-check gave no answer in 3 reads"
-  awk -F'\t' -v s="$self" '/^holder: / && $4 == s { f = 1 } END { exit !f }' <<<"$held" \
-    && { printf 'the lead session %s sits in the main checkout, so the seat run would stop with LEAD\n' "$self" >&2; finish 17 "LEADSEAT $main"; }
+# The closing cleanup runs in the main checkout, so it starts only while no session is seated there.
+if [ "$main_ok" -eq 1 ]; then
+  main=$(main_root "$cwd") || fail "cannot resolve the main checkout of $cwd"
+  held=$(bash "$HERE/seat-queue.sh" list "$main" 2>/dev/null) || fail "seat-queue.sh list $main failed"
+  grep -q '^seated: ' <<<"$held" && finish 18 "SEATED $main"
 fi
 rec="$scratchpad/$WORKER_SPAWN_MODE_FILE"
 # The lead writes the task file before each spawn call, so a record older than it came from an earlier spawn.

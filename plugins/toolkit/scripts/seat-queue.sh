@@ -78,11 +78,13 @@ sweep() {  # $1 the listing taken before the seat read, $2 the live session ids
   done
 }
 
-verdict() {  # prints one status line, returns 0 TURN, 10 WAIT, 11 DEADLOCK, 13 LEFT, 14 DIRTY, 15 LEAD, 2 a failed write (die), 3 seat check failed, 4 lock stayed taken
-  local snap live main_sids hold dirty f st s own_entry="" own_state="" seen="" dl="" queued="" ahead=0 others unq=0 ld=""
+verdict() {  # prints one status line, returns 0 TURN, 10 WAIT, 11 DEADLOCK, 13 LEFT, 14 DIRTY, 2 a failed write (die), 3 seat check failed, 4 lock stayed taken
+  local snap live main_sids hold dirty f st s own_entry="" own_state="" seen="" dl="" queued="" ahead=0 others unq=0
   snap=$(entries)  # listed before the seat read, so a join that lands during the read is never removed
   seat || return 3
-  live=$(sids live); main_sids=$(sids holder); hold=$main_sids
+  live=$(sids live); main_sids=$(sids holder)
+  [ -z "$lead" ] || main_sids=$(printf '%s\n' "$main_sids" | grep -vxF -- "$lead")  # the own lead holds no seat
+  hold=$main_sids
   dirty=$(printf '%s\n' "$SEAT_OUT" | sed -n 's/^dirty: //p')
   lock || return 4
   if [ "$sub" = join ] && [ -n "${new:-}" ] && ! has "$live" "$self"; then drop_mine; unlock; echo LEFT; return 13; fi
@@ -100,9 +102,8 @@ verdict() {  # prints one status line, returns 0 TURN, 10 WAIT, 11 DEADLOCK, 13 
   if [ -z "$own_entry" ]; then unlock; echo LEFT; return 13; fi
   others=$(printf '%s\n' $hold | grep -vxF -- "$self" | sort -u | grep -c .)
   for s in $main_sids; do
-    [ "$s" = "$self" ] || has "$queued" "$s" || { unq=$((unq + 1)); [ "$s" != "$lead" ] || ld=$s; }
+    [ "$s" = "$self" ] || has "$queued" "$s" || unq=$((unq + 1))
   done
-  if [ -n "$ld" ]; then drop_mine; unlock; echo "LEAD $ld"; return 15; fi  # a lead stays until its user ends it, so a wait on it would run to the bound
   if has "$main_sids" "$self"; then  # sits in the main checkout and holds the seat by its cwd, so order does not apply
     if [ -n "$dl" ]; then unlock; echo "DEADLOCK $dl"; return 11; fi
     ahead=0
@@ -122,6 +123,9 @@ case $sub in
   leave) [ -d "$Q" ] || exit 0; lock || die "the queue lock $LOCK stayed taken"; drop_mine; unlock; exit 0 ;;
   list)
     seat || die "the seat check could not run"
+    for f in $(entries); do  # one read can miss a seated entry's live row, so a missing row is read again after the settle delay
+      [ -s "$Q/$f" ] && ! has "$(sids live)" "${f#*-}" && { sleep "$SETTLE"; seat || die "the seat check could not run"; break; }
+    done
     queued=""
     for f in $(entries); do
       s=${f#*-}; tag=waiter; [ -s "$Q/$f" ] && tag=seated; queued+="$s"$'\n'
@@ -158,7 +162,7 @@ case $sub in
     while :; do
       line=$(verdict); rc=$?
       case $rc in
-        0 | 11 | 13 | 14 | 15) finish "$rc" "$line" ;;
+        0 | 11 | 13 | 14) finish "$rc" "$line" ;;
         2) exit 2 ;;
         3 | 4) fails=$((fails + 1)); [ "$fails" -lt 5 ] || { [ "$rc" = 3 ] && what="seat check" || what="queue lock"; echo "error: the $what failed five rounds in a row" >&2; exit 3; } ;;
         *) fails=0; last=${line#WAIT } ;;

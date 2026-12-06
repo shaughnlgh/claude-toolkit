@@ -92,7 +92,7 @@
 <div id="crawl">
 <dt><code>crawl</code></dt>
 <dd>
-<p>The front door for new work. It takes a brief or a ticket, checks it against the codebase, and always asks the route in one question form: a direct route you drive step by step, a direct route that a background worker session runs as one chain, plan first, or <code>wayfinder</code>. Nothing is written or built before your answer, and every route asks the run options and records them on a plan note. On a direct route the session, or in chain mode a background worker session, builds the change and takes it through tests, red team, your check, docs and the remember pass, one recorded step at a time. On the plan-guide route it scaffolds the plan note and ends with an offer to run the plan flow on it.</p>
+<p>The front door for new work. It takes a brief or a ticket, checks it against the codebase, and always asks the route in one question form: plan first, straight to execute, <code>wayfinder</code>, or investigate when the answer is a finding and not a change. It writes the brief note first, and beyond that nothing is written or built before your answer. Every route but investigate asks the run options and records them on a plan note. On straight to execute a background build worker session builds the change in its own worktree and takes it through tests, red team, your check, docs and the remember pass, one recorded step at a time. On the plan-guide route it scaffolds the plan note and ends with an offer to run the plan flow on it.</p>
 <p class="ref__line"><span class="step-label">Trigger</span>A session opens with a new piece of work and no plan note exists for it yet.</p>
 <p class="ref__example">Here's the ticket: &lt;link&gt;. We need bulk order editing in the admin.</p>
 </dd>
@@ -151,7 +151,7 @@
 <div id="execution-guide">
 <dt><code>execution-guide</code></dt>
 <dd>
-<p>Execution mechanics after a plan is approved: topic recall at the start, delegation to worker agents, progress reports in a fixed format, the doc update pass, and debugging with runtime evidence. Its direct route section runs the six recorded steps, in the lead in drive mode or in a <code>chain</code> worker session that alone resumes the chain.</p>
+<p>Execution mechanics after a plan is approved: topic recall at the start, delegation to worker agents, progress reports in a fixed format, the doc update pass, and debugging with runtime evidence. Its straight to execute section runs the six recorded steps in a <code>build</code> worker session that resumes from its step lines.</p>
 <p class="ref__line"><span class="step-label">Trigger</span>Starting execution of an approved plan, or debugging a runtime or integration issue.</p>
 <p class="ref__example">The plan is approved, go ahead and implement it.</p>
 </dd>

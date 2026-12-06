@@ -278,7 +278,7 @@
 </div>
 <div>
 <dt><code>TOOLKIT_LEAD_FLOWS=1</code></dt>
-<dd><p>Lets a lead session run the plan flow and the execute flow itself, which <code>lead-flow-guard.sh</code> refuses otherwise. Set it in the shell outside the conversation. A launcher that starts a session to run one flow sets it for that session.</p></dd>
+<dd><p>Lets a lead session run the plan flow, the execute flow and the ship flow itself, which <code>lead-flow-guard.sh</code> refuses otherwise, and turns the denial of a lead's merge by <code>merge-guard.sh</code> into an ask. Set it in the shell outside the conversation. A launcher that starts a session to run one flow sets it for that session.</p></dd>
 </div>
 <div>
 <dt><code>CLAUDE_PROTECTED_BRANCHES</code></dt>

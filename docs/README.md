@@ -9,7 +9,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`brief-template.md`](brief-template.md): the shape of the brief that opens a piece of work.
 - [`agents.md`](agents.md): the 14 worker agents and the conductor and leaf-worker model.
 - [`commands.md`](commands.md): the nine slash commands, among them `/toolkit:setup`, `/toolkit:topic`, `/toolkit:override`, `/toolkit:report-bug` and the thinking tools.
-- [`hooks.md`](hooks.md): the fourteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
+- [`hooks.md`](hooks.md): the fifteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
 - [`rules.md`](rules.md): the write-time rules injected into every session and every worker.
 - [`scripts.md`](scripts.md): the shipped scripts and their guardrails.
 - [`workflows.md`](workflows.md): the multi-agent workflows, which are the review engine, the plan flow, the execute flow and the ship flow.
@@ -53,6 +53,9 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md): Lead makes the worktree for every file-writing worker. Amends [`0020`](decisions/0020-lead-owns-plan-worktrees.md).
 - [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md): Lead never runs the plan or execute flow. Amends [`0005`](decisions/0005-approval-offers-the-execute-flow.md) and [`0015`](decisions/0015-lead-and-worker-sessions.md).
 - [`0024`](decisions/0024-seat-run-before-push.md): Seat run before push. Amends [`0004`](decisions/0004-execute-flow-asks-nothing-after-approval.md), [`0020`](decisions/0020-lead-owns-plan-worktrees.md) and [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md).
+- [`0025`](decisions/0025-lead-directs-and-never-does-the-work.md): Lead directs and never does the work. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md), [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md) and [`0024`](decisions/0024-seat-run-before-push.md).
+- [`0026`](decisions/0026-every-worker-question-goes-through-the-lead.md): Every worker question goes through the lead. Supersedes the Questions bullet of [`0015`](decisions/0015-lead-and-worker-sessions.md).
+- [`0027`](decisions/0027-brief-note-is-the-leads-desk.md): Brief note is the lead's desk.
 
 ## Context notes
 
