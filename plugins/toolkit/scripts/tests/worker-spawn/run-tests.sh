@@ -166,7 +166,7 @@ case_; run "${BASE[@]}" --note "$BARE"
 case_; run "${BASE[@]}" --type build --note "$BARE"
 { [ "$RC" -eq 2 ] && no_stub; } && ok "a build note with no ceiling exits 2 with no stub call" || no "build no ceiling (rc=$RC): $ERR"
 case_; run "${BASE[@]}" --type chain
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ] && grep -qF 'in build mode on the plan note' "$CASE/prompt"; } \
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ] && grep -qF 'run the Straight to execute section of' "$CASE/prompt"; } \
   && ok "--type chain starts worker-build-<key> from worker-build.md" || no "chain spawn (rc=$RC): $OUT $ERR"
 
 C="$T/copy"; mkdir -p "$C/scripts" "$C/templates" "$C/hooks"; cp "$SPAWN" "$C/scripts/"; cp -R "$TOOLKIT/scripts/lib" "$C/scripts/"; cp -R "$TOOLKIT/hooks/lib" "$C/hooks/"
