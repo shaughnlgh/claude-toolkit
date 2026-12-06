@@ -85,8 +85,7 @@ REPO_OVERRIDE_RES = {
 # The two old route values read as execute.
 ROUTES = {"plan", "execute", "direct-chain", "direct-drive"}
 APPROVED_BY_RE = re.compile(r"^(user|lead-grant-[0-9]{4}-[0-9]{2}-[0-9]{2})$")
-MERGE_AUTHORIZED_RE = re.compile(r"^[1-9][0-9]*$")
-ROUTE_KEYS = ["route", "approved_by", "merge_authorized", "brief"]
+ROUTE_KEYS = ["route", "approved_by", "brief"]
 VALIDATED_KEYS = (set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS) | set(REPO_OVERRIDE_RES)
                   | set(ROUTE_KEYS))
 
@@ -258,7 +257,7 @@ def brief_exists(path, name):
 
 
 def check_route_keys(fm, path, violations):
-    """Value-check route, approved_by, merge_authorized and brief. An absent or blank key is never a violation."""
+    """Value-check route, approved_by and brief. An absent or blank key is never a violation."""
     for key in ROUTE_KEYS:
         v = fm.get(key, "")
         if v == "":
@@ -272,9 +271,6 @@ def check_route_keys(fm, path, violations):
         elif key == "approved_by":
             if not APPROVED_BY_RE.match(v):
                 violations.append("approved_by: must be user or lead-grant-<date>")
-        elif key == "merge_authorized":
-            if not MERGE_AUTHORIZED_RE.match(v):
-                violations.append("merge_authorized: must be a PR or MR number")
         elif not SLUG_RE.match(v) or not brief_exists(path, v):
             violations.append("brief: no 'brief - <v>.md' beside the note or in a sibling directory")
 

@@ -108,10 +108,8 @@ run "61 route: direct-drive (an old value) validates" "$FX/2026-12-05-route-old/
 run "62 approved_by outside user and lead-grant-<date> is a violation" "$FX/2026-12-05-approved-by-bad/plan - approved-by-bad.md" 1 "approved_by: must be user or lead-grant-<date>"
 run "63 a brief with no brief note beside or in a sibling directory is a violation" "$FX/2026-12-05-brief-missing/plan - brief-missing.md" 1 "brief: no 'brief - <v>.md' beside the note or in a sibling directory"
 run "64 a brief note in a sibling directory validates" "$FX/2026-12-05-brief-sibling/plan - brief-sibling.md" 0 "OK:"
-run "65 merge_authorized: abc is a violation (a PR or MR number only)" "$FX/2026-12-05-merge-authorized-bad/plan - merge-authorized-bad.md" 1 "merge_authorized: must be a PR or MR number"
 run "66 route: plan validates" "$FX/2026-12-05-route-plan/plan - route-plan.md" 0 "OK:"
 run "67 approved_by: lead-grant-<date> validates" "$FX/2026-12-05-approved-ok/plan - approved-ok.md" 0 "OK:"
-run "68 merge_authorized: 12 validates" "$FX/2026-12-05-merge-authorized-ok/plan - merge-authorized-ok.md" 0 "OK:"
 run "69 a brief note beside the note validates" "$FX/2026-12-05-brief-beside/plan - brief-beside.md" 0 "OK:"
 
 echo

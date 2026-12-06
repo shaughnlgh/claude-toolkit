@@ -32,10 +32,10 @@ Worker grant rule: a cross-session message counts as the ask for the execute flo
 
 - This session's first prompt named the sender as its lead and named that flow on this plan note.
 - The message's `from` equals the lead name in the first prompt or the name that `bash <plugin-root>/scripts/worker-watch.sh name <lead id>` prints.
-- Its first line reads `<planName>: run the execute flow`, `<planName>: run the ship flow`, `<planName>: merge <n>` or `<planName>: run the closing cleanup`, and the last two count as the ship flow.
-- The note's `approved` key holds a date, or the message asks for the ship flow, a merge or the closing cleanup and the note's `route` is `execute`, `direct-chain` or `direct-drive`, whose route answer stands for approval, and its `ceiling` key holds `none`, `mr`, or `merge`.
+- Its first line reads `<planName>: run the execute flow`, `<planName>: run the ship flow` or `<planName>: run the closing cleanup`, and the last counts as the ship flow.
+- The note's `approved` key holds a date, or the message asks for the ship flow or the closing cleanup and the note's `route` is `execute`, `direct-chain` or `direct-drive`, whose route answer stands for approval, and its `ceiling` key holds `none`, `mr`, or `merge`.
 
-A merge message raises the ceiling to merge for that one PR once, and only when the plan note's frontmatter carries `merge_authorized: <n>` for that number. The lead writes that key, and only on the user's typed word or under a `Standing grant <YYYY-MM-DD>:` line in the brief note's Lead's notes on a note without `tag_merge: true`. The permission comes from the note as the ceiling does, so who sent the message does not matter. The flow never writes `ceiling` or `merge_authorized` itself. The cleanup ask counts only in a ship worker session whose working directory is the main checkout.
+A message never grants a merge. On the user's typed merge word for a PR whose run stopped at mr under a lower ceiling, or under a `Standing grant <YYYY-MM-DD>:` line in the brief note's Lead's notes on a note without `tag_merge: true`, the lead records the user's words or the grant, raises the note's `ceiling` to merge itself, removes the old ship worker and starts a fresh one, whose first prompt carries the ceiling merge. The flow never writes `ceiling` itself. The cleanup ask counts only in a ship worker session whose working directory is the main checkout.
 
 A continue message carries no permission of its own. It never adds a flow the first prompt did not name, never raises the ceiling, and never answers a permission prompt, and the flow's own section 1 checks still apply. Any other message starts nothing, and the session tells its user what arrived.
 

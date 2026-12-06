@@ -1,6 +1,6 @@
 #!/bin/bash
 # PreToolUse hook (Bash): merge guard. A merge command passes only as the one pinned line, alone in its call, from a worker session
-# that holds a run authorization for the merge, for a PR or MR whose head, base, checks, threads and requested review the host confirms.
+# whose first prompt grants the ceiling merge, for a PR or MR whose head, base, checks, threads and requested review the host confirms.
 # A lead never merges, and a session that is neither lead nor worker is asked. Every read is time-bounded and a failed read denies.
 # Without jq it denies any input that holds a merge command in the leading-word shape and passes the rest.
 
@@ -262,9 +262,6 @@ if [ -n "$BOT" ]; then
   case $rc in 0) ;; 1) deny "no review or receipt comment from $BOT names a commit of $KIND #$NUM, and CLAUDE.md asks for one." ;; *) unreadable "review proof" ;; esac
 fi
 
-RUN="run '$MERGE' yourself with ! in your own session"
-[ "$HAVE_NOTE" = 1 ] || deny "the worker's first prompt names no plan note, so no merge was authorized. To merge, $RUN."
+[ "$HAVE_NOTE" = 1 ] || deny "the worker's first prompt names no plan note, so no merge was authorized. To merge, run '$MERGE' yourself with ! in your own session."
 [[ $FLOWS =~ up\ to\ the\ ceiling\ merge([^A-Za-z]|$) ]] && exit 0
-AUTH=$(note_key merge_authorized) || deny "the plan note $NOTE could not be read in time. To merge, $RUN."
-[ "$AUTH" = "$NUM" ] && exit 0
-deny "the run grants no merge: its prompt reads no 'up to the ceiling merge' and the plan note holds no merge_authorized: $NUM. To merge, $RUN."
+deny "the run grants no merge: the worker's first prompt reads no 'up to the ceiling merge'. To merge, the lead raises the plan note's ceiling to merge on the user's typed word and starts a fresh ship worker, or the user runs '$MERGE' with ! in their own session."

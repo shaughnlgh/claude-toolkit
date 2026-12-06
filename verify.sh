@@ -720,7 +720,7 @@ rm -rf "$onh"
 
 echo "== Plan validator =="
 out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "plan-validator fixture suite" "$out" 70
+suite_ok "plan-validator fixture suite" "$out" 68
 out="$(bash "$P/scripts/tests/validate-brief/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "brief-validator fixture suite" "$out" 20
 
@@ -1158,7 +1158,7 @@ if [ -z "$lm_stale_hits" ]; then ok "no file under plugins/ holds a phrase of th
 lm_dc="$(grep -rnF --include='*.md' 'direct-chain' "$P/skills" "$P/doctrine" | grep -vF -e '`execute`' -e 'route: execute')"
 if [ -z "$lm_dc" ]; then ok "every line under skills and doctrine that names direct-chain also names execute"; else no "a line names direct-chain without execute -> $(printf '%s' "$lm_dc" | head -1 | cut -c1-120)"; fi
 lm_gr="$(grep -F '`<planName>: run the execute flow`' "$P/skills/execute-flow/SKILL.md")"
-if so_has "$lm_gr" '`<planName>: merge <n>`' '`<planName>: run the closing cleanup`'; then ok "the execute-flow grant rule accepts <planName>: merge <n> and <planName>: run the closing cleanup"; else no "the execute-flow grant rule lost <planName>: merge <n> or <planName>: run the closing cleanup"; fi
+if so_has "$lm_gr" '`<planName>: run the closing cleanup`'; then ok "the execute-flow grant rule accepts <planName>: run the closing cleanup"; else no "the execute-flow grant rule lost <planName>: run the closing cleanup"; fi
 if jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | test("merge-guard.sh")) | select(.timeout >= 30)' "$P/hooks/hooks.json" >/dev/null 2>&1; then ok "hooks.json registers merge-guard.sh under the Bash matcher with a timeout of at least 30"; else no "hooks.json does not register merge-guard.sh under the Bash matcher with a timeout of at least 30"; fi
 lm_c13="$(sed -n '/^Offer or keep the rule only while/,/^- It exits non-zero and the file holds no merge rule/p' "$P/commands/setup.md")"
 if so_has "$lm_c13" 'merge-guard.sh' 'hooks.json'; then ok "setup check 13 names merge-guard.sh and hooks.json in its offer condition"; else no "setup check 13 lost merge-guard.sh or hooks.json in its offer condition"; fi
