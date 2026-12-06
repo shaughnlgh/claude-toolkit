@@ -298,6 +298,10 @@ for ts in '"2026-01-01T00:00:00.000+00:00"' null; do
   { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a limit line with no resetsAt and an unreadable timestamp ($ts) holds for five hours" || no "limit unreadable timestamp $ts (rc=$RC): $OUT"
 done
 
+case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; mkdir -p "$T/projects/-repo-a"
+jq -c 'del(.quotaLimits.resetsAt, .apiErrorParams.rate_limit_info.resetsAt) | .sessionId = "x" | .timestamp = null' "$FIX" > "$T/projects/-repo-a/sess-$A.jsonl"; touch -t "$(ago 21600)" "$T/projects/-repo-a/sess-$A.jsonl"; watch
+case $OUT in "LIMIT worker-execute-$A $A "*" sess-$A") ok "a limit line with no resetsAt and an unreadable timestamp resets five hours after the transcript mtime" ;; *) no "limit mtime anchor (rc=$RC): $OUT" ;; esac
+
 case_; worker "$A"; worker "$B"; stored "$A" busy; stored "$B" busy; agents "$(WAITING "$A")" "$(IDLE_DONE "$B")"; limit "sess-$A" 50
 jq -c 'del(.quotaLimits.rateLimitType, .apiErrorParams.rate_limit_info.rateLimitType)' "$T/projects/-repo-a/sess-$A.jsonl" > "$T/typeless.jsonl" && mv "$T/typeless.jsonl" "$T/projects/-repo-a/sess-$A.jsonl"; watch
 { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$B")" = busy ]; } && ok "a limit line with no rateLimitType holds another worker's IDLE" || no "typeless limit hold (rc=$RC): $OUT"
