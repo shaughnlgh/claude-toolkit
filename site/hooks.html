@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooks - claude-toolkit</title>
-<meta name="description" content="The 14 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
+<meta name="description" content="The 15 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,7 +32,7 @@
 <div class="wrap">
 <p class="crumbs"><a href="index.html">Home</a> / Reference / Hooks</p>
 <h1>Hooks</h1>
-<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 14 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
+<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 15 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
 <nav aria-label="On this page">
 <ul class="jump">
 <li><a href="#pre-tool">PreToolUse <span class="jump__n">8</span></a></li>
@@ -50,12 +50,12 @@
 <section class="section">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">Across all 14</p>
+<p class="eyebrow">Across all 15</p>
 <h2>Two properties</h2>
 </div>
 <div class="prose">
 <p><strong>Fails safe.</strong> No hook can crash or hang your session. <code>protect-files.sh</code> and <code>block-dangerous-commands.sh</code> need <code>jq</code> to parse the tool call, so without it they block that one write or command rather than let a check that cannot run pass. The other hooks fall back to less output, or do nothing, when they cannot run.</p>
-<p><strong>Reads no network</strong>, with one exception: the verbose mode of <code>session-start.sh</code> (<code>TOOLKIT_SESSION_VERBOSE=1</code>) calls <code>gh pr view</code> when the <code>gh</code> CLI is installed. Every other path is local: file reads, git plumbing, <code>jq</code> and OS notification APIs.</p>
+<p><strong>Reads no network</strong>, with two exceptions: the verbose mode of <code>session-start.sh</code> (<code>TOOLKIT_SESSION_VERBOSE=1</code>) calls <code>gh pr view</code> when the <code>gh</code> CLI is installed, and <code>merge-guard.sh</code> reads the PR or MR head, base, checks, review threads and review comments through <code>gh</code> and <code>glab</code>, only when a worker runs the pinned merge line. Each of those reads is time-bounded, and a read that fails denies the merge. Every other path is local: file reads, git plumbing, <code>jq</code> and OS notification APIs.</p>
 </div>
 </div>
 </section>
@@ -108,9 +108,17 @@
 <div id="lead-flow-guard">
 <dt><code>lead-flow-guard.sh</code><span class="ref__meta"><span class="tag tag--block">Blocks</span></span></dt>
 <dd>
-<p>Denies a launch of the <code>plan-builder</code> or <code>execute-runner</code> workflow by a lead session, which is a session that can start worker sessions and does not open as a worker. The reason names the <code>worker-spawn.sh</code> command, and the lead offers the worker instead. Worker sessions, subagents and sessions that cannot start workers pass. It is a workflow guard, not a security boundary.</p>
+<p>Denies a launch of the <code>plan-builder</code>, <code>execute-runner</code> or <code>ship-runner</code> workflow by a lead session, which is a session that can start worker sessions and does not open as a worker. The reason names the <code>worker-spawn.sh</code> command, and the lead offers the worker instead. Worker sessions, subagents and sessions that cannot start workers pass. It is a workflow guard, not a security boundary.</p>
 <p class="ref__line"><span class="step-label">Matcher</span><code>Workflow</code></p>
 <p class="ref__line"><span class="step-label">Setting</span><code>TOOLKIT_LEAD_FLOWS=1</code> is the only override, set outside the conversation. A launcher that starts a session to run one flow sets it for that session.</p>
+</dd>
+</div>
+<div id="merge-guard">
+<dt><code>merge-guard.sh</code><span class="ref__meta"><span class="tag tag--block">Blocks</span></span></dt>
+<dd>
+<p>Denies every <code>gh pr merge</code> or <code>glab mr merge</code> that is not the one pinned line, alone in its call, run by a worker whose run grants the merge, for a pull request or merge request whose head, base, checks, review threads and requested review the host confirms. A lead never merges, and a session that is neither lead nor worker is asked. A read that cannot finish denies. It narrows the allow rule that <code>/toolkit:setup</code> check 13 offers, and it is a workflow guard, not a security boundary.</p>
+<p class="ref__line"><span class="step-label">Matcher</span><code>Bash</code></p>
+<p class="ref__line"><span class="step-label">Setting</span><code>MERGE_GUARD_READ_SECONDS</code> sets the bound for each read, default 8.</p>
 </dd>
 </div>
 <div id="design-rules-reminder">

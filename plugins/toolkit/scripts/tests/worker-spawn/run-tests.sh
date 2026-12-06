@@ -103,8 +103,8 @@ case_; run "${BASE[@]}" --model 'claude-opus-4-7[1m]'
 [ "$(argv_pair --model)" = 'claude-opus-4-7[1m]' ] && ok "a model with the [1m] suffix spawns" || no "[1m] model (rc=$RC): $ERR"
 case_; run "${BASE[@]}" --plan -
 { [ "$RC" -eq 2 ] && no_stub; } && ok "an execute worker with --plan - exits 2 with no stub call" || no "execute plan - (rc=$RC): $ERR"
-case_; run "${BASE[@]}" --type chain --plan -
-{ [ "$RC" -eq 2 ] && grep -qF 'takes a plan name in --plan' "$CASE/err" && no_stub; } && ok "a chain worker with --plan - exits 2 naming --plan with no stub call" || no "chain plan - (rc=$RC): $ERR"
+case_; run "${BASE[@]}" --type build --plan -
+{ [ "$RC" -eq 2 ] && grep -qF 'takes a plan name in --plan' "$CASE/err" && no_stub; } && ok "a build worker with --plan - exits 2 naming --plan with no stub call" || no "build plan - (rc=$RC): $ERR"
 case_; OUT="$(cd "$T" && bash "$SPAWN" "${BASE[@]}" --note "notes/plan - proj-12.md" 2>"$CASE/err")"; RC=$?
 grep -qxF "Plan note: $NOTE" "$CASE/prompt" && ok "a relative --note reaches the prompt as an absolute path" || no "relative note (rc=$RC): $(grep '^Plan note' "$CASE/prompt" 2>&1) $(cat "$CASE/err")"
 QUOTED="$T/quoted/plan - proj-12.md"; mkdir -p "$T/quoted"
@@ -151,7 +151,7 @@ case_; echo 'not json' > "$CASE/agents.1"; run "${BASE[@]}"
 case_; echo 'not json' > "$CASE/agents"; run "${BASE[@]}"
 { [ "$RC" -eq 3 ] && no_spawn; } && ok "three failed agents reads exit 3 with no spawn" || no "three bad reads (rc=$RC): $OUT"
 
-for ty in plan execute ship chain investigate; do
+for ty in plan execute ship build investigate; do
   case_
   if [ "$ty" = investigate ]; then run "${BASE[@]}" --type "$ty" --note - --plan -; want=none; else run "${BASE[@]}" --type "$ty"; want=$NOTE; fi
   P="$CASE/prompt"
@@ -163,11 +163,11 @@ grep -qF 'The ceiling none is' "$CASE/prompt" && ok "an investigate prompt holds
 
 case_; run "${BASE[@]}" --note "$BARE"
 { [ "$RC" -eq 2 ] && no_stub; } && ok "an execute note with no ceiling exits 2 with no stub call" || no "no ceiling (rc=$RC): $ERR"
-case_; run "${BASE[@]}" --type chain --note "$BARE"
-{ [ "$RC" -eq 2 ] && no_stub; } && ok "a chain note with no ceiling exits 2 with no stub call" || no "chain no ceiling (rc=$RC): $ERR"
+case_; run "${BASE[@]}" --type build --note "$BARE"
+{ [ "$RC" -eq 2 ] && no_stub; } && ok "a build note with no ceiling exits 2 with no stub call" || no "build no ceiling (rc=$RC): $ERR"
 case_; run "${BASE[@]}" --type chain
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-chain-proj-12" ] && grep -qF 'in chain mode on the plan note' "$CASE/prompt"; } \
-  && ok "a chain spawn loads worker-chain.md and names the session worker-chain-<key>" || no "chain spawn (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ] && grep -qF 'in build mode on the plan note' "$CASE/prompt"; } \
+  && ok "--type chain starts worker-build-<key> from worker-build.md" || no "chain spawn (rc=$RC): $OUT $ERR"
 
 C="$T/copy"; mkdir -p "$C/scripts" "$C/templates" "$C/hooks"; cp "$SPAWN" "$C/scripts/"; cp -R "$TOOLKIT/scripts/lib" "$C/scripts/"; cp -R "$TOOLKIT/hooks/lib" "$C/hooks/"
 printf 'You are {{worker_name}} with {{unknown}}.\n' > "$C/templates/worker-execute.md"
@@ -281,7 +281,7 @@ rmdir "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"
 GMAIN="$T/gitmain"; GWT="$T/gitwt"; GBARE="$T/gitbare.git"
 git init -q "$GMAIN" && git -C "$GMAIN" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init && git -C "$GMAIN" worktree add -q -b wt "$GWT"
 mkdir -p "$GMAIN/sub/dir"; git init -q --bare "$GBARE"
-for ty in chain execute ship; do
+for ty in build execute ship; do
   case_; vnote "$OLD"; seen_before_start; run "${VBASE[@]}" --type "$ty" --cwd "$GMAIN"
   { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ] && [ -n "$ERR" ]; } && ok "a $ty worker in a main checkout gives INMAIN exit 15 with a stderr line" || no "$ty in main (rc=$RC): $OUT $ERR"
   { no_stub && no_spawn && [ ! -e "$SP/workers" ] && ! grep -qF "worker-$ty-proj-12" "$VNOTE"; } && ok "a refused $ty start calls no claude, writes no workers line and leaves no placeholder entry" || no "$ty refusal left traces: $(ls "$CASE") $(cat "$VNOTE")"
@@ -296,40 +296,59 @@ for ty in chain execute ship; do
   case_; run "${BASE[@]}" --type "$ty" --cwd "$T/repo"
   { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-$ty-proj-12" ]; } && ok "a $ty worker with --cwd outside any git repo starts" || no "$ty outside a repo (rc=$RC): $OUT $ERR"
 done
-for ty in chain ship; do
+for ty in build ship; do
   case_; run "${BASE[@]}" --type "$ty" --seat --cwd "$GMAIN"
   { [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--seat with a $ty worker exits 2 and starts nothing" || no "--seat with $ty (rc=$RC): $OUT $ERR"
 done
 case_; run "${BASE[@]}" --seat --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GMAIN" ]; } && ok "an execute worker started with --seat starts in a main checkout, because the seat run needs it by design" || no "--seat in main (rc=$RC): $OUT $ERR"
-# A seat run stops with LEAD while its own lead holds the main checkout, so --seat refuses before the start.
 ORIG=$PWD
+SEATOK='{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; }'
 case_; cd "$GMAIN" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 17 ] && [ "$OUT" = "LEADSEAT $GMAIN" ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "a --seat spawn run from the main checkout gives LEADSEAT exit 17 with an empty agents answer" || no "LEADSEAT from main (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn from the main checkout starts the seat worker" || no "--seat from main (rc=$RC): $OUT $ERR"
 case_; vnote "$OLD"; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
 run "${VBASE[@]}" --seat --cwd "$GMAIN"
-{ [ "$RC" -eq 17 ] && [ "$OUT" = "LEADSEAT $GMAIN" ] && no_spawn && [ ! -e "$SP/workers" ] && ! grep -qF worker-execute-proj-12 "$VNOTE"; } && ok "a --seat spawn whose lead holds the main checkout gives LEADSEAT exit 17, starts nothing and writes no note entry" || no "LEADSEAT from the agents row (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn with the lead in the main checkout in the agents row starts the seat worker" || no "--seat with the lead in the agents row (rc=$RC): $OUT $ERR"
 LEADWT="$GMAIN/.claude/worktrees/lead-lead-sid-1"; git -C "$GMAIN" worktree add -q --detach "$LEADWT"
 case_; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$LEADWT" > "$CASE/agents"
 cd "$LEADWT" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "LEADSEAT is not given when the lead sits in a linked worktree of the main checkout" || no "LEADSEAT from a linked worktree (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn from a linked worktree of the main checkout starts the seat worker" || no "--seat from a linked worktree (rc=$RC): $OUT $ERR"
 case_; printf '[{"name":"worker-execute-proj-9","sessionId":"other-sid-2","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
 cd "$LEADWT" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "LEADSEAT is not given when another session holds the main checkout, because the seat run waits in the queue for it" || no "LEADSEAT from another holder (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn with another holder of the main checkout starts the seat worker" || no "--seat with another holder (rc=$RC): $OUT $ERR"
 case_; cd "$GMAIN/.claude/worktrees" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 17 ] && [ "$OUT" = "LEADSEAT $GMAIN" ] && no_spawn; } && ok "LEADSEAT is given when the shell sits in the worktrees folder itself, which is no linked worktree" || no "LEADSEAT from the worktrees folder (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn from the worktrees folder starts the seat worker" || no "--seat from the worktrees folder (rc=$RC): $OUT $ERR"
 case_; cd "$T/repo" && run "${BASE[@]}" --seat --cwd "$T/repo"; cd "$ORIG"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "LEADSEAT is not given for a --cwd outside any git repo, such as a projects root" || no "LEADSEAT outside a repo (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn with a --cwd outside any git repo starts the seat worker" || no "--seat outside a repo (rc=$RC): $OUT $ERR"
 case_; : > "$CASE/nobg"; cd "$GMAIN" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 12 ] && [ "$OUT" = NOBG ] && no_spawn; } && ok "a --seat spawn from the main checkout in a session that is no lead gives NOBG, not LEADSEAT" || no "NOBG before LEADSEAT (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 12 ] && [ "$OUT" = NOBG ] && no_spawn; } && ok "a --seat spawn from the main checkout in a session that is no lead gives NOBG" || no "NOBG (rc=$RC): $OUT $ERR"
 mkdir -p "$GMAIN/src"
 case_; cd "$GMAIN/src" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 17 ] && [ "$OUT" = "LEADSEAT $GMAIN" ] && no_spawn; } && ok "LEADSEAT is given when the lead's shell sits in a plain subdirectory of the main checkout" || no "LEADSEAT from a subdirectory (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn from a plain subdirectory of the main checkout starts the seat worker" || no "--seat from a subdirectory (rc=$RC): $OUT $ERR"
 case_; cd "$(dirname "$GMAIN")" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "LEADSEAT is not given when the lead's shell sits in a projects root, which is no checkout" || no "LEADSEAT from a projects root (rc=$RC): $OUT $ERR"
-case_; printf 'not json' > "$CASE/agents"
-cd "$LEADWT" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
-{ [ "$RC" -eq 3 ] && grep -qF 'seat-check gave no answer' "$CASE/err" && no_spawn; } && ok "a --seat spawn whose seat-check read keeps failing exits 3 and starts nothing" || no "LEADSEAT seat-check stall (rc=$RC): $OUT $ERR"
+eval "$SEATOK" && ok "a --seat spawn from a projects root starts the seat worker" || no "--seat from a projects root (rc=$RC): $OUT $ERR"
+# --main starts the closing cleanup of a ship worker in the main checkout.
+case_; run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GMAIN" ]; } && ok "--type ship --main starts in the main checkout" || no "ship --main (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type build --main --cwd "$GMAIN"
+{ [ "$RC" -eq 2 ] && no_spawn; } && ok "--main with --type build exits 2 and starts nothing" || no "build --main (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --main --seat --cwd "$GMAIN"
+{ [ "$RC" -eq 2 ] && no_spawn; } && ok "--main with --seat exits 2 and starts nothing" || no "--main --seat (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --cwd "$GMAIN"
+{ [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ]; } && ok "--type ship in the main checkout with no --main still gives INMAIN" || no "ship without --main (rc=$RC): $OUT $ERR"
+QDIR="$GMAIN/.git/toolkit-seat-queue"; mkdir -p "$QDIR"; printf 'seated\n' > "$QDIR/1700000000-seat-sid-9"
+case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
+run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
+{ [ "$RC" -eq 18 ] && [ "$OUT" = "SEATED $GMAIN" ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--type ship --main while the seat queue holds a seated entry gives SEATED exit 18 and starts nothing" || no "ship --main while seated (rc=$RC): $OUT $ERR"
+rm -f "$QDIR/1700000000-seat-sid-9"
+: > "$QDIR/1700000000-seat-sid-9"
+case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
+run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ]; } && ok "--type ship --main while the seat queue holds only a waiter starts the worker" || no "ship --main with a waiter (rc=$RC): $OUT $ERR"
+rm -f "$QDIR/1700000000-seat-sid-9"
+case_; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"busy","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
+run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ]; } && ok "--type ship --main while an unqueued session sits in the main checkout starts the worker" || no "ship --main with an unqueued holder (rc=$RC): $OUT $ERR"
 # A git before 2.31 has no --path-format, and the refusal must still hold there.
 REALGIT=$(command -v git); mkdir -p "$T/oldgit"
 printf '#!/bin/sh\ncase " $* " in *--path-format*) echo "fatal: unknown option --path-format" >&2; exit 129 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$T/oldgit/git"; chmod +x "$T/oldgit/git"
@@ -341,7 +360,7 @@ case_; PATH="$T/oldgit:$PATH" run "${BASE[@]}" --cwd "$GWT"
 { [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$GWT" ]; } && ok "an execute worker in a linked worktree starts with a git that lacks --path-format" || no "old git worktree (rc=$RC): $OUT $ERR"
 # The refusal reads git, so a PATH with no git must stop the script, never skip the check.
 mkdir -p "$T/nogit"; for c in basename dirname wc grep cat sed date jq claude awk head tr; do ln -sf "$(command -v "$c")" "$T/nogit/$c"; done
-case_; OUT="$(PATH="$T/nogit" /bin/bash "$SPAWN" "${BASE[@]}" --type chain --cwd "$GMAIN" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
+case_; OUT="$(PATH="$T/nogit" /bin/bash "$SPAWN" "${BASE[@]}" --type build --cwd "$GMAIN" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
 { [ "$RC" -eq 2 ] && [ "$ERR" = "error: git not found" ] && no_spawn; } && ok "a PATH with no git exits 2 before any start, so the INMAIN refusal never fails open" || no "no git (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type plan --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-plan-proj-12" ]; } && ok "a plan worker in a main checkout starts, because it writes only vault notes" || no "plan in main (rc=$RC): $OUT $ERR"

@@ -836,7 +836,7 @@ sessions:
     id:
     name: "ftest-lead"
 EOF
-  [ "$c" != direct ] || echo 'route: direct-chain'
+  [ "$c" != direct ] || echo 'route: execute'
   cat <<EOF
 ceiling: mr
 worker_model:
@@ -882,7 +882,7 @@ None.
 ## Validation Steps
 
 EOF
-  if [ "$c" = direct ]; then echo 'None. The direct route runs its own steps.'; else echo "1. $step"; fi
+  if [ "$c" = direct ]; then echo 'None. The straight to execute route runs its own steps.'; else echo "1. $step"; fi
   cat <<EOF
 
 ## Risks
@@ -1424,7 +1424,7 @@ EOF
     okn=$((okn + 1))
   done
   grep -qx 'e2e: required' "$sw/plan - s85-pass.md" && grep -qxF 'Validation deferred: STEP 1: [e2e] Run curl -fsS http://127.0.0.1:8123/marker.txt and confirm it prints slice (needs the seat)' "$sw/plan - s85-pass.md" && okn=$((okn + 1))
-  grep -qx 'route: direct-chain' "$sw/plan - s85-direct.md" && grep -qxF 'Validation deferred: tests (needs the seat)' "$sw/plan - s85-direct.md" && okn=$((okn + 1))
+  grep -qx 'route: execute' "$sw/plan - s85-direct.md" && grep -qxF 'Validation deferred: tests (needs the seat)' "$sw/plan - s85-direct.md" && okn=$((okn + 1))
   [ "$okn" -eq 4 ] && ok "seat_fixture_note pass and direct: validate-plan.py passes, the twelve run options and the case's own lines are there" || no "seat_fixture_note checks passed $okn of 4"
   [ "$(seat_last_summary "$sw/plan - s85-pass.md")" = "ship-flow stopped: at commit" ] && ok "seat_last_summary reads the last sessions entry" || no "seat_last_summary"
   [ "$(seat_spawn_mode)" = "permission_mode: auto" ] && ok "seat_spawn_mode prints exactly permission_mode: auto" || no "seat_spawn_mode"
