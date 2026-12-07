@@ -15,7 +15,7 @@ T="$(cd "$(mktemp -d -t wspawn.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/bin" "$T/repo" "$T/notes"
 unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR
-SP="$T/sessions/lead-sid-1/scratchpad"; mkdir -p "$SP"
+SP="$T/sessions/3a4b5c6d-1111-4222-8333-444455556666/scratchpad"; mkdir -p "$SP"
 
 # The stub answers agents.<n> before agents for the n-th agents call, and out/rc for a spawn.
 cat > "$T/bin/claude" <<'STUB'
@@ -109,12 +109,12 @@ case_; OUT="$(cd "$T" && bash "$SPAWN" "${BASE[@]}" --note "notes/plan - proj-12
 grep -qxF "Plan note: $NOTE" "$CASE/prompt" && ok "a relative --note reaches the prompt as an absolute path" || no "relative note (rc=$RC): $(grep '^Plan note' "$CASE/prompt" 2>&1) $(cat "$CASE/err")"
 QUOTED="$T/quoted/plan - proj-12.md"; mkdir -p "$T/quoted"
 printf -- '---\r\nstatus: approved\r\nceiling: "merge" \r\nsession_model: opus\r\n---\r\n' > "$QUOTED"
-case_; run "${BASE[@]}" --note "$QUOTED"
+case_; run "${BASE[@]}" --note "$QUOTED" --merge
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, session_model: opus. " "$CASE/prompt"; } \
   && ok "a quoted ceiling with trailing space in a CRLF note reads as validate-plan reads it" || no "quoted ceiling (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 THREADED="$T/threaded/plan - proj-12.md"; mkdir -p "$T/threaded"
 printf -- '---\nstatus: approved\nceiling: merge\nthread_mode: automatic\n---\n' > "$THREADED"
-case_; run "${BASE[@]}" --type ship --note "$THREADED"
+case_; run "${BASE[@]}" --type ship --note "$THREADED" --merge
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, thread_mode: automatic. " "$CASE/prompt"; } \
   && ok "a note's thread_mode reaches the template's run options" || no "thread_mode (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 DRAFTED="$T/drafted/plan - proj-12.md"; mkdir -p "$T/drafted"
@@ -155,7 +155,7 @@ for ty in plan execute ship build investigate; do
   case_
   if [ "$ty" = investigate ]; then run "${BASE[@]}" --type "$ty" --note - --plan -; want=none; else run "${BASE[@]}" --type "$ty"; want=$NOTE; fi
   P="$CASE/prompt"
-  { [ "$RC" -eq 0 ] && grep -qF "worker-$ty-proj-12" "$P" && grep -qF '"lead-proj"' "$P" && grep -qF lead-sid-1 "$P" \
+  { [ "$RC" -eq 0 ] && grep -qF "worker-$ty-proj-12" "$P" && grep -qF '"lead-proj"' "$P" && grep -qF 3a4b5c6d-1111-4222-8333-444455556666 "$P" \
     && grep -qxF "Plan note: $want" "$P" && grep -qF 'Build the widget' "$P" && grep -qF "$TOOLKIT/scripts/" "$P" && ! grep -qF '{{' "$P"; } \
     && ok "the $ty template fills every placeholder" || no "$ty template (rc=$RC): $ERR $(cat "$P" 2>&1)"
 done
@@ -306,11 +306,11 @@ ORIG=$PWD
 SEATOK='{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; }'
 case_; cd "$GMAIN" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
 eval "$SEATOK" && ok "a --seat spawn from the main checkout starts the seat worker" || no "--seat from main (rc=$RC): $OUT $ERR"
-case_; vnote "$OLD"; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
+case_; vnote "$OLD"; printf '[{"name":"lead-proj","sessionId":"3a4b5c6d-1111-4222-8333-444455556666","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
 run "${VBASE[@]}" --seat --cwd "$GMAIN"
 eval "$SEATOK" && ok "a --seat spawn with the lead in the main checkout in the agents row starts the seat worker" || no "--seat with the lead in the agents row (rc=$RC): $OUT $ERR"
-LEADWT="$GMAIN/.claude/worktrees/lead-lead-sid-1"; git -C "$GMAIN" worktree add -q --detach "$LEADWT"
-case_; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$LEADWT" > "$CASE/agents"
+LEADWT="$GMAIN/.claude/worktrees/lead-3a4b5c6d-1111-4222-8333-444455556666"; git -C "$GMAIN" worktree add -q --detach "$LEADWT"
+case_; printf '[{"name":"lead-proj","sessionId":"3a4b5c6d-1111-4222-8333-444455556666","pid":%s,"cwd":"%s","status":"idle","kind":"interactive"}]' "$$" "$LEADWT" > "$CASE/agents"
 cd "$LEADWT" && run "${BASE[@]}" --seat --cwd "$GMAIN"; cd "$ORIG"
 eval "$SEATOK" && ok "a --seat spawn from a linked worktree of the main checkout starts the seat worker" || no "--seat from a linked worktree (rc=$RC): $OUT $ERR"
 case_; printf '[{"name":"worker-execute-proj-9","sessionId":"other-sid-2","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
@@ -346,7 +346,7 @@ case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%
 run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ]; } && ok "--type ship --main while the seat queue holds only a waiter starts the worker" || no "ship --main with a waiter (rc=$RC): $OUT $ERR"
 rm -f "$QDIR/1700000000-seat-sid-9"
-case_; printf '[{"name":"lead-proj","sessionId":"lead-sid-1","pid":%s,"cwd":"%s","status":"busy","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
+case_; printf '[{"name":"lead-proj","sessionId":"3a4b5c6d-1111-4222-8333-444455556666","pid":%s,"cwd":"%s","status":"busy","kind":"interactive"}]' "$$" "$GMAIN" > "$CASE/agents"
 run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ]; } && ok "--type ship --main while an unqueued session sits in the main checkout starts the worker" || no "ship --main with an unqueued holder (rc=$RC): $OUT $ERR"
 # A git before 2.31 has no --path-format, and the refusal must still hold there.
@@ -432,12 +432,12 @@ mkscratch() { mkdir -p "$T/sessions/$1/scratchpad"; rm -f "$T/sessions/$1/scratc
 carry_clean() { rm -f "$PROJ"/*.jsonl "$SP/flow-run-options"; }
 mkscratch old-a; printf 'a1\told-worker\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad/workers"
 transcript "$PROJ/old-a.jsonl" 7
-transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-a/scratchpad"
+transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad"
 case_; run "${BASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$(sed -n 1p "$SP/workers" | cut -f2)" = old-worker ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 2 ]; } && ok "a spawn copies the old workers file in before the new record line" || no "carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
 transcript "$PROJ/old-a.jsonl" 7
-transcript "$PROJ/lead-sid-1.jsonl" 8 "$T/sessions/old-a/scratchpad"
+transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 8 "$T/sessions/old-a/scratchpad"
 case_; run "${BASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ]; } && ok "a transcript that names an old scratchpad but shares no message copies nothing" || no "no carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
@@ -446,7 +446,7 @@ printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad
 printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\nb1\tw-b\tplan\ty\t2\towns-worktree:no\n' > "$T/sessions/old-b/scratchpad/workers"
 transcript "$PROJ/old-a.jsonl" 7
 transcript "$PROJ/old-b.jsonl" 7 "$T/sessions/old-a/scratchpad"
-transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-a/scratchpad" "$T/sessions/old-b/scratchpad"
+transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad" "$T/sessions/old-b/scratchpad"
 case_; run "${BASE[@]}"
 grep -q 'w-b' "$SP/workers" 2>/dev/null && ok "after two id changes the newest earlier scratchpad's extra line arrives" || no "two changes (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
@@ -462,16 +462,45 @@ bigtranscript() {  # $1 file, $2 the scratchpad path the transcript names
 }
 mkscratch old-d; printf 'd1\tw-d\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-d/scratchpad/workers"
 bigtranscript "$PROJ/old-d.jsonl" ""
-bigtranscript "$PROJ/lead-sid-1.jsonl" "$T/sessions/old-d/scratchpad"
+bigtranscript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" "$T/sessions/old-d/scratchpad"
 case_; run "${BASE[@]}"
 grep -q 'w-d' "$SP/workers" 2>/dev/null && ok "a transcript with 1000 shared messages still carries the old workers file" || no "big carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
 # A scratchpad that holds only flow-run-options still receives the workers file.
 transcript "$PROJ/old-d.jsonl" 7
-transcript "$PROJ/lead-sid-1.jsonl" 7 "$T/sessions/old-d/scratchpad"
+transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-d/scratchpad"
 case_; printf 'tests: on\n' > "$SP/flow-run-options"; run "${BASE[@]}"
 { grep -q 'w-d' "$SP/workers" 2>/dev/null && [ "$(cat "$SP/flow-run-options")" = "tests: on" ] && [[ $ERR == *"copied workers from"* ]]; } && ok "a scratchpad holding only flow-run-options gets the workers file and keeps its options" || no "per-file carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
+
+# --merge is the lead's own grant: a ceiling-merge note renders only with it, and only for the types that merge.
+MNOTE="$T/notes/plan - merge-12.md"
+printf -- '---\nstatus: approved\nceiling: merge\nsession_model: opus\nsession_effort: high\n---\n' > "$MNOTE"
+case_; run "${BASE[@]}" --type ship --note "$MNOTE"
+{ [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "execute with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "execute --merge (rc=$RC): $OUT $ERR"
+mkdir -p "$T/sessions/lead-sid-1/scratchpad"
+case_; run "${BASE[@]}" --note "$MNOTE" --merge --scratchpad "$T/sessions/lead-sid-1/scratchpad"
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *uuid* ]]; } && ok "--merge with a scratchpad parent that is no uuid exits 2 and starts nothing" || no "--merge non-uuid lead (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --merge
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *--merge* ]]; } && ok "ship with --merge on a ceiling-mr note exits 2 and starts nothing" || no "ship --merge on mr note (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type build --note "$MNOTE"
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *--merge* ]]; } && ok "build on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "build merge note without --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type build --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ]; } && ok "build with --merge on a ceiling-merge note starts" || no "build --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type plan --note "$MNOTE" --merge
+{ [ "$RC" -eq 2 ] && no_spawn; } && ok "plan with --merge exits 2 and starts nothing" || no "plan --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type plan --note "$MNOTE"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-plan-proj-12" ]; } && ok "plan on a ceiling-merge note with no flag starts" || no "plan merge note (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --main --note "$MNOTE" --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ]; } && ok "ship --main on a ceiling-merge note with no --merge starts" || no "ship --main merge note (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --main --merge --note "$MNOTE" --cwd "$GMAIN"
+{ [ "$RC" -eq 2 ] && no_spawn; } && ok "ship --main --merge exits 2 and starts nothing" || no "ship --main --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --seat --note "$MNOTE" --cwd "$GMAIN"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "execute --seat on a ceiling-merge note with no --merge starts" || no "--seat merge note (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --seat --merge --note "$MNOTE" --cwd "$GMAIN"
+{ [ "$RC" -eq 2 ] && no_spawn; } && ok "execute --seat --merge exits 2 and starts nothing" || no "--seat --merge (rc=$RC): $OUT $ERR"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

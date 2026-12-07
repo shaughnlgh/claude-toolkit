@@ -166,7 +166,7 @@
 </div>
 <div>
 <dt><code>merge-guard.sh</code></dt>
-<dd>Denies every merge command that is not the one pinned line, run by a worker whose run grants the merge, on a pull request or merge request the host confirms is green with no open thread. A lead never merges.</dd>
+<dd>Denies every merge command that is not the one pinned line, run by a worker whose run grants the merge, on a pull request or merge request the host confirms is green with no open thread. The grant is the lead's own <code>worker-spawn.sh --merge</code> call in its transcript. A lead never merges.</dd>
 </div>
 <div>
 <dt><code>design-rules-reminder.sh</code></dt>
@@ -178,7 +178,7 @@
 </div>
 <div>
 <dt><code>worker-spawn-mode.sh</code></dt>
-<dd>Records the session's permission mode when it starts a worker session, so the worker session runs in the same mode. It prints nothing and never changes the call.</dd>
+<dd>Records the session's permission mode when it starts a worker session, so the worker session runs in the same mode. It never changes the call and denies a <code>--merge</code> spawn that is not one plain call.</dd>
 </div>
 <div>
 <dt><code>remember-guard.sh</code></dt>

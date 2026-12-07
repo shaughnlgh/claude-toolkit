@@ -1,6 +1,7 @@
 #!/bin/bash
 # PreToolUse hook (Bash): merge guard. A merge command passes only as the one pinned line, alone in its call, from a worker session
-# whose first prompt grants the ceiling merge, for a PR or MR whose head, base, checks, threads and requested review the host confirms.
+# whose first prompt grants the ceiling merge and whose lead's own transcript records the worker-spawn.sh --merge call that started this
+# session, for a PR or MR whose head, base, checks, threads and requested review the host confirms.
 # A lead never merges, and a session that is neither lead nor worker is asked. Every read is time-bounded and a failed read denies.
 # Without jq it denies any input that holds a merge command in the leading-word shape and passes the rest.
 
@@ -33,24 +34,7 @@ if [ -z "$CMD" ]; then
 fi
 case $CMD in *merge*) ;; *) exit 0 ;; esac
 
-# Strips heredoc bodies, because a quoted body is text. A body fed to a shell (bash, sh, zsh) stays.
-strip_heredocs() {
-  local line delim="" tabs=0 keep=0 l
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ -n "$delim" ]; then
-      l=$line; [ "$tabs" = 1 ] && l=${l#"${l%%[!$'\t']*}"}
-      [ "$l" = "$delim" ] && delim=""
-      [ "$keep" = 1 ] && printf '%s\n' "$line"
-      continue
-    fi
-    printf '%s\n' "$line"
-    if [[ $line =~ ^(.*[^<])?'<<'(-?)[[:space:]]*[\'\"]?([A-Za-z_][A-Za-z0-9_]*) ]]; then
-      delim=${BASH_REMATCH[3]} tabs=0 keep=0
-      [ -z "${BASH_REMATCH[2]}" ] || tabs=1
-      [[ ${BASH_REMATCH[1]} =~ (^|[[:space:];\&\|\(])(bash|sh|zsh)([[:space:]]|$) ]] && keep=1
-    fi
-  done <<<"$1"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/lib/merge-grant.sh" 2>/dev/null || deny "hooks/lib/merge-grant.sh could not be read, so a merge command cannot be checked. Run the merge yourself with ! in your own session."
 
 # Returns 0 when the segment runs a merge after its wrappers, shell groupers, quotes, an absolute path and gh or glab global flags.
 # A bash -c or eval payload is scanned on its own, which counts its merges and returns 1 for the segment.
@@ -161,7 +145,7 @@ if [ "$ROLE" != worker ] && [ "${TOOLKIT_LEAD_FLOWS:-}" != 1 ]; then
 fi
 
 PLUGIN_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-[ "$ROLE" != lead ] || deny "a lead session never merges. The ship worker merges: start it with bash '$PLUGIN_ROOT/scripts/worker-spawn.sh' --type ship and the other arguments the ship flow offer gives, or run '$MERGE' yourself with ! in your own session."
+[ "$ROLE" != lead ] || deny "a lead session never merges. The ship worker merges: start it as one plain call, bash $PLUGIN_ROOT/scripts/worker-spawn.sh --type ship, the other arguments the ship flow offer gives and, on the user's typed merge word or standing grant, --merge, or run '$MERGE' yourself with ! in your own session."
 [ "$ROLE" = worker ] || emit ask "this session is neither a lead nor a worker, so the merge '$MERGE' needs your yes."
 
 CWD=$(field .cwd)
@@ -172,10 +156,14 @@ rd git symbolic-ref --short refs/remotes/origin/HEAD || deny "origin/HEAD could 
 REF=$(<"$OUT"); BASE=${REF#origin/}
 
 FIRST_USER='[inputs | fromjson? | select(.type == "user")] | first // {} | (.message.content | if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end)'
-NOTE="" FLOWS=""
+NOTE="" FLOWS="" LEADID="" n=0
+LEAD_RE='session id ([0-9a-f-]{36})[.]$'
+SID=$(basename "$JT" .jsonl)
 rd bash -c 'head -n 200 "$2" | jq -r -n -R "$1"' _ "$FIRST_USER" "$JT" || deny "the worker's first prompt could not be read in time."
 # The last match wins: the template writes both lines after the lead's task text, which can hold a line of the same shape.
 while IFS= read -r line; do
+  [[ $n -eq 0 && $line =~ $LEAD_RE ]] && LEADID=${BASH_REMATCH[1]}
+  n=$((n + 1))
   [[ $line == "Plan note: "* ]] && NOTE=${line#Plan note: }
   [[ $line == "Flows granted:"* ]] && FLOWS=$line
 done <"$OUT"
@@ -263,5 +251,17 @@ if [ -n "$BOT" ]; then
 fi
 
 [ "$HAVE_NOTE" = 1 ] || deny "the worker's first prompt names no plan note, so no merge was authorized. To merge, run '$MERGE' yourself with ! in your own session."
-[[ $FLOWS =~ up\ to\ the\ ceiling\ merge([^A-Za-z]|$) ]] && exit 0
-deny "the run grants no merge: the worker's first prompt reads no 'up to the ceiling merge'. To merge, the lead raises the plan note's ceiling to merge on the user's typed word and starts a fresh ship worker, or the user runs '$MERGE' with ! in their own session."
+[[ $FLOWS =~ up\ to\ the\ ceiling\ merge([^A-Za-z]|$) ]] || deny "the run grants no merge: the worker's first prompt reads no 'up to the ceiling merge'. To merge, the lead starts a fresh ship worker with worker-spawn.sh --merge on the user's typed merge word or the user's standing grant, or the user runs '$MERGE' with ! in their own session."
+GRANT="$(dirname "${BASH_SOURCE[0]}")/lib/merge-grant.sh"
+rd bash -c '. "$1" && . "$2" && lead_granted_merge "$3" "$4"' _ "$LIB" "$GRANT" "$LEADID" "$SID"
+case $? in
+  0) exit 0 ;;
+  1) deny "no worker-spawn.sh --merge call of the lead started this session, so the run grants no merge. The lead starts a fresh ship worker with --merge on the user's typed merge word or standing grant, or the user runs '$MERGE' with ! in their own session." ;;
+  4) deny "the session that the worker's first prompt names as its lead reads as a worker session, and only a lead's worker-spawn.sh --merge call grants a merge. Run '$MERGE' yourself with ! in your own session." ;;
+  5) deny "the worker's first prompt names no lead session id that is a uuid, so the lead's transcript cannot be found. Run '$MERGE' yourself with ! in your own session." ;;
+  124 | 142) deny "the read budget ran out before the lead's transcript was read, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+  3) deny "no readable transcript of the lead that the worker's first prompt names was found, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+  6) deny "more than one transcript carries the session id of the lead that the worker's first prompt names, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+  7) deny "the lead's transcript could not be parsed, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+  *) deny "the merge grant could not be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+esac

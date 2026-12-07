@@ -56,6 +56,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0025`](decisions/0025-lead-directs-and-never-does-the-work.md): Lead directs and never does the work. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md), [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md) and [`0024`](decisions/0024-seat-run-before-push.md).
 - [`0026`](decisions/0026-every-worker-question-goes-through-the-lead.md): Every worker question goes through the lead. Supersedes the Questions bullet of [`0015`](decisions/0015-lead-and-worker-sessions.md).
 - [`0027`](decisions/0027-brief-note-is-the-leads-desk.md): Brief note is the lead's desk.
+- [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md): Merge grant comes from the lead's spawn call.
 
 ## Context notes
 

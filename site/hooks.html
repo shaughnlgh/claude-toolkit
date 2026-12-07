@@ -93,7 +93,7 @@
 <div id="worker-spawn-mode">
 <dt><code>worker-spawn-mode.sh</code><span class="ref__meta"><span class="tag">Records</span></span></dt>
 <dd>
-<p>When a <code>Bash</code> command runs <code>scripts/worker-spawn.sh</code>, writes the session's permission mode to a file in its scratchpad, so a worker session starts in the lead's mode. It records only: it prints nothing, never blocks or asks, and never changes the call.</p>
+<p>When a <code>Bash</code> command runs <code>scripts/worker-spawn.sh</code>, writes the session's permission mode to a file in its scratchpad, so a worker session starts in the lead's mode. It never asks and never changes the call. It denies one shape: a <code>worker-spawn.sh</code> call with <code>--merge</code> that is not one plain call, because <code>merge-guard.sh</code> would not count the grant.</p>
 <p class="ref__line"><span class="step-label">Matcher</span><code>Bash</code></p>
 </dd>
 </div>
@@ -116,7 +116,7 @@
 <div id="merge-guard">
 <dt><code>merge-guard.sh</code><span class="ref__meta"><span class="tag tag--block">Blocks</span></span></dt>
 <dd>
-<p>Denies every <code>gh pr merge</code> or <code>glab mr merge</code> that is not the one pinned line, alone in its call, run by a worker whose run grants the merge, for a pull request or merge request whose head, base, checks, review threads and requested review the host confirms. A lead never merges, and a session that is neither lead nor worker is asked. A read that cannot finish denies. It narrows the allow rule that <code>/toolkit:setup</code> check 13 offers, and it is a workflow guard, not a security boundary.</p>
+<p>Denies every <code>gh pr merge</code> or <code>glab mr merge</code> that is not the one pinned line, alone in its call, run by a worker whose run grants the merge, for a pull request or merge request whose head, base, checks, review threads and requested review the host confirms. The run grants the merge only when the lead's own transcript records the <code>worker-spawn.sh --merge</code> call that started the session. A lead never merges, and a session that is neither lead nor worker is asked. A read that cannot finish denies. It narrows the allow rule that <code>/toolkit:setup</code> check 13 offers, and it is a workflow guard, not a security boundary.</p>
 <p class="ref__line"><span class="step-label">Matcher</span><code>Bash</code></p>
 <p class="ref__line"><span class="step-label">Setting</span><code>MERGE_GUARD_READ_SECONDS</code> sets the bound for each read, default 8.</p>
 </dd>

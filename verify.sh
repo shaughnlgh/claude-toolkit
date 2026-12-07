@@ -169,7 +169,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          skills/grill/SKILL.md skills/plan-flow/SKILL.md skills/execute-flow/SKILL.md \
          skills/ship-flow/SKILL.md \
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
-         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh \
+         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh hooks/lib/merge-grant.sh \
          templates/worker-plan.md templates/worker-execute.md templates/worker-ship.md templates/worker-investigate.md templates/worker-build.md; do
   [ -f "$P/$f" ] && ok "present: $f" || no "MISSING: $f"
 done

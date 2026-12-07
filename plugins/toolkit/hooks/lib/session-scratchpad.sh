@@ -1,4 +1,4 @@
-# Sourced by session-start.sh, agent-model.sh, worker-spawn-mode.sh, worker-spawn.sh, worker-watch.sh, worker-remove.sh and lead-flow-guard.sh: the one definition of where Claude Code keeps a session's scratchpad.
+# Sourced by session-start.sh, agent-model.sh, merge-guard.sh, merge-grant.sh, worker-spawn-mode.sh, worker-spawn.sh, worker-watch.sh, worker-remove.sh and lead-flow-guard.sh: the one definition of where Claude Code keeps a session's scratchpad.
 # Prints the folder that holds every session's scratchpad slug folders.
 scratchpad_root() { printf '/tmp/claude-%s\n' "$(id -u)"; }
 # Prints each scratchpad directory of session id $1, one per line, and nothing for an id that is not a plain id.
