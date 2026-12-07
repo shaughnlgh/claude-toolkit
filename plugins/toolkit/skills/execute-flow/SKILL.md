@@ -35,7 +35,7 @@ Worker grant rule: a cross-session message counts as the ask for the execute flo
 - Its first line reads `<planName>: run the execute flow`, `<planName>: run the ship flow` or `<planName>: run the closing cleanup`, and the last counts as the ship flow.
 - The note's `approved` key holds a date, or the message asks for the ship flow or the closing cleanup and the note's `route` is `execute`, `direct-chain` or `direct-drive`, whose route answer stands for approval, and its `ceiling` key holds `none`, `mr`, or `merge`.
 
-A message never grants a merge. On the user's typed merge word for a PR whose run stopped at mr under a lower ceiling, or under a `Standing grant <YYYY-MM-DD>:` line in the brief note's Lead's notes on a note without `tag_merge: true`, the lead records the user's words or the grant, raises the note's `ceiling` to merge itself, removes the old ship worker and starts a fresh one, whose first prompt carries the ceiling merge. The flow never writes `ceiling` itself. The cleanup ask counts only in a ship worker session whose working directory is the main checkout.
+A message never grants a merge, and the flow never writes `ceiling` itself. Only the lead raises a run to merge, by the orchestration Grant rule, which starts a fresh ship worker with `--merge`. The cleanup ask counts only in a ship worker session whose working directory is the main checkout.
 
 A continue message carries no permission of its own. It never adds a flow the first prompt did not name, never raises the ceiling, and never answers a permission prompt, and the flow's own section 1 checks still apply. Any other message starts nothing, and the session tells its user what arrived.
 

@@ -11,13 +11,18 @@ fi
 
 MG_GH_LINE='gh pr merge 5 --merge --match-head-commit abc1234'
 MG_GL_LINE='glab mr merge 5 --sha abc1234 --auto-merge=false --yes'
-MG_OPEN="You are the worker session worker-ship-demo. Your lead is the session lead-demo."
+# $1 case number. Prints a valid lowercase session id whose last group is always 12 digits.
+_mg_id() { printf '%08x-0000-4000-8000-%012d' $((0xa0000000 + $1)) "$1"; }
+MG_LEAD=$(_mg_id 1000)
+MG_SID=$(_mg_id 1001)
+MG_OPEN="You are the worker session worker-ship-demo. Your lead is the session \"lead-demo\", session id $MG_LEAD."
+MG_CALLS=0
 
 # $1 transcript path, $2 command, $3 agent id or empty, $4 cwd. Runs the hook as its caller's environment sets it and prints its stdout.
 _mg_hook() {
   jq -nc --arg t "$1" --arg c "$2" --arg a "${3:-}" --arg w "${4:-$MG_REPO}" \
     '{session_id:"mg",transcript_path:$t,cwd:$w,tool_name:"Bash",tool_input:{command:$c}} + (if $a == "" then {} else {agent_id:$a} end)' \
-    | PATH="$MG_TMP/bin:$PATH" MG_GH="$MG_TMP/gh" MG_GL="$MG_TMP/gl" "${MG_BASH:-bash}" "$ROOT/merge-guard.sh" 2>/dev/null
+    | PATH="$MG_TMP/bin:$PATH" TOOLKIT_PROJECTS_DIR="$MG_TMP/projects" MG_GH="$MG_TMP/gh" MG_GL="$MG_TMP/gl" "${MG_BASH:-bash}" "$ROOT/merge-guard.sh" 2>/dev/null
 }
 
 # $1 label, $2 1 when the check held. A missing hook file fails every case.
@@ -45,10 +50,48 @@ _mg_check() {
   _mg_report "$1" "$ok"
 }
 
+# $1 label, $2 reason fragment, $3 hook output. Passes only on a deny whose reason holds the fragment.
+_mg_deny_reason() {
+  local ok=0
+  [[ "$(printf '%s' "$3" | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)" == deny \
+    && "$(printf '%s' "$3" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)" == *"$2"* ]] && ok=1
+  _mg_report "$1" "$ok"
+}
+
 _mg_user() { jq -nc --arg c "$1" '{type:"user",message:{role:"user",content:$c}}'; }
 
+# $1 transcript, $2 Bash command, $3 its stdout, $4 isSidechain of both records, default false, $5 isSidechain of the result record, default $4. Appends the assistant tool_use record and the user tool_result record that pairs with it.
+_mg_call() {
+  MG_CALLS=$((MG_CALLS + 1))
+  jq -nc --arg i "toolu_$MG_CALLS" --arg c "$2" --argjson s "${4:-false}" '{type:"assistant",isSidechain:$s,message:{role:"assistant",content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}}' >> "$1"
+  jq -nc --arg i "toolu_$MG_CALLS" --arg o "$3" --argjson s "${5:-${4:-false}}" '{type:"user",isSidechain:$s,message:{role:"user",content:[{type:"tool_result",tool_use_id:$i,content:$o}]}}' >> "$1"
+}
+
+# $1 starter session id, $2 plan note, $3 worker type, $4 id of the worker it starts, rest extra flags. Runs the real worker-spawn.sh as one plain call against the stub claude and keeps MG_SPAWN_CMD, MG_SPAWN_OUT and MG_SPAWN_RC.
+_mg_spawn() {
+  local starter=$1 note=$2 type=$3 wid=$4 sp task rec dir; shift 4
+  sp="$MG_TMP/sp/-mg/$starter/scratchpad"; task="$sp/task.md"; rec="$sp/worker-spawn-mode"
+  dir="$MG_TMP/spdir/$wid"; mkdir -p "$sp" "$dir"
+  [[ " $* " != *" --seat "* ]] || git init -q "$dir"
+  printf 'do the thing\n' > "$task"; touch -t 202001010000 "$task"; printf 'permission_mode: auto\n' > "$rec"
+  printf '%s' "${wid:0:8}" > "$MG_TMP/spawned/short"; rm -f "$MG_TMP/spawned/prompt"
+  MG_SPAWN_CMD="bash $(cd "$ROOT/.." && pwd)/scripts/worker-spawn.sh --scratchpad '$sp' --type $type --key mgpath --plan mgpath --note '$note' --lead-name lead-demo --model opus --effort high --task-file '$task' --cwd '$dir' $*"
+  MG_SPAWN_OUT=$(HOME="$MG_TMP/home" TOOLKIT_AGENTS_FILE="$MG_TMP/agents.json" TOOLKIT_PROJECTS_DIR="$MG_TMP/projects" PATH="$MG_TMP/bin:$PATH" bash -c "$MG_SPAWN_CMD" 2>"$MG_TMP/spawn.err")
+  MG_SPAWN_RC=$?
+}
+
+# $1 case number, $2 plan note, $3 worker type, rest extra flags. Makes the lead transcript, runs the spawn and writes the rendered prompt as the new worker's first user record. RL_OPEN, when set, is the starter's first line. Sets RL, RW and RWID.
+_mg_real() {
+  local n=$1 note=$2 type=$3; shift 3
+  RLID=$(_mg_id "$n"); RWID=$(_mg_id $((n + 100)))
+  RL="$MG_TMP/projects/-mg/$RLID.jsonl"; RW="$MG_TMP/rp$n/$RWID.jsonl"
+  mkdir -p "${RL%/*}" "${RW%/*}"; _mg_user "${RL_OPEN:-ship the thing}" > "$RL"
+  _mg_spawn "$RLID" "$note" "$type" "$RWID" "$@"
+  _mg_user "$(cat "$MG_TMP/spawned/prompt")" > "$RW"
+}
+
 # $1 path, $2 plan note path or none, $3 flows line
-_mg_worker() { printf '%s\n' "$(_mg_user "$MG_OPEN"$'\nTask: ship it\nPlan note: '"$2"$'\nFlows granted: '"$3")" > "$1"; }
+_mg_worker() { mkdir -p "${1%/*}"; printf '%s\n' "$(_mg_user "$MG_OPEN"$'\nTask: ship it\nPlan note: '"$2"$'\nFlows granted: '"$3")" > "$1"; }
 
 # $1 dir, $2 CLAUDE.md text or empty, committed on main. A repo on feat/x whose origin HEAD is main and whose origin also holds develop.
 _mg_repo() {
@@ -84,8 +127,24 @@ _mg_reset() {
 run_merge_guard_checks() {
   local out lead w s sub t0 t1
   MG_TMP="$(mktemp -d)" || { echo "FATAL: mktemp failed for the merge-guard checks" >&2; return 1; }
-  mkdir -p "$MG_TMP/bin" "$MG_TMP/gh" "$MG_TMP/gl" "$MG_TMP/nojq"
-  printf '#!/bin/sh\nif [ "$1" = "--help" ]; then\n  [ -f "%s/nobg" ] || echo "  --bg  run in the background"\n  exit 0\nfi\nexit 0\n' "$MG_TMP" > "$MG_TMP/bin/claude"
+  mkdir -p "$MG_TMP/bin" "$MG_TMP/gh" "$MG_TMP/gl" "$MG_TMP/nojq" "$MG_TMP/spawned" "$MG_TMP/home"
+  { printf "#!/bin/sh\nT='%s'\n" "$MG_TMP"; cat <<'STUB'; } > "$MG_TMP/bin/claude"
+if [ "$1" = "--help" ]; then
+  [ -f "$T/nobg" ] || echo "  --bg  run in the background"
+  exit 0
+fi
+bg="" name="" prev="" last=""
+for a in "$@"; do
+  [ "$prev" = -n ] && name=$a
+  [ "$a" = --bg ] && bg=1
+  prev=$a last=$a
+done
+if [ -n "$bg" ]; then
+  printf '%s' "$last" > "$T/spawned/prompt"
+  printf 'backgrounded · %s · %s\n' "$(cat "$T/spawned/short")" "$name"
+fi
+exit 0
+STUB
   cat > "$MG_TMP/bin/gh" <<'STUB'
 #!/bin/sh
 case "$1 $2" in
@@ -123,8 +182,9 @@ STUB
 
   printf -- '---\nceiling: merge\n---\n' > "$MG_TMP/plan-ceiling.md"
   printf -- '---\nceiling: merge\nbase_branch: develop\n---\n' > "$MG_TMP/plan-dev.md"
-  lead="$MG_TMP/lead.jsonl"; _mg_user 'ship the thing' > "$lead"
-  w="$MG_TMP/worker.jsonl"; _mg_worker "$w" "$MG_TMP/plan-ceiling.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  lead="$MG_TMP/projects/-mg/$MG_LEAD.jsonl"; mkdir -p "${lead%/*}"; _mg_user 'ship the thing' > "$lead"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key demo --plan demo --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${MG_SID:0:8} worker-ship-demo"
+  w="$MG_TMP/wk/$MG_SID.jsonl"; _mg_worker "$w" "$MG_TMP/plan-ceiling.md" 'run the ship flow on the plan note up to the ceiling merge.'
 
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a worker and the pinned GitHub line pass" pass "$out"
@@ -191,7 +251,7 @@ STUB
   _mg_check "a GitLab MR with an unresolved discussion is denied" deny "$out"
   _mg_reset
 
-  s="$MG_TMP/wsess"; mkdir -p "$s/subagents/workflows/wf_x"; _mg_worker "$s.jsonl" "$MG_TMP/plan-ceiling.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  s="$MG_TMP/wsess/$MG_SID"; mkdir -p "$s/subagents/workflows/wf_x"; _mg_worker "$s.jsonl" "$MG_TMP/plan-ceiling.md" 'run the ship flow on the plan note up to the ceiling merge.'
   out="$(_mg_hook "$s/subagents/workflows/wf_x/agent-y.jsonl" "$MG_GH_LINE" agent-y)"
   _mg_check "a worker's workflow agent with the pinned line passes" pass "$out"
   s="$MG_TMP/lsess2"; mkdir -p "$s/subagents/workflows/wf_x"; _mg_user 'ship the thing' > "$s.jsonl"
@@ -315,12 +375,12 @@ STUB
   _mg_check "a GitLab fork MR is denied" deny "$out"
   _mg_reset
 
-  _mg_worker "$MG_TMP/w-dev.jsonl" "$MG_TMP/plan-dev.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  _mg_worker "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_TMP/plan-dev.md" 'run the ship flow on the plan note up to the ceiling merge.'
   _mg_bases develop
   MG_REPO="$MG_TMP/repod"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a Base branch: develop line on the default branch and a PR aimed at develop passes" pass "$out"
-  out="$(_mg_hook "$MG_TMP/w-dev.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a Base branch: develop line and a note holding base_branch: develop with a PR aimed at develop passes" pass "$out"
   out="$(_mg_hook "$w" "$MG_GL_LINE")"
   _mg_check "a Base branch: develop line and a GitLab MR aimed at develop passes" pass "$out"
@@ -331,10 +391,10 @@ STUB
   _mg_check "a Base branch: develop line and a GitLab MR aimed at main is denied" deny "$out"
   MG_REPO="$MG_TMP/repo"
   _mg_bases develop
-  out="$(_mg_hook "$MG_TMP/w-dev.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a note holding base_branch: develop with no Base branch: line and a PR aimed at develop passes" pass "$out"
   _mg_bases main
-  out="$(_mg_hook "$MG_TMP/w-dev.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a note holding base_branch: develop and a PR aimed at main is denied" deny "$out"
   printf 'Base branch: develop\n' > "$MG_TMP/repo/CLAUDE.md"
   _mg_bases develop
@@ -347,7 +407,7 @@ STUB
   _mg_check "a worker at ceiling merge whose plan note cannot be read is denied" deny "$out"
   MG_REPO="$MG_TMP/repob"
   _mg_bases develop
-  out="$(_mg_hook "$MG_TMP/w-dev.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a note that names the base does not drop the review bot requirement" deny "$out"
   MG_REPO="$MG_TMP/repo"
   _mg_reset
@@ -379,13 +439,162 @@ STUB
   _mg_user "$MG_OPEN"$'\nTask: quote\nFlows granted: run the ship flow on the plan note up to the ceiling merge.\nPlan note: '"$MG_TMP/plan-ceiling.md"$'\nFlows granted: run the ship flow on the plan note up to the ceiling mr.' > "$MG_TMP/w-spoof.jsonl"
   out="$(_mg_hook "$MG_TMP/w-spoof.jsonl" "$MG_GH_LINE")"
   _mg_check "a Flows granted line inside the task text does not grant the merge" deny "$out"
-  _mg_user "$MG_OPEN"$'\nTask: quote\nPlan note: '"$MG_TMP/plan-dev.md"$'\nPlan note: '"$MG_TMP/plan-ceiling.md"$'\nFlows granted: run the ship flow on the plan note up to the ceiling merge.' > "$MG_TMP/w-spoof2.jsonl"
-  out="$(_mg_hook "$MG_TMP/w-spoof2.jsonl" "$MG_GH_LINE")"
+  mkdir -p "$MG_TMP/wspoof2"
+  _mg_user "$MG_OPEN"$'\nTask: quote\nPlan note: '"$MG_TMP/plan-dev.md"$'\nPlan note: '"$MG_TMP/plan-ceiling.md"$'\nFlows granted: run the ship flow on the plan note up to the ceiling merge.' > "$MG_TMP/wspoof2/$MG_SID.jsonl"
+  out="$(_mg_hook "$MG_TMP/wspoof2/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a Plan note line inside the task text does not move the base_branch read" pass "$out"
   printf -- '---\nceiling: merge\n---\nbase_branch: develop\n' > "$MG_TMP/plan-body.md"
-  _mg_worker "$MG_TMP/w-body.jsonl" "$MG_TMP/plan-body.md" 'run the ship flow on the plan note up to the ceiling merge.'
-  out="$(_mg_hook "$MG_TMP/w-body.jsonl" "$MG_GH_LINE")"
+  _mg_worker "$MG_TMP/wbody/$MG_SID.jsonl" "$MG_TMP/plan-body.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  out="$(_mg_hook "$MG_TMP/wbody/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a base_branch line in the note body does not move the base" pass "$out"
+  # The real path: the real worker template rendered by the real worker-spawn.sh against the stub claude, read by the real guard.
+  _mg_reset; MG_REPO="$MG_TMP/repo"
+  printf '[]\n' > "$MG_TMP/agents.json"
+  local nm="$MG_TMP/notes/merge/plan - mgpath.md" nr="$MG_TMP/notes/mr/plan - mgpath.md" rl rw rid
+  mkdir -p "${nm%/*}" "${nr%/*}"; printf -- '---\nceiling: merge\n---\n' > "$nm"; printf -- '---\nceiling: mr\n---\n' > "$nr"
+  local nogrant="no worker-spawn.sh --merge call of the lead started this session"
+
+  _mg_real 10 "$nm" ship --merge; rl=$RL; rw=$RW; rid=$RWID
+  _mg_report "real path spawn: a lead's ship spawn with --merge on a ceiling-merge note prints STARTED" "$([[ $MG_SPAWN_RC -eq 0 && $MG_SPAWN_OUT == "STARTED ${rid:0:8} worker-ship-mgpath" ]] && echo 1 || echo 0)"
+  _mg_call "$rl" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$rw" "$MG_GH_LINE")"
+  _mg_check "real path pass: a lead's ship spawn with --merge grants the ship worker's merge" pass "$out"
+  s="${rw%.jsonl}"; mkdir -p "$s/subagents/workflows/wf_x"
+  out="$(_mg_hook "$s/subagents/workflows/wf_x/agent-y.jsonl" "$MG_GH_LINE" agent-y)"
+  _mg_check "real path pass: that ship worker's workflow agent merges too" pass "$out"
+  mkdir -p "$MG_TMP/projects/-mg2"; cp "$rl" "$MG_TMP/projects/-mg2/${rl##*/}"
+  out="$(_mg_hook "$rw" "$MG_GH_LINE")"
+  rm -f "$MG_TMP/projects/-mg2/${rl##*/}"
+  _mg_deny_reason "real path deny: a second copy of the lead transcript under another slug" "more than one transcript carries the session id of the lead" "$out"
+
+  _mg_real 11 "$nm" execute --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_check "real path pass: a lead's execute spawn with --merge grants the execute worker's merge" pass "$out"
+
+  RL_OPEN=$MG_OPEN _mg_real 12 "$nm" ship --merge
+  _mg_report "real path spawn: a worker's ship spawn with --merge from its own scratchpad prints STARTED" "$([[ $MG_SPAWN_RC -eq 0 && $MG_SPAWN_OUT == "STARTED ${RWID:0:8} "* ]] && echo 1 || echo 0)"
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: a worker's own --merge spawn does not grant the worker it starts" "reads as a worker session" "$out"
+
+  _mg_real 13 "$nm" ship --merge
+  rid=$(_mg_id 213); _mg_user "$MG_OPEN" > "$MG_TMP/projects/-mg/$rid.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$rid.jsonl" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: a worker's --merge spawn with the lead's scratchpad, recorded in its own transcript" "$nogrant" "$out"
+
+  _mg_real 14 "$nr" ship
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: a lead's ship spawn with no flag on a ceiling-mr note" "first prompt reads no 'up to the ceiling merge'" "$out"
+
+  _mg_real 15 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  rid=$(_mg_id 915); mkdir -p "$MG_TMP/rp15"; cp "$RW" "$MG_TMP/rp15/$rid.jsonl"
+  out="$(_mg_hook "$MG_TMP/rp15/$rid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the granted prompt copied under another session id" "$nogrant" "$out"
+
+  _mg_real 16 "$nm" ship --merge
+  jq -nc --arg c "$MG_SPAWN_CMD"$'\n'"$MG_SPAWN_OUT" '{type:"user",isMeta:true,origin:{kind:"peer"},message:{role:"user",content:$c}}' >> "$RL"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the --merge command and STARTED only in a peer message" "$nogrant" "$out"
+
+  _mg_real 17 "$nm" ship --merge
+  mkdir -p "${RL%.jsonl}/subagents"; _mg_call "${RL%.jsonl}/subagents/agent-x.jsonl" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the spawn recorded only in the lead's subagent file" "$nogrant" "$out"
+
+  _mg_real 18 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT" true
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the spawn recorded in the main file marked isSidechain" "$nogrant" "$out"
+
+  _mg_real 19 "$nm" ship --merge
+  _mg_call "$RL" "bash <<'EOS'"$'\n'"$MG_SPAWN_CMD"$'\nEOS' "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the same command inside a bash heredoc" "$nogrant" "$out"
+
+  _mg_real 20 "$nm" execute --seat
+  _mg_report "real path spawn: a lead's seat spawn on a ceiling-merge note with no flag prints STARTED" "$([[ $MG_SPAWN_RC -eq 0 && $MG_SPAWN_OUT == "STARTED ${RWID:0:8} "* ]] && echo 1 || echo 0)"
+  _mg_report "real path spawn: the seat worker's prompt reads up to the ceiling merge" "$([[ "$(cat "$MG_TMP/spawned/prompt")" == *'up to the ceiling merge'* ]] && echo 1 || echo 0)"
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the seat worker that reads the ceiling merge" "$nogrant" "$out"
+
+  local spsh="bash $(cd "$ROOT/.." && pwd)/scripts/worker-spawn.sh"
+  _mg_real 22 "$nm" execute --seat
+  _mg_call "$RL" "$spsh --type ship --key other --merge" "STARTED deadbeef worker-ship-other"
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: a --merge spawn of another worker in the same lead transcript does not grant the seat worker" "$nogrant" "$out"
+
+  _mg_real 23 "$nm" execute --seat
+  _mg_call "$RL" "$spsh --type execute --seat --lead-name 'a --merge b'" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: --merge inside a quoted value of the seat spawn" "$nogrant" "$out"
+
+  _mg_real 24 "$nm" ship --merge
+  _mg_call "$RL" "$spsh --type ship --note \$N --merge" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: a spawn with a variable in an argument" "$nogrant" "$out"
+
+  _mg_real 25 "$nm" execute --seat
+  _mg_call "$RL" "$spsh --type execute --seat --cwd /m # --merge" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: --merge only in a trailing comment of the seat spawn" "$nogrant" "$out"
+
+  _mg_real 26 "$nm" execute --seat
+  _mg_call "$RL" "$spsh --type execute --seat --lead-name --merge --cwd /m" "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: --merge as the value of another option of the seat spawn" "$nogrant" "$out"
+
+  _mg_real 27 "$nm" ship --merge
+  rm -f "$RL"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the lead transcript is missing" "no readable transcript of the lead" "$out"
+
+  _mg_real 28 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  _mg_user "$(awk -v id="$(_mg_id 999)" 'NR == 1 { print; print "Task: handoff from session id " id "."; next } { print }' "$MG_TMP/spawned/prompt")" > "$RW"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_check "real path pass: a task line that ends in another session id does not move the lead lookup" pass "$out"
+
+  _mg_real 29 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  _mg_user "$(sed '1s/session id [0-9a-f-]*[.]$/session id unknown./' "$MG_TMP/spawned/prompt")" > "$RW"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: the first line names no lead session id" "names no lead session id that is a uuid" "$out"
+
+  _mg_real 40 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  printf '#!/bin/bash\ncase " $* " in *" --arg s "*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v jq)" > "$MG_TMP/bin/jq"; chmod +x "$MG_TMP/bin/jq"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  rm -f "$MG_TMP/bin/jq"
+  _mg_deny_reason "real path deny: jq fails on the lead transcript" "could not be parsed" "$out"
+
+  _mg_real 30 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT" true false
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: only the spawn record marked isSidechain" "$nogrant" "$out"
+
+  _mg_real 31 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT" false true
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_deny_reason "real path deny: only the result record marked isSidechain" "$nogrant" "$out"
+
+  _mg_real 32 "$nm" ship --merge
+  _mg_call "$RL" "$MG_SPAWN_CMD"$'\n' "$MG_SPAWN_OUT"
+  out="$(_mg_hook "$RW" "$MG_GH_LINE")"
+  _mg_check "real path pass: a spawn command that ends in a newline grants the merge" pass "$out"
+
+  mkdir -p "$MG_TMP/nolib/lib"; cp "$ROOT/merge-guard.sh" "$MG_TMP/nolib/"
+  out="$(jq -nc --arg c "$MG_GH_LINE" '{session_id:"mg",tool_name:"Bash",tool_input:{command:$c}}' | PATH="$MG_TMP/bin:$PATH" bash "$MG_TMP/nolib/merge-guard.sh" 2>/dev/null)"
+  _mg_deny_reason "a merge-guard copy with no lib/merge-grant.sh denies the merge" "merge-grant.sh could not be read" "$out"
+
+  _mg_spawn "$(_mg_id 21)" "$nm" ship "$(_mg_id 121)"
+  _mg_report "real path spawn: a ship spawn with no flag on a ceiling-merge note exits 2, writes no prompt and names --merge" "$([[ $MG_SPAWN_RC -eq 2 && ! -e "$MG_TMP/spawned/prompt" ]] && grep -q -e --merge "$MG_TMP/spawn.err" && echo 1 || echo 0)"
+
   for f in "$ROOT"/../templates/worker-*.md; do
     _mg_report "$(basename "$f") writes Plan note: and Flows granted: after the Task line" "$(awk '/^Task: /{t=NR} /^Plan note: /{p=NR} /^Flows granted:/{g=NR} END{print (t && p > t && g > p) ? 1 : 0}' "$f")"
   done

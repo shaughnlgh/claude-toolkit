@@ -6,7 +6,8 @@ die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
 WRITES_REPO_TYPES="build execute ship"  # worker types that write repo files, which verify.sh reads from this line
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
+MERGE_TYPES="build execute ship"  # worker types whose template renders a ship ceiling
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main] [--merge]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
 
 claude_config() { printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"; }
 # claude --bg reads hasTrustDialogAccepted from the main checkout's own entry, never a parent's. A submodule names its checkout in core.worktree, a repo whose git dir is not <checkout>/.git has it at the top of the work tree the caller is in, and any other repo keeps its git dir at <checkout>/.git. Returns 1 and prints nothing for a path that is not a directory.
@@ -38,10 +39,11 @@ if [ "${1:-}" = --check ]; then
   trusted "$root" && finish 0 "READY $root" || finish 16 "UNTRUSTED $root"
 fi
 
-scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0 main_ok=0
+scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0 main_ok=0 merge=0
 while [ $# -gt 0 ]; do
   [ "$1" != --seat ] || { seat=1; shift; continue; }
   [ "$1" != --main ] || { main_ok=1; shift; continue; }  # --type ship only: the closing cleanup
+  [ "$1" != --merge ] || { merge=1; shift; continue; }
   [ "$1" != --worktree ] || die "--worktree is not an option: no worker session owns a worktree, pass --cwd <worktree>"
   [ $# -ge 2 ] || die "$1 needs a value"
   case $1 in
@@ -67,6 +69,7 @@ case $type in chain) type=build ;; esac  # old records and older leads name the 
 case $type in investigate | plan | execute | ship | build) ;; *) die "bad --type: $type. $USAGE" ;; esac
 [ "$seat" -eq 0 ] || [ "$type" = execute ] || die "--seat is for --type execute only"
 [ "$main_ok" -eq 0 ] || { [ "$type" = ship ] && [ "$seat" -eq 0 ]; } || die "--main is for --type ship only and takes no --seat"
+[ "$merge" -eq 0 ] || { [[ " $MERGE_TYPES " == *" $type "* ]] && [ "$main_ok" -eq 0 ] && [ "$seat" -eq 0 ]; } || die "--merge is for --type ship, execute or build only and takes no --main or --seat, because those workers never merge"
 [[ $key =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad --key: $key"
 [ "$plan" = - ] || [[ $plan =~ ^[a-z0-9][a-z0-9-]{0,99}$ ]] || die "bad --plan: $plan"
 case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # its ship trigger names the plan
@@ -93,6 +96,8 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || die "scripts/lib/agents-list.sh not found"
 . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
 . "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
+. "$ROOT/hooks/lib/merge-grant.sh" 2>/dev/null || die "hooks/lib/merge-grant.sh not found"
+[ "$merge" -eq 0 ] || [[ $self =~ $UUID_RE ]] || die "--merge needs a --scratchpad whose parent folder is the lead's session id as a lowercase uuid, because merge-guard.sh finds the lead's transcript by that id"
 lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl" >&2
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
 tmpl="$ROOT/templates/worker-$type.md"
@@ -114,6 +119,10 @@ fi
 case $type in plan | investigate) ceiling=${ceiling:-none} ;; esac
 # The ceiling is the user's permission given in advance, so a worker never starts without one.
 case $ceiling in none | mr | merge) ;; *) die "the plan note records no ceiling of none, mr or merge" ;; esac
+if [[ " $MERGE_TYPES " == *" $type "* ]] && [ "$main_ok" -eq 0 ] && [ "$seat" -eq 0 ]; then
+  [ "$ceiling" != merge ] || [ "$merge" -eq 1 ] || die "the plan note records ceiling merge and no --merge was passed. Pass --merge only when the user typed the merge word, the run-option answer or the standing grant in your own session, else ask the user one question and pass no --merge until the user answers. When the user declines the merge, report that the run needs a lower ceiling, which only the user sets, and never lower the note's ceiling yourself"
+  [ "$merge" -eq 0 ] || [ "$ceiling" = merge ] || die "--merge was passed and the plan note records ceiling $ceiling. Pass --merge only on the user's own word, and set the note's ceiling to merge to match"
+fi
 prompt=$(cat "$tmpl")
 fill() { prompt=${prompt//"{{$1}}"/$2}; }
 fill lead_name "$lead_name"; fill lead_session_id "$self"; fill key "$key"; fill plan_name "$plan"
@@ -237,4 +246,4 @@ unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
 [ -n "$id" ] || { drop_placeholder; unrecorded "claude --bg printed no 8-hex id"; }
 record() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE"; }
 workers_locked "$scratchpad" record || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
-finish 0 "STARTED $id $name"
+finish 0 "STARTED $id $name"  # hooks/lib/merge-grant.sh matches this line
