@@ -72,7 +72,7 @@
 <div id="ship-flow">
 <dt><code>ship-flow</code></dt>
 <dd>
-<p>One run that commits, pushes, opens the MR or PR, watches the pipeline, waits in the background on a slow pipeline or a pending bot review, works the bot review threads, merges, tags, creates the release entry and cleans up a slice the execute flow reviewed. It stops at the ceiling the plan note records and asks no question. By default it reports a verdict per bot thread and posts nothing. With <code>thread_mode: automatic</code> on the note it fixes the real threads and the same class of mistake in the changed lines of the plan's other files, and pushes back on the false ones.</p>
+<p>One run that commits, pushes, opens the MR or PR, watches the pipeline, waits in the background on a slow pipeline or a pending bot review, works the bot review threads, merges, reads the post-merge runs, tags, creates the release entry and cleans up a slice the execute flow reviewed. It stops at the ceiling the plan note records and asks no question. By default it reports a verdict per bot thread and posts nothing. With <code>thread_mode: automatic</code> on the note it fixes the real threads and the same class of mistake in the changed lines of the plan's other files, and pushes back on the false ones.</p>
 <p class="ref__line"><span class="step-label">Trigger</span>You ask for the ship flow by name after an execute-flow report, or a worker session's first prompt names it, or that worker session's lead sends <code>&lt;planName&gt;: run the ship flow</code>. Never from crawl.</p>
 <p class="ref__example">Run the ship flow on the add-csv-export plan.</p>
 </dd>

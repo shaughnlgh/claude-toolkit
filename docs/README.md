@@ -57,6 +57,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0026`](decisions/0026-every-worker-question-goes-through-the-lead.md): Every worker question goes through the lead. Supersedes the Questions bullet of [`0015`](decisions/0015-lead-and-worker-sessions.md).
 - [`0027`](decisions/0027-brief-note-is-the-leads-desk.md): Brief note is the lead's desk.
 - [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md): Merge grant comes from the lead's spawn call.
+- [`0029`](decisions/0029-post-merge-runs-gate-the-release.md): Post-merge runs gate the release.
 
 ## Context notes
 

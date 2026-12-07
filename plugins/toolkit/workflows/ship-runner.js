@@ -10,6 +10,7 @@ export const meta = {
     { title: 'Pipeline', detail: 'verifier watches the pipeline of the pushed commit, ending at 2 minutes when noCiConfig is set and no check has shown, implementer fixes, bounded by maxFixRounds, and under draft implementer marks the draft ready once the pipeline is green or the host started none for the draft, on GitLab starts a pipeline for it, and a second watch reads the pipeline that the ready event started' },
     { title: 'Threads', detail: 'when reviewComment is set on GitHub and no earlier run pushed a fix, implementer posts it once as a PR comment unless reviewBot already shows review activity on the head or the PR already holds a comment with exactly that text, and the round-1 wait then holds a quiet review of reviewBot for 10 minutes, verifier waits for a bot review, by name in round 1 when botAuthors is set and no fix was pushed, else until none is in progress, and fetches the review threads, implementer fixes each fixable bot thread, a nit thread only under nits fix, in rounds bounded by maxThreadRounds, after a verifier verdict per open bot thread: under threadMode manual nothing is fixed or posted and an open thread holds the run at the MR, under automatic the real threads are fixed, a real thread that is not a nit together with every other instance of its class of mistake in the lines the branch changed in the plan\'s other paths that are not hands-off, and implementer posts and resolves a pushback on a false thread whose verdict cites the thread\'s file or a plan path that exists at the head' },
     { title: 'Merge', detail: 'implementer merges the exact pushed commit when its pipeline is green, or when noCiConfig is set and the host showed no check for it in the pipeline watch and again in a read just before the merge, with no open thread, the requested review landed when the run asked for one, and every fix commit inside the plan\'s paths, and under mergeCheck at ceiling mr verifier reads the same refusal reasons and nothing merges' },
+    { title: 'Post-merge', detail: 'under ceiling merge, verifier watches the workflow runs or the pipeline that the push of the merge commit started on the merge target, skipped when noPostMergeCi is set, implementer reruns the failed jobs once when a run is red, postMergeRerun is not set and the merge target still points at the merge commit, and a run that stays red or pending holds the tag and the release entry' },
     { title: 'Release', detail: 'implementer tags the merge commit and pushes the tag, then creates the host release entry when the host has none' },
     { title: 'Cleanup', detail: 'under ceiling merge with mainRoot, verifier reads the main checkout, the worktrees, the branch on both sides, the seat and the worktree occupants, and implementer removes the plan worktree, switches and pulls the main checkout, and deletes the merged branch locally then on origin, each only when the read proves it safe' },
   ],
@@ -22,7 +23,7 @@ if (typeof a === 'string') {
 const REQUIRED = ['planName', 'repoRoot', 'repoName', 'host', 'remotePath', 'defaultBranch', 'branch', 'commitMessage', 'mrTitle', 'mrBody', 'ceiling', 'scratchDir', 'pluginRoot']
 const isStrList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s)
 if (!a || REQUIRED.some((k) => typeof a[k] !== 'string' || !a[k]) || !isStrList(a.paths) || !a.paths.length) {
-  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, seatHold?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?}')
+  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, seatHold?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?, noPostMergeCi?, postMergeRerun?}')
 }
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const SESSION = /^[0-9a-f][0-9a-f-]{7,63}$/
@@ -58,6 +59,15 @@ if (a.noCiConfig != null && typeof a.noCiConfig !== 'boolean') {
   throw new Error(`ship-runner noCiConfig must be a boolean, got ${JSON.stringify(a.noCiConfig)}`)
 }
 const NO_CI_CONFIG = a.noCiConfig === true
+if (a.noPostMergeCi != null && typeof a.noPostMergeCi !== 'boolean') {
+  throw new Error(`ship-runner noPostMergeCi must be a boolean, got ${JSON.stringify(a.noPostMergeCi)}`)
+}
+const NO_POST_MERGE_CI = a.noPostMergeCi === true
+if (a.postMergeRerun != null && typeof a.postMergeRerun !== 'boolean') {
+  throw new Error(`ship-runner postMergeRerun must be a boolean, got ${JSON.stringify(a.postMergeRerun)}`)
+}
+// An earlier run of the same ask already reran the failed jobs, so this run reruns nothing.
+const POST_MERGE_RERUN_SPENT = a.postMergeRerun === true
 if (a.mergeCheck != null && typeof a.mergeCheck !== 'boolean') throw new Error(`ship-runner mergeCheck must be a boolean, got ${JSON.stringify(a.mergeCheck)}`)
 if (a.mergeCheck === true && a.ceiling !== 'mr') throw new Error(`ship-runner mergeCheck needs ceiling mr, got ${JSON.stringify(a.ceiling)}`)
 if (a.seatHold != null && typeof a.seatHold !== 'boolean') throw new Error(`ship-runner seatHold must be a boolean, got ${JSON.stringify(a.seatHold)}`)
@@ -223,6 +233,8 @@ const PUSHBACK = stage({ missing: bool, replied: bool, resolved: bool })
 const MERGE_KINDS = GH ? ['merge', 'unknown'] : ['merge', 'squash', 'fast-forward']
 const MERGE = stage({ state: str, mergedSha: str, kind: { type: 'string', enum: MERGE_KINDS }, ...(GH ? { reviewDecision: str } : { detailedMergeStatus: str }) })
 const TAG = stage({ tagged: bool, pushed: bool })
+const POST_WATCH = stage({ state: { type: 'string', enum: ['green', 'red', 'pending', 'none'] }, runs: list(obj({ id: num, name: str, conclusion: str })), failedJobs: strList })
+const POST_RERUN = stage({ targetHead: str, results: list(obj({ command: str, exitCode: num, output: str })) })
 const ENTRY = stage({ existed: bool, created: bool })
 const VERIFY = obj({ exitCode: num, failing: strList })
 const RECHECK = stage({ findings: list(obj({ file: str, title: str, resolved: bool, evidence: str })), ...(CV ? { verify: VERIFY } : {}) })
@@ -286,6 +298,10 @@ let tag = null
 let existingTag = null
 let tagObject = ''
 let releaseEntry = null
+let postMerge = null
+let postHeld = null
+// The post-merge stage holds the tag and the release entry when it ends in anything but green, skipped or none.
+let pmStop = false
 let carried = null
 let mergeReady = null
 let mergeRefusal = null
@@ -317,7 +333,7 @@ const run = (who, label, phaseName, schema, prompt) => agent(prompt, { label, ph
 
 const finish = () => {
   log(`incomplete: ${incomplete.join(', ') || 'none'}`)
-  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, reviewRequest, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, existingTag, releaseEntry, cleanup, handoff, blocked, incomplete }
+  return { stoppedAt, stopStage, commitSha, headSha, pushed, mr: mrRef, pipeline, ready, reviewer, reviewRequest, threads, fixShas, carried, merged, mergeReady, mergeRefusal, tag, existingTag, releaseEntry, postMerge, cleanup, handoff, blocked, incomplete }
 }
 
 phase('Prep')
@@ -481,7 +497,9 @@ In ${a.repoRoot}: ${how} Change no file. ${gitRule(MR_CMDS)} ${BLOCKER_RULE} ${D
 // The bound stays under the ten-minute harness cap on a foreground Bash call so the script exits before the harness kills it.
 // Minutes the pipeline watch waits for a first check under noCiConfig.
 const NONE_MINUTES = 2
-const watchMr = (mode, none = NONE_MINUTES, started) => `bash ${a.pluginRoot}/scripts/watch-mr.sh ${a.host} ${a.remotePath} ${mrRef.number} ${mode} --sha ${headSha} --bound 9${mode === 'pipeline' && NO_CI_CONFIG ? ` --none ${none}` : ''}${mode === 'pipeline' ? REVIEW_STATUS_FLAGS : ''}${mode === 'pipeline' && started && started.pipelineId ? ` --pipeline ${started.pipelineId}` : ''}`
+// The bound of 9 minutes ends the script inside the 600000 ms call that WATCH_CALL asks for.
+const watchCmd = (mode, sha, flags = '') => `bash ${a.pluginRoot}/scripts/watch-mr.sh ${a.host} ${a.remotePath} ${mrRef.number} ${mode} --sha ${sha}${flags} --bound 9`
+const watchMr = (mode, none = NONE_MINUTES, started) => `${watchCmd(mode, headSha)}${mode === 'pipeline' && NO_CI_CONFIG ? ` --none ${none}` : ''}${mode === 'pipeline' ? REVIEW_STATUS_FLAGS : ''}${mode === 'pipeline' && started && started.pipelineId ? ` --pipeline ${started.pipelineId}` : ''}`
 const WATCH_CALL = 'as one Bash call with the timeout parameter set to 600000. It prints one status line and exits with a code.'
 const watchPrompt = (none, started) => {
   const jobs = started && started.pipelineId ? `glab api projects/${PROJECT}/pipelines/${started.pipelineId}/jobs` : `${mrApi()} and read head_pipeline.id, then glab api projects/${PROJECT}/pipelines/<pipeline id>/jobs`
@@ -1038,7 +1056,91 @@ ${how}. Run the merge command as its own Bash call, exactly as shown, with no cd
   }
 }
 
-if (runs('release') && merged && !existingTag) {
+// Every run the push of the merge commit started counts, so no workflow is named here.
+const pmRunOk = (r) => ['success', 'skipped', 'neutral'].includes(r.conclusion)
+const pmRunFailed = (r) => /fail|cancel|timed_out/.test(r.conclusion || '')
+if (ceilingRank >= RANK.merge && merged && open()) {
+  const sha = merged.sha
+  if (NO_POST_MERGE_CI) postMerge = { sha, state: 'skipped', runs: [], failedJobs: [], rerunCommands: [] }
+  else {
+    phase('Post-merge')
+    const before = blocked.length
+    const PM_WATCH = `${watchCmd('post-merge', sha, ` --branch ${TARGET}`)} --none ${NONE_MINUTES}`
+    const PM_RUNS = GH
+      ? `gh run list --commit ${sha} --branch ${TARGET} --event push -R ${a.remotePath} --limit 100 --json databaseId,workflowName,status,conclusion`
+      : `glab api 'projects/${PROJECT}/pipelines?sha=${sha}&ref=${TARGET}&source=push'`
+    const PM_JOBS = `glab api 'projects/${PROJECT}/pipelines/<id>/jobs?per_page=100'`
+    const PM_HEAD = `git ls-remote origin refs/heads/${TARGET}`
+    const pmRead = GH
+      ? `Then run ${PM_RUNS}. Return runs as one {id, name, conclusion} per run, with id as databaseId, name as workflowName and conclusion as the conclusion field or the status field when the conclusion is empty, and failedJobs as an empty list.`
+      : `Then run ${PM_RUNS} and take the newest pipeline, the first entry. Return runs as that one pipeline as {id, name, conclusion}, with name as pipeline <id> and conclusion as its status. When its status is failed or canceled, run ${PM_JOBS} and return failedJobs as the name of each job whose status is failed or canceled, else an empty list. Return runs as an empty list when the pipeline list is empty.`
+    const pmCmds = GH ? `${PM_WATCH}, and ${PM_RUNS}` : `${PM_WATCH}, ${PM_RUNS}, and ${PM_JOBS}`
+    const pmWatch = async (label) => {
+      const r = await run('verifier', label, 'Post-merge', POST_WATCH, `${CONTEXT}
+
+Watch the runs that the push of the merge commit ${sha} started on ${TARGET} for ${mrRef.url}, from ${a.repoRoot}. Run ${PM_WATCH} ${WATCH_CALL} Map the exit code to state: 0 is green, 10 red, 12 pending, 13 none. An exit of 10, 12 or 13 is a result, not a blocker. If it exits 11 or 14, record a blocker sentence that carries its status line. If it exits 2 or 3, record a blocker sentence that carries its stderr text. ${pmRead} Change no file. ${gitRule(pmCmds)} ${BLOCKER_RULE} ${DENIAL_RULE} Return state as above, runs and failedJobs as above, ${RETURN_STOP}`)
+      if (halted('verifier', label, 'postmerge', r)) return null
+      // A green or none state beside a failed run reads as red, and beside a run still going reads as pending, so a wrong exit mapping never tags.
+      if (r.state !== 'green' && r.state !== 'none') return r
+      if ((r.runs || []).some(pmRunFailed)) return { ...r, state: 'red' }
+      return (r.runs || []).some((x) => !pmRunOk(x)) ? { ...r, state: 'pending' } : r
+    }
+    const rerunOf = (r) => (GH ? `gh run rerun ${r.id} --failed -R ${a.remotePath}` : `glab api -X POST projects/${PROJECT}/pipelines/${r.id}/retry`)
+    const redOf = (r) => (r.runs || []).filter((x) => !pmRunOk(x) && Number.isInteger(x.id) && x.id > 0)
+    let r = await pmWatch('postmerge:watch')
+    const rerunCommands = []
+    const reran = new Set()
+    // True once a rerun or rewatch block stands, so the read below adds no second sentence for the same runs.
+    let rerunStopped = false
+    if (r && r.state === 'red' && redOf(r).length && !POST_MERGE_RERUN_SPENT) {
+      const todo = redOf(r)
+      const cmds = todo.map(rerunOf)
+      const x = await run('implementer', 'postmerge:rerun', 'Post-merge', POST_RERUN, `${CONTEXT}
+
+From ${a.repoRoot}, first run ${PM_HEAD} and return targetHead as the sha it prints, or an empty string when it prints none. When targetHead does not start with ${sha}, the merge target moved past the merge commit, so run no other command and return results as an empty list. Otherwise run these commands in this order, one Bash call each, exactly as shown: ${cmds.join(', ')}. Change no file. Stop after the first command that exits non-zero. ${gitRule(`${PM_HEAD}, ${cmds.join(', ')}`)} ${BLOCKER_RULE} ${DENIAL_RULE} Return targetHead as above, results as one {command, exitCode, output} per rerun command you ran, in order, with command exactly as written here and output as its combined stdout and stderr. A non-zero exit is a result, not a blocker. ${RETURN_STOP}`)
+      rerunStopped = halted('implementer', 'postmerge:rerun', 'postmerge', x)
+      const head = (x && x.targetHead) || ''
+      // A short mergedSha is a prefix of the full head that ls-remote prints.
+      const onSha = Boolean(head) && head.startsWith(sha)
+      if (!rerunStopped && head && !onSha) {
+        rerunStopped = true
+        for (const [i, cmd] of cmds.entries()) blocked.push(`The merge target ${TARGET} moved past ${sha} to ${head}, so no rerun of ${todo[i].name} was made and no tag or release entry was made, and the rerun command is ${cmd}.`)
+      }
+      for (const [i, cmd] of cmds.entries()) {
+        if (rerunStopped) break
+        const res = onSha && (x.results || [])[i]
+        if (res && res.command === cmd && res.exitCode === 0) {
+          rerunCommands.push(cmd)
+          reran.add(todo[i].id)
+          continue
+        }
+        rerunStopped = true
+        blocked.push(res && res.command === cmd
+          ? `The post-merge rerun failed, so no tag or release entry was made, and the rerun command is ${cmd}: ${firstLine(res.output)}`
+          : `The post-merge rerun returned no result for the rerun command ${cmd}, so no tag or release entry was made.`)
+      }
+      if (!rerunStopped) {
+        const again = await pmWatch('postmerge:rewatch')
+        if (again) r = again
+        else rerunStopped = true
+      }
+    }
+    if (r) {
+      postMerge = { sha, state: r.state, runs: (r.runs || []).map((x) => ({ name: x.name, conclusion: x.conclusion, rerun: reran.has(x.id) })), failedJobs: r.failedJobs || [], rerunCommands }
+      if (r.state === 'pending') blocked.push(`The post-merge runs for ${sha} were still pending at the watch bound.`)
+      else if (r.state === 'red' && !rerunStopped) {
+        const red = (r.runs || []).filter((x) => !pmRunOk(x))
+        if (!red.length) blocked.push(`The post-merge watch for ${sha} read red and returned no run, so no tag or release entry was made.`)
+        for (const x of red) blocked.push(`The post-merge run ${x.name} on ${sha} stayed ${x.conclusion || 'red'}, so no tag or release entry was made, and the rerun command is ${Number.isInteger(x.id) && x.id > 0 ? rerunOf(x) : 'unknown'}.`)
+      }
+    }
+    pmStop = !r || r.state === 'red' || r.state === 'pending' || blocked.length > before
+    postHeld = { blocked: blocked.splice(before), handoff }
+    handoff = null
+  }
+}
+
+if (runs('release') && merged && !existingTag && !pmStop) {
   phase('Release')
   const TAG_CMDS = `git fetch origin ${TARGET}, git tag -a ${a.tagName} -m <tag message> ${merged.sha}, and git push origin ${a.tagName}`
   const r = await run('implementer', 'release:tag', 'Release', TAG, `${CONTEXT}
@@ -1057,7 +1159,7 @@ In ${a.repoRoot}, run git fetch origin ${TARGET}, then git tag -a ${a.tagName} -
 
 // An entry failure waits here so it never holds the cleanup, and joins blocked and handoff once the cleanup ran.
 let entryHeld = null
-if (runs('release') && merged && (tag || existingTag)) {
+if (runs('release') && merged && (tag || existingTag) && !pmStop) {
   if (existingTag) phase('Release')
   const name = tag || existingTag
   const notes = `${S}/ship-release-notes-${name}.md`
@@ -1186,6 +1288,10 @@ if (a.ceiling === 'merge' && a.mainRoot && merged && open()) {
   }
 }
 
+if (postHeld) {
+  blocked.push(...postHeld.blocked)
+  handoff = handoff || postHeld.handoff
+}
 if (entryHeld) {
   blocked.push(...entryHeld.blocked)
   handoff = handoff || entryHeld.handoff

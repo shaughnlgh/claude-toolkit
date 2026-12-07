@@ -38,6 +38,10 @@ case "$(basename "$0") $*" in
   "gh pr view 7 -R o/r --json headRefOid") k=head ;;
   "gh pr checks 7 -R o/r --json name,bucket") k=checks ;;
   "gh run list --commit $SHA -R o/r --limit 100 --json status,conclusion") k=runs ;;
+  "gh run list --commit $SHA --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion") k=pmruns ;;
+  "gh api repos/o/r/commits/1111111") k=ghcommit ;;
+  "glab api projects/g%2Fsub%2Fr/pipelines?sha=$SHA&ref=main&source=push") k=pmpls ;;
+  "glab api projects/g%2Fsub%2Fr/repository/commits/1111111") k=glcommit ;;
   "gh api repos/o/r/pulls/7/reviews --paginate") k=reviews ;;
   "gh api repos/o/r/issues/7/comments --paginate") k=comments ;;
   *) echo "stub: unexpected call: $(basename "$0") $*" >&2; exit 1 ;;
@@ -103,7 +107,7 @@ new; CASE="$C" PATH="$W/bin" "$BASH" "$WATCH" "${GH[@]}" pipeline --sha "$SHA" -
 new; expect_err "non-numeric bound exits 2" 2 "bad duration" "${GH[@]}" pipeline --sha "$SHA" --bound ten
 new; expect_err "a non-hex sha exits 2" 2 "bad sha" "${GH[@]}" pipeline --sha zzzzzzz
 new; expect_err "a remotePath with a space exits 2" 2 "bad remotePath" github "o/r r" 7 pipeline --sha "$SHA"
-new; expect_err "--none outside pipeline mode exits 2" 2 "--none applies to pipeline mode only" "${GH[@]}" review --sha "$SHA" --none 2
+new; expect_err "--none outside pipeline mode exits 2" 2 "--none applies to pipeline and post-merge modes only" "${GH[@]}" review --sha "$SHA" --none 2
 new; expect_err "--review-status in threads mode exits 2" 2 "--review-status applies to pipeline mode only" "${GL[@]}" threads --sha "$SHA" --bot review-svc --review-status coderabbit
 new; expect_err "--pipeline in threads mode exits 2" 2 "--pipeline applies" "${GL[@]}" threads --sha "$SHA" --bot review-svc --pipeline 77
 new; expect_err "--pipeline on GitHub exits 2" 2 "--pipeline applies" "${GH[@]}" pipeline --sha "$SHA" --pipeline 77
@@ -212,6 +216,8 @@ new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks.1 '[]'; fx checks '[{"name":
 expect "a check that appears inside the --none window is watched to GREEN" 0 "GREEN $SHA" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 3s --bound 30s
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks.1 '[]'; fx checks.2 '[]'; fx checks.3 '[]'; fx checks '[{"name":"ci","bucket":"pass"}]'
 expect "no checks is NONE once --none passes, before a later check" 13 "NONE $SHA" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 2s --bound 30s
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks.1 '[]'; fx checks.err "HTTP 502 bad gateway"
+expect_err "failed checks reads after one empty read never end NONE" 3 "HTTP 502 bad gateway" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 3s --bound 30s
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks '[{"name":"ci","bucket":"pending"}]'; fx runs '[{"status":"in_progress","conclusion":""}]'
 expect "a pending check seen before --none runs on to BOUND" 12 "BOUND $SHA 0" "${GH[@]}" pipeline --sha "$SHA" --interval 1 --none 1s --bound 3s
 
@@ -401,6 +407,66 @@ new; fx mr "$(glmr running)"; fx notes "[$(note false 2026-10-01T10:30:00.000Z c
 expect "a gitlab rate-limit note alone is UNREVIEWED after the settle window" 16 "UNREVIEWED $SHA coderabbitai $LIMITED" "${GL[@]}" review --sha "$SHA" --interval 1 --settle 2s --bound 30s --bot coderabbitai
 new; fx mr "$(glmr running)"; fx notes.1 "[$(note false 2026-10-01T10:30:00.000Z coderabbitai false "$RATE")]"; fx notes "[$(note false 2026-10-01T10:30:00.000Z coderabbitai false "$RATE"),$(note false 2026-10-01T10:31:00.000Z coderabbitai false "$BUSY")]"
 expect "a gitlab rate-limit note read in a quiet round does not survive a later busy round to the bound" 12 "BOUND $SHA 0" "${GL[@]}" review --sha "$SHA" --interval 1 --settle 3s --bound 4s --bot coderabbitai
+
+echo "== post-merge =="
+PM=(post-merge --sha "$SHA" --branch main --interval 1)
+run_ci() { printf '{"databaseId":%s,"workflowName":"%s","status":"%s","conclusion":"%s"}' "$1" "$2" "$3" "$4"; }
+glpm() { printf '{"id":55,"sha":"%s","status":"%s","ref":"main"}' "${2:-$SHA}" "$1"; }
+new; expect_err "post-merge without --branch exits 2" 2 "missing --branch" "${GH[@]}" post-merge --sha "$SHA"
+new; expect_err "--branch outside post-merge mode exits 2" 2 "--branch applies to post-merge mode only" "${GH[@]}" pipeline --sha "$SHA" --branch main
+new; expect_err "a branch with a space exits 2" 2 "bad branch" "${GH[@]}" post-merge --sha "$SHA" --branch "ma in"
+new; expect_err "a branch with .. exits 2" 2 "bad branch" "${GH[@]}" post-merge --sha "$SHA" --branch "a..b"
+new; expect_err "a branch that starts with a dash exits 2" 2 "bad branch" "${GH[@]}" post-merge --sha "$SHA" --branch "--x"
+new; expect_err "--bot in post-merge mode exits 2" 2 "--bot does not apply to post-merge mode" "${GH[@]}" "${PM[@]}" --bot x
+new; expect_err "--stuck in post-merge mode exits 2" 2 "--stuck does not apply to post-merge mode" "${GH[@]}" "${PM[@]}" --stuck 1
+new; expect_err "--settle in post-merge mode exits 2" 2 "--settle does not apply to post-merge mode" "${GL[@]}" "${PM[@]}" --settle 1
+new; expect_err "--requested in post-merge mode exits 2" 2 "--requested applies to review mode only" "${GH[@]}" "${PM[@]}" --requested
+new; expect_err "--review-status in post-merge mode exits 2" 2 "--review-status applies to pipeline mode only" "${GH[@]}" "${PM[@]}" --review-status x
+
+new; fx pmruns "[$(run_ci 1 pages completed success),$(run_ci 2 ci completed skipped),$(run_ci 3 lint completed neutral)]"
+expect "github post-merge: success, skipped and neutral runs are GREEN" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --bound 30s
+grep -q -- '--event push' "$C/calls" && ok "github post-merge reads push-event runs only" || no "github post-merge reads push-event runs only"
+new; fx pmruns "[$(run_ci 1 pages completed failure),$(run_ci 2 ci completed success),$(run_ci 3 lint completed cancelled)]"
+expect "github post-merge: a failed run is RED naming its workflow" 10 "RED $SHA pages,lint" "${GH[@]}" "${PM[@]}" --bound 30s
+new; fx pmruns.1 "[$(run_ci 1 pages in_progress '')]"; fx pmruns "[$(run_ci 1 pages completed success)]"
+expect "github post-merge: pending then success is GREEN" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --bound 30s
+new; fx pmruns "[$(run_ci 1 pages completed failure),$(run_ci 2 ci in_progress '')]"
+expect "github post-merge: a failed run beside a pending run waits to BOUND" 12 "BOUND $SHA 0" "${GH[@]}" "${PM[@]}" --bound 2s
+new; fx pmruns '[]'
+expect "github post-merge: no run inside --none is NONE" 13 "NONE $SHA" "${GH[@]}" "${PM[@]}" --none 2s --bound 30s
+new; fx pmruns '[]'
+expect "github post-merge: no run and no --none reaches BOUND" 12 "BOUND $SHA 0" "${GH[@]}" "${PM[@]}" --bound 2s
+new; fx pmruns.1 '[]'; fx pmruns "[$(run_ci 1 pages completed success)]"
+expect "github post-merge: a run that appears inside --none is watched to GREEN" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --none 3s --bound 30s
+new; fx ghcommit "{\"sha\":\"$SHA\"}"; fx pmruns "[$(run_ci 1 pages completed success)]"
+expect "github post-merge: a short sha resolves to the full sha" 0 "GREEN 1111111" "${GH[@]}" post-merge --sha 1111111 --branch main --interval 1 --bound 30s
+new; fx pmruns.err "HTTP 502 bad gateway"
+expect_err "github post-merge: five failed rounds exit 3" 3 "HTTP 502 bad gateway" "${GH[@]}" "${PM[@]}" --bound 30s
+new; fx pmruns.1 '[]'; fx pmruns.err "HTTP 502 bad gateway"
+expect_err "github post-merge: failed reads after one empty read never end NONE" 3 "HTTP 502 bad gateway" "${GH[@]}" "${PM[@]}" --none 3s --bound 30s
+
+new; fx pmpls "[$(glpm success)]"
+expect "gitlab post-merge: a successful push pipeline is GREEN" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --bound 30s
+new; fx pmpls "[$(glpm failed)]"; fx jobs "[$(job build build failed),$(job unit test success)]"
+expect "gitlab post-merge: a failed pipeline is RED naming the failed job" 10 "RED $SHA build" "${GL[@]}" "${PM[@]}" --bound 30s
+new; fx pmpls '[]'
+expect "gitlab post-merge: no pipeline inside --none is NONE" 13 "NONE $SHA" "${GL[@]}" "${PM[@]}" --none 2s --bound 30s
+new; fx pmpls '[]'
+expect "gitlab post-merge: no pipeline and no --none reaches BOUND" 12 "BOUND $SHA 0" "${GL[@]}" "${PM[@]}" --bound 2s
+new; fx pmpls.1 "[$(glpm running)]"; fx pmpls "[$(glpm success)]"; fx jobs "[$(job unit test running)]"; fx statuses "[$(st 1 unit running)]"
+expect "gitlab post-merge: running then success is GREEN" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --bound 30s
+new; fx pmpls.1 '[]'; fx pmpls.err "HTTP 502 bad gateway"
+expect_err "gitlab post-merge: failed reads after one empty read never end NONE" 3 "HTTP 502 bad gateway" "${GL[@]}" "${PM[@]}" --none 3s --bound 30s
+new; fx pmpls "[$(glpm success),{\"id\":54,\"sha\":\"$SHA\",\"status\":\"failed\",\"ref\":\"main\"}]"
+expect "gitlab post-merge: the newest pipeline, listed first, decides" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --bound 30s
+# Post-merge mode refuses --stuck, so a copy with a zero default stuck window proves the bypass.
+sed 's/ stuck=10 / stuck=0s /' "$WATCH" > "$W/watch-stuck0.sh"
+grep -q ' stuck=0s ' "$W/watch-stuck0.sh" && ok "the zero stuck window copy changed its default" || no "the zero stuck window copy changed its default"
+new; fx pmpls "[$(glpm running)]"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
+CASE="$C" bash "$W/watch-stuck0.sh" "${GL[@]}" "${PM[@]}" --bound 2s >"$C/out" 2>"$C/err"; rc=$?
+{ [ "$rc" = 12 ] && [ "$(cat "$C/out")" = "BOUND $SHA 0" ]; } && ok "gitlab post-merge: a pipeline held by a blocking manual job past the stuck window is BOUND, never STUCK" || no "gitlab post-merge: a pipeline held by a blocking manual job past the stuck window is BOUND, never STUCK (exit $rc, stdout '$(cat "$C/out")')"
+new; fx glcommit "{\"id\":\"$SHA\"}"; fx pmpls "[$(glpm success)]"
+expect "gitlab post-merge: a short sha resolves to the full sha" 0 "GREEN 1111111" "${GL[@]}" post-merge --sha 1111111 --branch main --interval 1 --bound 30s
 
 echo "== secrets =="
 grep -qE 'fake-gl-token-123|fake-gh-token-456' "$W/all" "$W"/case.*/calls && no "a token value reached output or a CLI argument" || ok "no token value in any output or CLI argument"

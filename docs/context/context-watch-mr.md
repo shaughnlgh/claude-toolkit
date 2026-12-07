@@ -1,6 +1,6 @@
 ---
 title: Watch MR script
-summary: The host API behavior `watch-mr.sh` works around and the head, pipeline, and suite rules a change to the script must keep.
+summary: The host API behavior `watch-mr.sh` works around and the head, pipeline, post-merge and suite rules a change to the script must keep.
 type: context
 status: active
 owner: Shaughn
@@ -13,7 +13,7 @@ source_refs:
 
 # Watch MR script
 
-`scripts/watch-mr.sh` waits on one GitLab MR or GitHub PR until its pipeline settles, a bot review lands, or a bot review in progress ends. Its arguments, status lines, and exit codes are in [scripts.md](../scripts.md). This page lists the host behavior the script works around and the rules a change to the script or its suite must keep.
+`scripts/watch-mr.sh` waits on one GitLab MR or GitHub PR until its pipeline settles, a bot review lands, or a bot review in progress ends, or on the runs that the push of a merge commit started. Its arguments, status lines, and exit codes are in [scripts.md](../scripts.md). This page lists the host behavior the script works around and the rules a change to the script or its suite must keep.
 
 ## Host API behavior
 
@@ -47,6 +47,14 @@ source_refs:
 - The stuck check counts a job whose status is `manual` as settled, so a pipeline that waits only on a blocking manual job reads `STUCK` once the stuck window passes.
 - `STUCK` needs a non-empty list in which every entry is settled: on GitHub the Actions runs for the commit, read with `gh run list --commit <sha> --limit 100`, and on GitLab the own jobs and bridges, with every external status settled too. An empty list never reads as stuck, and a running bridge reads as still open.
 - `--none` reads `at_bound`, which each pipeline round sets from its own read, so the early `NONE` fires only while the last read showed no check or pipeline for the sha, and a check seen inside the window runs on to `--bound`. The suite's case whose checks appear after the window and its case whose pending check shows before it guard both sides.
+
+## Post-merge mode
+
+- A merge commit has no MR or PR head to match, so post-merge mode reads no MR or PR. It resolves a short `--sha` once through the commits API of the host and reads the runs of that full sha on `--branch`. The merge target is a flag because a push that lands on another branch starts other runs.
+- On GitHub the run list holds every workflow run that the push event started, up to 100, and each is green only when it completed with `success`, `skipped` or `neutral`. An empty list reads as no run, any run not completed reads as still going, and a completed list with another conclusion reads `RED` naming those workflows.
+- On GitLab the newest pipeline of the push goes through the verdict that pipeline mode uses, with the same jobs, bridges and external statuses, so one verdict rule serves both modes.
+- A repo whose path filters start no run for a merge commit ends `NONE` only when the caller passes `--none`. Without it a missing run waits to the bound and reads `BOUND`, because a run can lag the push. A GitLab push pipeline whose status is `skipped` still ends `NONE` at once through the shared verdict. A round whose read failed resets the no-run state, so only a clean empty read in the latest round can end `NONE`, in every mode.
+- The watch never ends `STUCK`, because a push pipeline held by a manual job is not stuck. It ends `MOVED` only when a short `--sha` resolves through the commits API to a commit that does not start with it, which a branch or tag name spelled in hex can do.
 
 ## Refusal reviews
 
