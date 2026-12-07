@@ -59,6 +59,14 @@ const verdictsOf = (...verdicts) => ({ verdicts, ...ok })
 const REAL = verdictsOf(verdictOf('T1', 'real'), verdictOf('T3', 'real'))
 const threadFixOf = (changedPaths) => ({ sha: E, shortSha: 'eeeeeee', pushed: true, changedPaths, replied: true, resolved: true, alreadyFixed: false, searched: [], instances: [], ...ok })
 
+const PM_RUN = { id: 11, name: 'pages', conclusion: 'success' }
+const PM_RED_RUN = { ...PM_RUN, conclusion: 'failure' }
+const GL_PM_RUN = { id: 55, name: 'pipeline 55', conclusion: 'success' }
+const GL_PM_RED_RUN = { ...GL_PM_RUN, conclusion: 'failed' }
+const pmWatchOf = (state, runs = [state === 'red' ? PM_RED_RUN : PM_RUN], failedJobs = []) => ({ state, runs, failedJobs, ...ok })
+const GH_RERUN = 'gh run rerun 11 --failed -R o/r'
+const GL_RERUN = 'glab api -X POST projects/g%2Fr/pipelines/55/retry'
+const resultOf = (command, exitCode = 0, output = '') => ({ command, exitCode, output })
 // A green run through release with no fix. The fix labels run only when an override makes the pipeline red or a bot thread fixable.
 const DEFAULTS = {
   'prep:fetch': { fetched: true, ...ok },
@@ -95,6 +103,9 @@ const DEFAULTS = {
   'review:landed': { landed: true, ...ok },
   'merge:paths': { fixPaths: [D, E, G2, G3].map((sha) => ({ sha, paths: ['src/a.js'] })), ...ok },
   'merge:mr': { state: 'MERGED', mergedSha: M, kind: 'merge', ...ok },
+  'postmerge:watch': pmWatchOf('green'),
+  'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN)], ...ok },
+  'postmerge:rewatch': pmWatchOf('green'),
   'release:tag': { tagged: true, pushed: true, ...ok },
   'release:entry': { existed: false, created: true, ...ok },
   'cleanup:state': { mainBranch: 'main', mainPorcelain: [], worktrees: [{ path: '/main', branch: 'main' }, { path: WT, branch: 'feat/x' }], localSha: C, remoteSha: C, seatExit: 0, seatLine: 'seat: free', holders: [], occupantExit: 0, occupants: [], wtPorcelain: [], wtStatusExit: 0, ...ok },
@@ -107,7 +118,6 @@ const BRANCH_D = "git branch -d 'feat/x'"
 const PUSH_DELETE = "git push origin --delete 'feat/x'"
 const WT_CMDS = [REMOVE, PULL, BRANCH_D, PUSH_DELETE]
 const MAIN_CMDS = [SWITCH, PULL, BRANCH_D, PUSH_DELETE]
-const resultOf = (command, exitCode = 0, output = '') => ({ command, exitCode, output })
 const cleanupRun = (...results) => ({ 'cleanup:run': { results, ...ok } })
 const WT_RAN = cleanupRun(...WT_CMDS.map((c) => resultOf(c)))
 const MAIN_RAN = cleanupRun(...MAIN_CMDS.map((c) => resultOf(c)))
@@ -136,12 +146,19 @@ const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, 
 const GL = { 'mr:create': { url: MR_URL, number: 7, reviewDecision: '', ...ok }, ...glMerge('merge') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'review:landed': V, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
-const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'review:landed': 'Merge', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
-const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'reviewRequest', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'releaseEntry', 'cleanup', 'handoff', 'blocked', 'incomplete']
+const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'postmerge:rerun': I, 'postmerge:rewatch': V, 'postmerge:watch': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'review:landed': V, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
+const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'postmerge:rerun': 'Post-merge', 'postmerge:rewatch': 'Post-merge', 'postmerge:watch': 'Post-merge', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'review:landed': 'Merge', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
+const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'reviewRequest', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'releaseEntry', 'postMerge', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
 const GL_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 pipeline --sha ${C} --bound 9`
+const GH_PM_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 post-merge --sha ${M} --branch main --bound 9 --none 2`
+const GL_PM_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 post-merge --sha ${M} --branch main --bound 9 --none 2`
+const GH_PM_RUNS = `gh run list --commit ${M} --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion`
+const GL_PM_RUNS = `glab api 'projects/g%2Fr/pipelines?sha=${M}&ref=main&source=push'`
+const GL_PM_JOBS = "glab api 'projects/g%2Fr/pipelines/<id>/jobs?per_page=100'"
+const PM_HEAD = 'git ls-remote origin refs/heads/main'
+const PM_RED = { 'postmerge:watch': pmWatchOf('red') }
 const GH_WAIT = `bash /plugin/scripts/watch-mr.sh github o/r 7 threads --sha ${C} --bound 9`
 const GL_WAIT = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 threads --sha ${C} --bound 9`
 const GH_REVIEW = `bash /plugin/scripts/watch-mr.sh github o/r 7 review --sha ${C} --bound 9`
@@ -209,8 +226,8 @@ const FETCHED = [...SETTLED, 'threads:fetch:1']
 const LADDER = {
   suggest: ['prep:state'],
   mr: FETCHED,
-  merge: [...FETCHED, 'merge:mr'],
-  release: [...FETCHED, 'merge:mr', 'release:tag', 'release:entry'],
+  merge: [...FETCHED, 'merge:mr', 'postmerge:watch'],
+  release: [...FETCHED, 'merge:mr', 'postmerge:watch', 'release:tag', 'release:entry'],
 }
 // Each ceiling arg resolves to a stage without tag and with tag.
 const CEILINGS = {
@@ -222,8 +239,8 @@ const CEILINGS = {
 // One row per stage label: the overrides and extra args that reach it, the labels that run before it, its stage name and its git rule.
 // gl holds the GitLab allowed list and own commands where they differ from GitHub.
 const CLEANUP_MUTATING = ['git worktree remove', 'git switch', 'git pull --ff-only', 'git branch -d', 'git push origin --delete']
-const MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'gh pr create', 'addPullRequestReviewThreadReply', 'resolveReviewThread', 'gh pr merge', 'git tag -a', 'git push origin v1.2.0', 'gh release create', ...CLEANUP_MUTATING]
-const GL_MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'glab mr create', '--method POST', '--method PUT', 'glab mr merge', 'git tag -a', 'git push origin v1.2.0', 'glab release create', ...CLEANUP_MUTATING]
+const MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'gh pr create', 'addPullRequestReviewThreadReply', 'resolveReviewThread', 'gh pr merge', 'gh run rerun', 'git tag -a', 'git push origin v1.2.0', 'gh release create', ...CLEANUP_MUTATING]
+const GL_MUTATING = ['git add --', 'git commit -F -', 'git push -u origin', 'git push origin feat/x', 'glab mr create', '--method POST', '--method PUT', 'glab mr merge', '/retry', 'git tag -a', 'git push origin v1.2.0', 'glab release create', ...CLEANUP_MUTATING]
 const ENTRY_WRITE = ', after writing the TAG MESSAGE to that file with the Write tool'
 const GH_ENTRY_VIEW = "gh release view 'v1.2.0'"
 const GH_ENTRY_CREATE = "gh release create 'v1.2.0' --verify-tag --title 'v1.2.0' --generate-notes --notes-file '/scratch/ship-release-notes-v1.2.0.md'"
@@ -274,14 +291,20 @@ const STAGES = [
   { label: 'merge:mr', who: 'implementer', stage: 'merge', overrides: {}, before: FETCHED, own: ['gh pr merge'],
     allowed: `gh pr view feat/x --json number,url,state,reviewDecision,baseRefName, ${MERGE_CMD(C)}, and gh pr view 7 --json state,mergeCommit`,
     gl: { allowed: `glab mr merge 7 --sha ${C} --auto-merge=false --yes, and ${GL_API}`, own: ['glab mr merge'] } },
-  { label: 'release:tag', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr'], own: ['git tag -a', 'git push origin v1.2.0'],
+  { label: 'postmerge:watch', who: 'verifier', stage: 'postmerge', overrides: {}, before: [...FETCHED, 'merge:mr'], own: [],
+    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, and ${GL_PM_JOBS}` } },
+  { label: 'postmerge:rerun', who: 'implementer', stage: 'postmerge', overrides: PM_RED, before: [...FETCHED, 'merge:mr', 'postmerge:watch'], own: ['gh run rerun'],
+    allowed: `${PM_HEAD}, ${GH_RERUN}`, gl: { allowed: `${PM_HEAD}, ${GL_RERUN}`, own: ['/retry'], overrides: { 'postmerge:watch': pmWatchOf('red', [GL_PM_RED_RUN]) } } },
+  { label: 'postmerge:rewatch', who: 'verifier', stage: 'postmerge', overrides: PM_RED, before: [...FETCHED, 'merge:mr', 'postmerge:watch', 'postmerge:rerun'], own: [],
+    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, and ${GL_PM_JOBS}`, overrides: { 'postmerge:watch': pmWatchOf('red', [GL_PM_RED_RUN]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok } } } },
+  { label: 'release:tag', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'postmerge:watch'], own: ['git tag -a', 'git push origin v1.2.0'],
     allowed: `git fetch origin main, git tag -a v1.2.0 -m <tag message> ${M}, and git push origin v1.2.0`, gl: {} },
-  { label: 'release:entry', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'release:tag'], own: ['gh release create'],
+  { label: 'release:entry', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'postmerge:watch', 'release:tag'], own: ['gh release create'],
     allowed: `${GH_ENTRY_VIEW}, git ls-remote --tags origin, and ${GH_ENTRY_CREATE} with --latest=false added when origin holds a higher vX.Y.Z tag${ENTRY_WRITE}`,
     gl: { allowed: `${GL_ENTRY_VIEW}, and ${GL_ENTRY_CREATE}${ENTRY_WRITE}`, own: ['glab release create'] } },
-  { label: 'cleanup:state', who: 'verifier', stage: 'cleanup', overrides: {}, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr'], own: [],
+  { label: 'cleanup:state', who: 'verifier', stage: 'cleanup', overrides: {}, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr', 'postmerge:watch'], own: [],
     allowed: CLEANUP_READS, gl: {} },
-  { label: 'cleanup:run', who: 'implementer', stage: 'cleanup', overrides: WT_RAN, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr', 'cleanup:state'],
+  { label: 'cleanup:run', who: 'implementer', stage: 'cleanup', overrides: WT_RAN, args: CLEANUP, dir: '/main', before: [...FETCHED, 'merge:mr', 'postmerge:watch', 'cleanup:state'],
     own: ['git worktree remove', 'git pull --ff-only', 'git branch -d', 'git push origin --delete'], allowed: WT_CMDS.join(', '), gl: {} },
 ]
 const DENIED = 'the denied command'
@@ -392,7 +415,7 @@ const cases = [
   }],
   ['a full run enters the stages in ladder order', async () => {
     const { phases } = await run()
-    return same(phases, ['Prep', 'Commit', 'Push', 'MR', 'Pipeline', 'Threads', 'Merge', 'Release'])
+    return same(phases, ['Prep', 'Commit', 'Push', 'MR', 'Pipeline', 'Threads', 'Merge', 'Post-merge', 'Release'])
   }],
   ['Prep blocks on a detached HEAD', async () => {
     const { result } = await run(prepWith({ branch: '' }))
@@ -444,11 +467,11 @@ const cases = [
   }],
   ['startAt merge with mr skips commit, push and create, watches, fetches and merges', async () => {
     const { prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [] }), { ...ARGS, startAt: 'merge', mr: PR })
-    return same(labels(prompts), ['prep:state', 'pipeline:watch:1', 'threads:settle', 'threads:fetch:1', 'merge:mr', 'release:tag', 'release:entry'])
+    return same(labels(prompts), ['prep:state', 'pipeline:watch:1', 'threads:settle', 'threads:fetch:1', 'merge:mr', 'postmerge:watch', 'release:tag', 'release:entry'])
   }],
   ['startAt release with mr and mergedSha runs prep, release:tag and release:entry only and sets the tag', async () => {
     const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: C, porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
-    return same({ labels: labels(prompts), tag: result.tag }, { labels: ['prep:state', 'release:tag', 'release:entry'], tag: 'v1.2.0' })
+    return same({ labels: labels(prompts), tag: result.tag }, { labels: ['prep:state', 'postmerge:watch', 'release:tag', 'release:entry'], tag: 'v1.2.0' })
   }],
   ['startAt release with the remote branch gone still tags', async () => {
     const { result, prompts } = await run(prepWith({ headSha: C, remoteSha: '', porcelain: [], mrState: 'MERGED' }), { ...ARGS, startAt: 'release', mr: PR, mergedSha: M })
@@ -460,7 +483,7 @@ const cases = [
     return same({ rule: p.includes(rule(s.allowed, s.dir)), foreign: MUTATING.filter((m) => !s.own.includes(m) && p.includes(m)) }, { rule: true, foreign: [] })
   }]),
   ...STAGES.map((s) => [`under gitlab the ${s.label} prompt carries its own SHIP GIT RULE and no other stage's mutating command`, async () => {
-    const { prompts } = await run({ ...GL, ...s.overrides }, { ...GL_ARGS, ...s.args })
+    const { prompts } = await run({ ...GL, ...s.overrides, ...s.gl.overrides }, { ...GL_ARGS, ...s.args })
     const p = prompts[s.label]
     const own = s.gl.own ?? s.own
     return same({ rule: p.includes(rule(s.gl.allowed ?? s.allowed, s.dir)), foreign: GL_MUTATING.filter((m) => !own.includes(m) && p.includes(m)) }, { rule: true, foreign: [] })
@@ -473,7 +496,8 @@ const cases = [
     const drafted = await run({}, DRAFT)
     const glDrafted = await run(GL, GL_DRAFT)
     const fetched = await run(mergeStartPrep, MERGE_START)
-    const all = { ...fixPath.agents, ...clean.agents, ...waited.agents, ...cleaned.agents, ...drafted.agents, ...glDrafted.agents, ...fetched.agents }
+    const rerun = await run(PM_RED)
+    const all = { ...rerun.agents, ...fixPath.agents, ...clean.agents, ...waited.agents, ...cleaned.agents, ...drafted.agents, ...glDrafted.agents, ...fetched.agents }
     const pick = (field) => Object.fromEntries(Object.keys(all).sort().map((k) => [k, all[k][field]]))
     return same({ types: pick('agentType'), phases: pick('phase') }, { types: AGENT_TYPES, phases: PHASES })
   }],
@@ -563,7 +587,7 @@ const cases = [
   }],
   ['a run with a pipeline fix runs merge:paths after the last thread fetch and before merge:mr', async () => {
     const { prompts } = await run({ ...RED, ...BOT_THREAD })
-    return same(labels(prompts).slice(-5), ['threads:fetch:2', 'merge:paths', 'merge:mr', 'release:tag', 'release:entry'])
+    return same(labels(prompts).slice(-6), ['threads:fetch:2', 'merge:paths', 'merge:mr', 'postmerge:watch', 'release:tag', 'release:entry'])
   }],
   ['a run with no fix sha runs no merge:paths', async () => {
     const { prompts } = await run()
@@ -1378,7 +1402,7 @@ const cases = [
   }],
   ['a closing cleanup with the tag already on origin creates the missing entry and pushes no tag', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), tag: result.tag, releaseEntry: result.releaseEntry }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], tag: null, releaseEntry: { tag: 'v1.2.0', existed: false, created: true } })
+    return same({ labels: labels(prompts), tag: result.tag, releaseEntry: result.releaseEntry }, { labels: ['prep:state', 'postmerge:watch', 'release:entry', 'cleanup:state', 'cleanup:run'], tag: null, releaseEntry: { tag: 'v1.2.0', existed: false, created: true } })
   }],
   ['a failed entry create that returns no blockers blocks naming the create command and still reports the tag', async () => {
     const { result } = await run({ 'release:entry': { existed: false, created: false, ...ok } })
@@ -1394,19 +1418,19 @@ const cases = [
   }],
   ['a closing cleanup with a failed entry create still runs the cleanup and reports the blocked reason', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': { existed: false, created: false, ...ok } }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), cmds: cleanupCmds(prompts), blocked: result.blocked }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], cmds: WT_CMDS, blocked: [`The implementer release:entry made no release entry for v1.2.0, and the create command is ${GH_ENTRY_CREATE}.`] })
+    return same({ labels: labels(prompts), cmds: cleanupCmds(prompts), blocked: result.blocked }, { labels: ['prep:state', 'postmerge:watch', 'release:entry', 'cleanup:state', 'cleanup:run'], cmds: WT_CMDS, blocked: [`The implementer release:entry made no release entry for v1.2.0, and the create command is ${GH_ENTRY_CREATE}.`] })
   }],
   ['a closing cleanup with a denied entry create still runs the cleanup and keeps the handoff', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': { existed: false, created: false, blockers: [], deniedCommand: GH_ENTRY_CREATE } }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), handoff: result.handoff }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], handoff: { stage: 'release', command: GH_ENTRY_CREATE } })
+    return same({ labels: labels(prompts), handoff: result.handoff }, { labels: ['prep:state', 'postmerge:watch', 'release:entry', 'cleanup:state', 'cleanup:run'], handoff: { stage: 'release', command: GH_ENTRY_CREATE } })
   }],
   ['a closing cleanup with a dead entry agent still runs the cleanup and lands the entry in incomplete', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN, 'release:entry': null }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), incomplete: result.incomplete, blocked: result.blocked }, { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], incomplete: ['release:entry'], blocked: ['The implementer release:entry returned nothing.'] })
+    return same({ labels: labels(prompts), incomplete: result.incomplete, blocked: result.blocked }, { labels: ['prep:state', 'postmerge:watch', 'release:entry', 'cleanup:state', 'cleanup:run'], incomplete: ['release:entry'], blocked: ['The implementer release:entry returned nothing.'] })
   }],
   ['a closing cleanup whose tag push fails runs no cleanup', async () => {
     const { prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), 'release:tag': { tagged: true, pushed: false, ...ok } }, { ...CLOSING, tag: true })
-    return same(labels(prompts), ['prep:state', 'release:tag'])
+    return same(labels(prompts), ['prep:state', 'postmerge:watch', 'release:tag'])
   }],
   ['a failed tag push creates no entry', async () => {
     const { result, prompts } = await run({ 'release:tag': { tagged: true, pushed: false, ...ok } })
@@ -1463,13 +1487,198 @@ const cases = [
   }],
   ['a closing cleanup runs the Release phase for the entry, between Prep and Cleanup', async () => {
     const { phases } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
-    return same(phases, ['Prep', 'Release', 'Cleanup'])
+    return same(phases, ['Prep', 'Post-merge', 'Release', 'Cleanup'])
   }],
   ...STAGES.map((s) => [`a dead ${s.label} blocks, lands in incomplete, and runs no later label`, async () => {
     const { result, prompts } = await run({ ...s.overrides, [s.label]: null }, { ...ARGS, ...s.args })
     return same({ blocked: result.blocked, incomplete: result.incomplete, labels: labels(prompts) },
       { blocked: [`The ${s.who} ${s.label} returned nothing.`], incomplete: [s.label], labels: [...s.before, s.label] })
   }]),
+  ['a green post-merge read runs before the tag and the entry and returns the postMerge shape', async () => {
+    const { result, prompts } = await run()
+    return same({ order: labels(prompts).slice(-3), postMerge: result.postMerge, tag: result.tag },
+      { order: ['postmerge:watch', 'release:tag', 'release:entry'], postMerge: { sha: M, state: 'green', runs: [{ name: 'pages', conclusion: 'success', rerun: false }], failedJobs: [], rerunCommands: [] }, tag: 'v1.2.0' })
+  }],
+  ['the postMerge result is null when the run never merged', async () => {
+    const { result } = await run({}, { ...ARGS, ceiling: 'mr' })
+    return result.postMerge === null
+  }],
+  ['the post-merge watch prompt carries the watch-mr post-merge call with the default branch and the 2 minute none window', async () => {
+    const { prompts } = await run()
+    return prompts['postmerge:watch'].includes(`Run ${GH_PM_WATCH} as one Bash call with the timeout parameter set to 600000.`) && prompts['postmerge:watch'].includes(GH_PM_RUNS)
+  }],
+  ['the post-merge watch reads the baseBranch the merge pushed to', async () => {
+    const { prompts } = await run({}, { ...ARGS, baseBranch: 'develop' })
+    return prompts['postmerge:watch'].includes(`post-merge --sha ${M} --branch develop --bound 9 --none 2`)
+  }],
+  ['a red post-merge run is rerun once, rewatched green, and then tagged', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rewatch': pmWatchOf('green') })
+    return same({ order: labels(prompts).slice(-5), postMerge: result.postMerge, tag: result.tag, blocked: result.blocked },
+      { order: ['postmerge:watch', 'postmerge:rerun', 'postmerge:rewatch', 'release:tag', 'release:entry'], postMerge: { sha: M, state: 'green', runs: [{ name: 'pages', conclusion: 'success', rerun: true }], failedJobs: [], rerunCommands: [GH_RERUN] }, tag: 'v1.2.0', blocked: [] })
+  }],
+  ['the rerun prompt names the rerun command once per failed run, each its own Bash call', async () => {
+    const second = { id: 12, name: 'ci', conclusion: 'cancelled' }
+    const { prompts } = await run({ 'postmerge:watch': pmWatchOf('red', [PM_RED_RUN, PM_RUN, second]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN), resultOf('gh run rerun 12 --failed -R o/r')], ...ok } })
+    return prompts['postmerge:rerun'].includes(`one Bash call each, exactly as shown: ${GH_RERUN}, gh run rerun 12 --failed -R o/r.`)
+  }],
+  ['a run that stays red after the rerun holds the tag and the entry, the cleanup still runs, and the block follows it', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rewatch': pmWatchOf('red'), ...WT_RAN }, { ...CLEANUP_ARGS, tag: true })
+    return same({ order: labels(prompts).slice(-5), cleanup: result.cleanup.ran, tag: result.tag, releaseEntry: result.releaseEntry, state: result.postMerge.state, blocked: result.blocked },
+      { order: ['postmerge:watch', 'postmerge:rerun', 'postmerge:rewatch', 'cleanup:state', 'cleanup:run'], cleanup: WT_CMDS, tag: null, releaseEntry: null, state: 'red',
+        blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is ${GH_RERUN}.`] })
+  }],
+  ['a red post-merge run that the rewatch reads pending blocks with the pending sentence', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rewatch': pmWatchOf('pending', [{ ...PM_RUN, conclusion: '' }]) })
+    return same({ blocked: result.blocked, tag: 'release:tag' in prompts }, { blocked: [`The post-merge runs for ${M} were still pending at the watch bound.`], tag: false })
+  }],
+  ['a denied rerun hands off with the command, reruns nothing more and tags nothing', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: M, results: [], blockers: [], deniedCommand: GH_RERUN } })
+    return same({ handoff: result.handoff, blocked: result.blocked, labels: labels(prompts).slice(-2) },
+      { handoff: { stage: 'postmerge', command: GH_RERUN }, blocked: [`The implementer postmerge:rerun was denied the command: ${GH_RERUN}.`], labels: ['postmerge:watch', 'postmerge:rerun'] })
+  }],
+  ['a failed rerun blocks with the rerun command, rewatches nothing and tags nothing', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN, 1, 'HTTP 403: Resource not accessible\nmore')], ...ok } })
+    return same({ blocked: result.blocked, handoff: result.handoff, rewatch: 'postmerge:rewatch' in prompts, tag: 'release:tag' in prompts, rerunCommands: result.postMerge.rerunCommands },
+      { blocked: [`The post-merge rerun failed, so no tag or release entry was made, and the rerun command is ${GH_RERUN}: HTTP 403: Resource not accessible`], handoff: null, rewatch: false, tag: false, rerunCommands: [] })
+  }],
+  ['a rerun that returns no result for its command blocks and tags nothing', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: M, results: [], ...ok } })
+    return same({ blocked: result.blocked, rerunCommands: result.postMerge.rerunCommands, tag: 'release:tag' in prompts },
+      { blocked: [`The post-merge rerun returned no result for the rerun command ${GH_RERUN}, so no tag or release entry was made.`], rerunCommands: [], tag: false })
+  }],
+  ['a red state that names no failed run blocks with the no-run sentence and reruns nothing', async () => {
+    const { result, prompts } = await run({ 'postmerge:watch': pmWatchOf('red', []) })
+    return same({ blocked: result.blocked, rerun: 'postmerge:rerun' in prompts }, { blocked: [`The post-merge watch for ${M} read red and returned no run, so no tag or release entry was made.`], rerun: false })
+  }],
+  ['noPostMergeCi skips the stage with no watch agent and tags', async () => {
+    const { result, prompts } = await run({}, { ...ARGS, noPostMergeCi: true })
+    return same({ post: labels(prompts).filter((l) => l.startsWith('postmerge')), postMerge: result.postMerge, tag: result.tag, blocked: result.blocked },
+      { post: [], postMerge: { sha: M, state: 'skipped', runs: [], failedJobs: [], rerunCommands: [] }, tag: 'v1.2.0', blocked: [] })
+  }],
+  ['a noPostMergeCi that is not a boolean throws', () => throwsWith({ ...ARGS, noPostMergeCi: 'yes' }, 'ship-runner noPostMergeCi must be a boolean, got "yes"')],
+  ['a none post-merge read passes and tags', async () => {
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('none', []) })
+    return same({ state: result.postMerge.state, tag: result.tag, blocked: result.blocked }, { state: 'none', tag: 'v1.2.0', blocked: [] })
+  }],
+  ['a pending post-merge read blocks with the pending sentence, tags nothing and still cleans up', async () => {
+    const { result, prompts } = await run({ 'postmerge:watch': pmWatchOf('pending', [{ ...PM_RUN, conclusion: '' }]), ...WT_RAN }, { ...CLEANUP_ARGS, tag: true })
+    return same({ blocked: result.blocked, order: labels(prompts).slice(-3), state: result.postMerge.state, cleanup: result.cleanup.ran },
+      { blocked: [`The post-merge runs for ${M} were still pending at the watch bound.`], order: ['postmerge:watch', 'cleanup:state', 'cleanup:run'], state: 'pending', cleanup: WT_CMDS })
+  }],
+  ['a release start under ceiling merge with no tag runs the post-merge read, then the cleanup', async () => {
+    const { result, prompts } = await run({ ...closingPrep(), ...WT_RAN }, CLOSING)
+    return same({ labels: labels(prompts), watch: prompts['postmerge:watch'].includes(`post-merge --sha ${M} --branch main`), state: result.postMerge.state }, { labels: ['prep:state', 'postmerge:watch', 'cleanup:state', 'cleanup:run'], watch: true, state: 'green' })
+  }],
+  ['a release start after a pending read tags once the relaunch reads green', async () => {
+    const prep = closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] })
+    const first = await run({ ...prep, 'postmerge:watch': pmWatchOf('pending', [{ ...PM_RUN, conclusion: '' }]), ...WT_RAN }, { ...CLOSING, tag: true })
+    const again = await run({ ...prep, ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ first: [first.result.tag, first.result.blocked], again: [again.result.tag, again.result.blocked, labels(again.prompts).slice(0, 4)] },
+      { first: [null, [`The post-merge runs for ${M} were still pending at the watch bound.`]], again: ['v1.2.0', [], ['prep:state', 'postmerge:watch', 'release:tag', 'release:entry']] })
+  }],
+  ['a release start under ceiling mr runs no post-merge read', async () => {
+    const { prompts } = await run(closingPrep(), { ...CLOSING, ceiling: 'mr' })
+    return !labels(prompts).some((l) => l.startsWith('postmerge'))
+  }],
+  ['a release-start relaunch with postMergeRerun true and a red watch runs no rerun and holds the block', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...PM_RED, ...WT_RAN }, { ...CLOSING, tag: true, postMergeRerun: true })
+    return same({ labels: labels(prompts), tag: result.tag, state: result.postMerge.state, blocked: result.blocked },
+      { labels: ['prep:state', 'postmerge:watch', 'cleanup:state', 'cleanup:run'], tag: null, state: 'red', blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is ${GH_RERUN}.`] })
+  }],
+  ['postMergeRerun true with a green watch still tags', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...WT_RAN }, { ...CLOSING, tag: true, postMergeRerun: true })
+    return same({ rerun: 'postmerge:rerun' in prompts, tag: result.tag }, { rerun: false, tag: 'v1.2.0' })
+  }],
+  ['a postMergeRerun that is not a boolean throws', () => throwsWith({ ...ARGS, postMergeRerun: 'yes' }, 'ship-runner postMergeRerun must be a boolean, got "yes"')],
+  ['under gitlab the post-merge watch reads the pipeline and the rerun is the pipeline retry', async () => {
+    const red = pmWatchOf('red', [GL_PM_RED_RUN], ['build'])
+    const { result, prompts } = await run({ ...GL, 'postmerge:watch': red, 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok }, 'postmerge:rewatch': pmWatchOf('green', [GL_PM_RUN]) }, GL_ARGS)
+    return same({ watch: prompts['postmerge:watch'].includes(GL_PM_WATCH), rerun: prompts['postmerge:rerun'].includes(`exactly as shown: ${GL_RERUN}.`), postMerge: result.postMerge },
+      { watch: true, rerun: true, postMerge: { sha: M, state: 'green', runs: [{ name: 'pipeline 55', conclusion: 'success', rerun: true }], failedJobs: [], rerunCommands: [GL_RERUN] } })
+  }],
+  ['under gitlab a pipeline that stays red names its failing jobs and the retry command', async () => {
+    const red = pmWatchOf('red', [GL_PM_RED_RUN], ['build'])
+    const { result } = await run({ ...GL, 'postmerge:watch': red, 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok }, 'postmerge:rewatch': red }, GL_ARGS)
+    return same({ failedJobs: result.postMerge.failedJobs, blocked: result.blocked }, { failedJobs: ['build'], blocked: [`The post-merge run pipeline 55 on ${M} stayed failed, so no tag or release entry was made, and the rerun command is ${GL_RERUN}.`] })
+  }],
+  ['a red post-merge read holds the release entry when origin already holds the tag', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...PM_RED, ...WT_RAN }, { ...CLOSING, tag: true, postMergeRerun: true })
+    return same({ labels: labels(prompts), releaseEntry: result.releaseEntry }, { labels: ['prep:state', 'postmerge:watch', 'cleanup:state', 'cleanup:run'], releaseEntry: null })
+  }],
+  ['a pending post-merge read holds the release entry when origin already holds the tag', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), 'postmerge:watch': pmWatchOf('pending', [{ ...PM_RUN, conclusion: '' }]), ...WT_RAN }, { ...CLOSING, tag: true })
+    return same({ labels: labels(prompts), releaseEntry: result.releaseEntry }, { labels: ['prep:state', 'postmerge:watch', 'cleanup:state', 'cleanup:run'], releaseEntry: null })
+  }],
+  ['a denied rerun still lets the cleanup run, and its handoff joins after the cleanup', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: M, results: [], blockers: [], deniedCommand: GH_RERUN }, ...WT_RAN }, CLEANUP_ARGS)
+    return same({ order: labels(prompts).slice(-4), cleanup: result.cleanup.ran, handoff: result.handoff },
+      { order: ['postmerge:watch', 'postmerge:rerun', 'cleanup:state', 'cleanup:run'], cleanup: WT_CMDS, handoff: { stage: 'postmerge', command: GH_RERUN } })
+  }],
+  ['a dead post-merge watch still lets the cleanup run, and its block follows the cleanup', async () => {
+    const { result, prompts } = await run({ 'postmerge:watch': null, ...WT_RAN }, CLEANUP_ARGS)
+    return same({ order: labels(prompts).slice(-3), cleanup: result.cleanup.ran, blocked: result.blocked, tag: result.tag },
+      { order: ['postmerge:watch', 'cleanup:state', 'cleanup:run'], cleanup: WT_CMDS, blocked: ['The verifier postmerge:watch returned nothing.'], tag: null })
+  }],
+  ['a dead rewatch keeps the earlier red read and the rerun that ran in postMerge', async () => {
+    const { result } = await run({ ...PM_RED, 'postmerge:rewatch': null })
+    return same({ postMerge: result.postMerge, blocked: result.blocked, tag: result.tag },
+      { postMerge: { sha: M, state: 'red', runs: [{ name: 'pages', conclusion: 'failure', rerun: true }], failedJobs: [], rerunCommands: [GH_RERUN] }, blocked: ['The verifier postmerge:rewatch returned nothing.'], tag: null })
+  }],
+  ['with two red runs a rerun result that answers the second command first credits neither run', async () => {
+    const second = { id: 12, name: 'ci', conclusion: 'cancelled' }
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('red', [PM_RED_RUN, second]), 'postmerge:rerun': { targetHead: M, results: [resultOf('gh run rerun 12 --failed -R o/r'), resultOf(GH_RERUN, 1)], ...ok } })
+    return same({ rerunCommands: result.postMerge.rerunCommands, runs: result.postMerge.runs, blocked: result.blocked },
+      { rerunCommands: [], runs: [{ name: 'pages', conclusion: 'failure', rerun: false }, { name: 'ci', conclusion: 'cancelled', rerun: false }], blocked: [`The post-merge rerun returned no result for the rerun command ${GH_RERUN}, so no tag or release entry was made.`] })
+  }],
+  ['with two red runs a first rerun that exits 0 and a second that fails credits only the first run', async () => {
+    const second = { id: 12, name: 'ci', conclusion: 'cancelled' }
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('red', [PM_RED_RUN, second]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN), resultOf('gh run rerun 12 --failed -R o/r', 1, 'HTTP 403')], ...ok } })
+    return same({ rerunCommands: result.postMerge.rerunCommands, runs: result.postMerge.runs, blocked: result.blocked },
+      { rerunCommands: [GH_RERUN], runs: [{ name: 'pages', conclusion: 'failure', rerun: true }, { name: 'ci', conclusion: 'cancelled', rerun: false }], blocked: ['The post-merge rerun failed, so no tag or release entry was made, and the rerun command is gh run rerun 12 --failed -R o/r: HTTP 403'] })
+  }],
+  ['a red run with no usable id gets no rerun and an unknown rerun command', async () => {
+    const { result, prompts } = await run({ 'postmerge:watch': pmWatchOf('red', [{ name: 'pages', conclusion: 'failure' }]) })
+    return same({ rerun: 'postmerge:rerun' in prompts, blocked: result.blocked }, { rerun: false, blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is unknown.`] })
+  }],
+  ['a rerun prompt names only the red runs that carry a usable id', async () => {
+    const { prompts } = await run({ 'postmerge:watch': pmWatchOf('red', [{ id: 0, name: 'lint', conclusion: 'failure' }, PM_RED_RUN]) })
+    return prompts['postmerge:rerun'].includes(`one Bash call each, exactly as shown: ${GH_RERUN}.`)
+  }],
+  ['a green post-merge state beside a failed run reads as red and tags nothing', async () => {
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('green', [PM_RED_RUN]) }, { ...ARGS, postMergeRerun: true })
+    return same({ state: result.postMerge.state, tag: result.tag, blocked: result.blocked },
+      { state: 'red', tag: null, blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is ${GH_RERUN}.`] })
+  }],
+  ['the rerun first reads the head of the merge target', async () => {
+    const { prompts } = await run(PM_RED)
+    return prompts['postmerge:rerun'].includes(`first run ${PM_HEAD} and return targetHead`)
+  }],
+  ['a short mergedSha that the full head of the merge target starts with gets its rerun and rewatch', async () => {
+    const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...PM_RED, ...WT_RAN }, { ...CLOSING, tag: true, mergedSha: M.slice(0, 7) })
+    return same({ rerunCommands: result.postMerge.rerunCommands, rewatch: 'postmerge:rewatch' in prompts, tag: result.tag }, { rerunCommands: [GH_RERUN], rewatch: true, tag: 'v1.2.0' })
+  }],
+  ['a none post-merge state beside an in_progress run reads pending and holds the tag', async () => {
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('none', [{ ...PM_RUN, conclusion: 'in_progress' }]) })
+    return same({ state: result.postMerge.state, tag: result.tag, blocked: result.blocked }, { state: 'pending', tag: null, blocked: [`The post-merge runs for ${M} were still pending at the watch bound.`] })
+  }],
+  ['a green post-merge state beside a queued run reads pending and holds the tag', async () => {
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('green', [PM_RUN, { ...PM_RUN, id: 12, name: 'ci', conclusion: 'queued' }]) })
+    return same({ state: result.postMerge.state, tag: result.tag, blocked: result.blocked }, { state: 'pending', tag: null, blocked: [`The post-merge runs for ${M} were still pending at the watch bound.`] })
+  }],
+  ['a merge target that moved past the merge commit gets no rerun, no rewatch and no tag', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: G2, results: [], ...ok } })
+    return same({ blocked: result.blocked, rewatch: 'postmerge:rewatch' in prompts, tag: result.tag, rerunCommands: result.postMerge.rerunCommands },
+      { blocked: [`The merge target main moved past ${M} to ${G2}, so no rerun of pages was made and no tag or release entry was made, and the rerun command is ${GH_RERUN}.`], rewatch: false, tag: null, rerunCommands: [] })
+  }],
+  ['a rerun that returns results with no targetHead credits no rerun', async () => {
+    const { result } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: '', results: [resultOf(GH_RERUN)], ...ok } })
+    return same({ rerunCommands: result.postMerge.rerunCommands, blocked: result.blocked },
+      { rerunCommands: [], blocked: [`The post-merge rerun returned no result for the rerun command ${GH_RERUN}, so no tag or release entry was made.`] })
+  }],
+  ['the post-merge watch prompt makes exit 11 and 14 a blocker with the status line', async () => {
+    const { prompts } = await run()
+    return prompts['postmerge:watch'].includes('If it exits 11 or 14, record a blocker sentence that carries its status line.')
+  }],
   ['a clean run returns every top-level key in order', async () => {
     const { result } = await run()
     return same(Object.keys(result), RETURN_KEYS)
@@ -1534,7 +1743,7 @@ const cases = [
   }],
   ['with mainRoot the run reaches cleanup:state then cleanup:run after the merge', async () => {
     const { prompts } = await run(WT_RAN, CLEANUP_ARGS)
-    return same(labels(prompts).slice(-3), ['merge:mr', 'cleanup:state', 'cleanup:run'])
+    return same(labels(prompts).slice(-3), ['postmerge:watch', 'cleanup:state', 'cleanup:run'])
   }],
   ['the cleanup:state prompt runs seat-check.sh on /main with --self and the session id, and the --worktree check as its own call', async () => {
     const { prompts } = await run(WT_RAN, CLEANUP_ARGS)
@@ -1561,12 +1770,12 @@ const cases = [
   }],
   ['a release start at ceiling merge with mainRoot and tag false removes the worktree and both branches at the PR head', async () => {
     const { result, prompts } = await run({ ...closingPrep(), ...WT_RAN }, CLOSING)
-    return same({ labels: labels(prompts), headSha: result.headSha, cmds: cleanupCmds(prompts) }, { labels: ['prep:state', 'cleanup:state', 'cleanup:run'], headSha: C, cmds: WT_CMDS })
+    return same({ labels: labels(prompts), headSha: result.headSha, cmds: cleanupCmds(prompts) }, { labels: ['prep:state', 'postmerge:watch', 'cleanup:state', 'cleanup:run'], headSha: C, cmds: WT_CMDS })
   }],
   ['a closing cleanup after an in-run tag runs no release:tag, reads the entry, returns the tag and removes the worktree', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
     return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag, cmds: cleanupCmds(prompts) },
-      { labels: ['prep:state', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: 'v1.2.0', tag: null, cmds: WT_CMDS })
+      { labels: ['prep:state', 'postmerge:watch', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: 'v1.2.0', tag: null, cmds: WT_CMDS })
   }],
   ['a release start with tag true whose tag read names tagName on the merge commit runs no release:tag and stops at release', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: TAGGED }), ...WT_RAN }, { ...CLOSING, tag: true })
@@ -1599,7 +1808,7 @@ const cases = [
   }],
   ['a release start with tag true and no tag on the merge commit tags, then runs the cleanup', async () => {
     const { result, prompts } = await run({ ...closingPrep({ tagLines: [OTHER_TAG('v1.1.0')] }), ...WT_RAN }, { ...CLOSING, tag: true })
-    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag }, { labels: ['prep:state', 'release:tag', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: null, tag: 'v1.2.0' })
+    return same({ labels: labels(prompts), existingTag: result.existingTag, tag: result.tag }, { labels: ['prep:state', 'postmerge:watch', 'release:tag', 'release:entry', 'cleanup:state', 'cleanup:run'], existingTag: null, tag: 'v1.2.0' })
   }],
   ['a release start whose local branch moved past the PR head keeps both branches', async () => {
     const { result, prompts } = await run({ ...closingPrep(), ...stateWith({ localSha: D }), ...cleanupRun(resultOf(REMOVE), resultOf(PULL)) }, CLOSING)

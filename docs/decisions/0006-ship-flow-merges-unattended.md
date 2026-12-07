@@ -19,6 +19,8 @@ Amended by [0017](0017-bot-thread-modes.md), which runs the bot thread fix round
 
 Amended by [0019](0019-draft-mr-opens-at-first-push.md), which opens the MR as a draft when the plan asks for one, then marks it ready and adds the reviewer.
 
+Amended by [0029](0029-post-merge-runs-gate-the-release.md), which reads the runs that the push of the merge commit started before the tag, reruns a failed one once, and holds the tag and the release entry while one stays red.
+
 ## Context
 
 The ship flow asked Go, Edit, or Stop at a confirmation gate after the run options, although the note's `ceiling` already records how far the run may go. The runner refused any merge over a fix commit its own launch pushed, and the conductor capped every relaunch after a fix at `mr`, so a run that fixed anything never merged without a person. The pipeline fixer could edit any file, CI scripts included, and nothing compared its changes with the plan's paths. After a merge the plan's worktree, its local and remote branch, and a stale main checkout stayed for the user to clean by hand. The runner waited for a bot review only when the user named the bot, and then fetched, fixed, and refetched the threads once. A child session ignored every message from its parent, because a message from another session is not the user's ask.

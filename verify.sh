@@ -239,7 +239,9 @@ else
 fi
 nm_sr="$(sed -nE 's/^const NONE_MINUTES = ([0-9]+)$/\1/p' "$P/workflows/ship-runner.js")"
 nm_7b="$(sed -n '/^## 7b\. /,/^## 8\. /p' "$sf_md" | grep -oE -- '--none [0-9]+' | cut -d' ' -f2 | sort -u | tr '\n' ' ')"
-if [ -n "$nm_sr" ] && [ "$nm_7b" = "$nm_sr " ]; then ok "ship-flow section 7b passes --none as ship-runner's NONE_MINUTES"; else no "no-check window drift -> ship-runner.js NONE_MINUTES: [${nm_sr:-<missing>}] ship-flow section 7b --none: [${nm_7b:-<missing>}]"; fi
+nm_7b_pm="$(sed -n '/^## 7b\. /,/^## 8\. /p' "$sf_md" | grep -oE 'post-merge --sha [^`]* --none [0-9]+' | grep -oE '[0-9]+$' | sort -u | tr '\n' ' ')"
+nm_pg="$(grep -oE 'post-merge --sha [^`]* --none [0-9]+' "$P/skills/plan-guide/SKILL.md" | grep -oE '[0-9]+$' | sort -u | tr '\n' ' ')"
+if [ -n "$nm_sr" ] && [ "$nm_7b" = "$nm_sr " ] && [ "$nm_7b_pm" = "$nm_sr " ] && [ "$nm_pg" = "$nm_sr " ]; then ok "ship-flow section 7b and the plan-guide closing step pass --none as ship-runner's NONE_MINUTES, on the post-merge watcher too"; else no "no-check window drift -> ship-runner.js NONE_MINUTES: [${nm_sr:-<missing>}] ship-flow section 7b --none: [${nm_7b:-<missing>}] post-merge watcher --none: [${nm_7b_pm:-<missing>}] plan-guide closing step --none: [${nm_pg:-<missing>}]"; fi
 cp_txt="$(awk '/^const CAPTURE_PROMPT = /{f=1; print; next} f && /^const /{exit} f' "$P/workflows/execute-runner.js")"
 if [[ "$cp_txt" == *'slice-capture.py'* ]] && grep -qF 'REPO_FLAGS' "$P/skills/execute-flow/SKILL.md" && grep -qF 'REPO_FLAGS' "$sf_md"; then ok "execute-runner's CAPTURE_PROMPT runs slice-capture.py, and execute-flow and ship-flow name REPO_FLAGS in their capture brief"; else no "CAPTURE_PROMPT no longer runs slice-capture.py, or execute-flow or ship-flow no longer names REPO_FLAGS"; fi
 ef_s11="$(sed -n '/^## 11\. Seat run/,/^## /p' "$P/skills/execute-flow/SKILL.md")"
@@ -824,7 +826,7 @@ suite_ok "resolve-models behavior suite" "$out" 37
 
 echo "== watch-mr watcher =="
 out="$(bash "$P/scripts/tests/watch-mr/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "watch-mr behavior suite" "$out" 119
+suite_ok "watch-mr behavior suite" "$out" 174
 
 echo "== plan-builder control flow =="
 if command -v node >/dev/null 2>&1; then
@@ -845,7 +847,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 594
+  suite_ok "ship-runner control-flow suite" "$out" 666
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi

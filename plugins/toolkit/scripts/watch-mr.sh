@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Waits on one MR or PR until a terminal condition and prints one status line; exit codes 0 and 10 to 16 are outcomes, 2 and 3 script failures.
+# Waits on one MR or PR, or on the runs its merge commit started, until a terminal condition and prints one status line; exit codes 0 and 10 to 16 are outcomes, 2 and 3 script failures.
 set -uo pipefail
 
 usage() {
-  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review> --sha <sha> [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested]\n' "$1" >&2
+  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review|post-merge> --sha <sha> [--branch <ref>] [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested]\n' "$1" >&2
   exit 2
 }
 # Minutes by default, seconds with a trailing s.
@@ -19,12 +19,14 @@ command -v jq >/dev/null 2>&1 || { echo "watch-mr: jq not found on PATH" >&2; ex
 [ $# -ge 4 ] || usage "missing arguments"
 host=$1 path=$2 num=$3 mode=$4
 shift 4
-sha="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe="" requested=""
+sha="" branch="" given="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe="" requested=""
 while [ $# -gt 0 ]; do
   if [ "$1" = --requested ]; then requested=1; shift; continue; fi
   [ $# -ge 2 ] || usage "missing value for $1"
+  given="$given $1 "
   case $1 in
     --sha) sha=$2 ;;
+    --branch) branch=$2 ;;
     --bound) bound=$2 ;;
     --stuck) stuck=$2 ;;
     --settle) settle=$2 ;;
@@ -38,10 +40,16 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 case $host in github | gitlab) ;; *) usage "unknown host: $host" ;; esac
-case $mode in pipeline | threads | review) ;; *) usage "unknown mode: $mode" ;; esac
+case $mode in pipeline | threads | review | post-merge) ;; *) usage "unknown mode: $mode" ;; esac
 [ -n "$sha" ] || usage "missing --sha"
 [ -z "$requested" ] || [ "$mode" = review ] || usage "--requested applies to review mode only"
-[ -z "$none" ] || [ "$mode" = pipeline ] || usage "--none applies to pipeline mode only"
+[ -z "$none" ] || [ "$mode" = pipeline ] || [ "$mode" = post-merge ] || usage "--none applies to pipeline and post-merge modes only"
+[ -z "$branch" ] || [ "$mode" = post-merge ] || usage "--branch applies to post-merge mode only"
+if [ "$mode" = post-merge ]; then
+  [ -n "$branch" ] || usage "missing --branch"
+  [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $branch != *..* ]] || usage "bad branch: $branch"
+  for f in --bot --stuck --settle; do [[ $given != *" $f "* ]] || usage "$f does not apply to post-merge mode"; done
+fi
 [ "$reviews" = '[]' ] || [ "$mode" = pipeline ] || usage "--review-status applies to pipeline mode only"
 [ -z "$pipe" ] || { [ "$host$mode" = gitlabpipeline ] && [[ $pipe =~ ^[0-9]+$ ]]; } || usage "--pipeline applies to gitlab pipeline mode and takes a number"
 [ "$host$mode" != gitlabthreads ] || [ "$bots" != '[]' ] || usage "gitlab threads needs --bot, because GitLab notes carry no bot flag"
@@ -85,6 +93,7 @@ MARK='review in progress by coderabbit.ai'
 q() { jq -r --arg s "$full" --arg mark "$MARK" --argjson bots "$bots" --argjson reviews "$reviews" "$TS $1" <<<"$2" 2>"$errf"; }
 
 stuck_check() {
+  [ "$mode" != post-merge ] || return 0
   if [ "$1" = true ]; then
     [ -n "$stuck_at" ] || stuck_at=$SECONDS
     [ $((SECONDS - stuck_at)) -lt "$stuck_s" ] || finish 11 "STUCK $sha $(((SECONDS - stuck_at) / 60))"
@@ -117,13 +126,19 @@ github_head() {
 
 gitlab_pipeline() {
   gitlab_mr || return 1
-  local pid st names jobs own verdict pl failed
+  local pl
   if [ -n "$pipe" ]; then
     get glab api "projects/$enc/pipelines/$pipe" || return 1
     pl=$out
   else
     pl=$(q '.head_pipeline // {}' "$mr") || return 1
   fi
+  gitlab_verdict "$pl"
+}
+
+# $1 is one pipeline object; a pipeline of another sha reads as none.
+gitlab_verdict() {
+  local pid st names jobs own verdict pl=$1 failed
   pid=$(q 'if .sha == $s then .id else "" end' "$pl") || return 1
   if [ -z "$pid" ]; then at_bound=none stuck_at=""; return 0; fi
   at_bound=bound
@@ -166,6 +181,35 @@ gitlab_pipeline() {
     held) stuck_check true ;;
     *) stuck_check false ;;
   esac
+}
+
+# Resolves a short --sha through the host; $1 is the jq path of the full sha, the rest is the read.
+full_sha() {
+  [[ $full =~ ^[0-9a-f]{40,64}$ ]] && return 0
+  local f=$1 v
+  shift
+  get "$@" || return 1
+  v=$(q "$f" "$out") || return 1
+  same_head "$v"
+}
+
+gitlab_post_merge() {
+  full_sha .id glab api "projects/$enc/repository/commits/$sha" || return 1
+  get glab api "projects/$enc/pipelines?sha=$full&ref=$(jq -rn --arg b "$branch" '$b | @uri')&source=push" || return 1
+  gitlab_verdict "$(q '.[0] // {}' "$out")"
+}
+
+github_post_merge() {
+  full_sha .sha gh api "repos/$path/commits/$sha" || return 1
+  get gh run list --commit "$full" --branch "$branch" --event push -R "$path" --limit 100 --json databaseId,workflowName,status,conclusion || return 1
+  local runs=$out names pending
+  if [ "$(q 'length' "$runs")" = 0 ]; then at_bound=none; return 0; fi
+  at_bound=bound
+  pending=$(q 'any(.[]; .status != "completed")' "$runs") || return 1
+  [ "$pending" = false ] || return 0
+  names=$(q '[.[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .workflowName | gsub("[\\r\\n]"; " ")] | join(",")' "$runs") || return 1
+  [ -z "$names" ] || finish 10 "RED $sha $names"
+  finish 0 "GREEN $sha"
 }
 
 github_pipeline() {
@@ -274,9 +318,11 @@ gitlab_review() {
 
 fails=0
 while :; do
-  if "${host}_${mode}"; then
+  if "${host}_${mode//-/_}"; then
     fails=0
   else
+    # Only a clean empty read in the latest round may end NONE.
+    at_bound=bound
     fails=$((fails + 1))
     if [ "$fails" -ge 5 ]; then
       { echo "watch-mr: five rounds in a row failed, last error:"; cat "$errf"; } >&2
@@ -285,7 +331,7 @@ while :; do
   fi
   [ -n "$none_s" ] && [ "$at_bound" = none ] && [ "$SECONDS" -ge "$none_s" ] && finish 13 "NONE $sha"
   if [ "$SECONDS" -ge "$bound_s" ]; then
-    [ "$at_bound" = none ] && finish 13 "NONE $sha"
+    [ "$at_bound" = none ] && [ "$mode" != post-merge ] && finish 13 "NONE $sha"
     [ -z "$unrev" ] || finish 16 "UNREVIEWED $sha $unrev"
     finish 12 "BOUND $sha $((SECONDS / 60))"
   fi

@@ -27,5 +27,6 @@ The maintainer decides when to release, and a merge to `main` reaches no install
 3. Open and merge the pull request.
 4. Tag the merge commit `vX.Y.Z` and push the tag.
 5. The ship flow creates the release entry for the tag it pushes. For a release made without the flow, create the entry by hand with `gh release create vX.Y.Z --title vX.Y.Z --notes-file <file>`, or with `--generate-notes` in place of `--notes-file <file>`.
+6. A release is done only when the tag, the release entry and the post-merge runs of the merge commit all succeeded, which on this repo includes the site deploy. The ship flow reads those runs before it tags and holds the tag while one is red. A failed `pages` deploy is recovered by a rerun of its failed deploy job, which reuses the one built artifact while it lasts, and the workflow keeps that artifact for 7 days.
 
 A ship flow run with `tag_merge: true` must be given a tag that equals the manifest version.

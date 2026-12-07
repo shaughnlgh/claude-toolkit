@@ -21,11 +21,11 @@ The worker session `worker-build-<key>` that runs straight to execute in a workt
 
 ### Ceiling
 
-The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also runs the ship runner's cleanup after the merge, which removes the plan's worktree, returns the main checkout to the default branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
+The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also reads the post-merge runs before the tag stage and runs the ship runner's cleanup after the merge, which removes the plan's worktree, returns the main checkout to the default branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
 
 ### Closing step
 
-The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
+The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. On a merged plan it also reads the post-merge runs of the merge commit and reruns a failed one once, under any ceiling. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
 
 ### Draft MR
 
@@ -82,6 +82,10 @@ The worktree the lead creates with `git worktree add` under `.claude/worktrees/<
 ### Planning grill
 
 The grill that runs in every planning flow, after discovery and before the plan is drafted, one question at a time with a recommended answer each.
+
+### Post-merge run
+
+A workflow run or pipeline that the push of a merge commit to the merge target starts, read on that merge commit. The merge target is the default branch unless `baseBranch` is set. The ship runner reads every one before it tags, reruns a failed one once, and holds the tag and the release entry while one stays red, and the closing step makes the same read. See [ADR 0029](decisions/0029-post-merge-runs-gate-the-release.md).
 
 ### Remember guard
 
