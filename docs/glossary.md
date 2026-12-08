@@ -5,7 +5,7 @@
 
 ### Base branch
 
-The branch a repo's work starts from and its MR targets, named by the repo's `Base branch:` line or a plan's override, which may differ from the host's default branch.
+The branch a repo's work starts from and its MR targets, named by the repo's `Base branch:` line or, for the plan note's own repo, the note's `base_branch` key, which may differ from the host's default branch.
 
 ### Brief
 
@@ -109,7 +109,7 @@ Section 11 of the `execute-flow` skill. It runs the Validation Steps that a work
 
 ### Seat worker
 
-The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat` and `--cwd` in the main checkout to run the seat run. It starts after the ship flow's commit and before its push, and it writes no repo file. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0024](decisions/0024-seat-run-before-push.md).
+The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat` and `--cwd` in the main checkout, or with `--seat` and `--cwd` in the projects root on a several-repos note, to run the seat run. It starts after the ship flow's commit and before its push, and it writes no repo file. The lead removes it once it accepts its report. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0024](decisions/0024-seat-run-before-push.md).
 
 ### Standing grant
 

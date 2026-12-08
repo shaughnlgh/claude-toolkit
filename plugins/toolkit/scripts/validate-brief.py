@@ -18,6 +18,7 @@ import re
 import sys
 
 FILENAME_RE = re.compile(r"^brief - (.+)\.md$")
+PLACEHOLDER_RE = re.compile(r"^\.brief - .+\.md\.icloud$")  # an iCloud-evicted note
 KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 LEAD_NOTES = "## Lead's notes"
 OLD_LEAD_SECTION = "## The lead's section"
@@ -121,6 +122,9 @@ def desk(root):
     found = []
     for d, _, files in os.walk(root):
         for name in files:
+            if PLACEHOLDER_RE.match(name):
+                print("validate-brief.py: not downloaded, so the desk cannot read its status: %s" % os.path.join(d, name), file=sys.stderr)
+                continue
             if not FILENAME_RE.match(name):
                 continue
             path = os.path.join(d, name)

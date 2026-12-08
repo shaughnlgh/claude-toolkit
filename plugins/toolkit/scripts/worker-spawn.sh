@@ -87,6 +87,7 @@ MODEL_RE='^[A-Za-z][A-Za-z0-9.:_-]{0,79}(\[1m\])?$'  # the model_ok rule of reso
 [ -n "$effort" ] || die "missing --effort: the worker sessions' effort is the user's answer, never a default"
 [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] || die "bad --effort: $effort"
 cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || die "bad --cwd: not a directory"
+[[ $cwd != *[[:cntrl:]]* ]] || die "bad --cwd: its real path holds a control character"
 [ -f "$task_file" ] && [ -s "$task_file" ] && [ "$(wc -c < "$task_file")" -le 4000 ] && ! grep -qF '{{' "$task_file" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"
 command -v jq >/dev/null 2>&1 || die "jq not found"
 command -v git >/dev/null 2>&1 || die "git not found"
@@ -98,7 +99,12 @@ ROOT=$(cd "$HERE/.." && pwd -P)
 . "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
 . "$ROOT/hooks/lib/merge-grant.sh" 2>/dev/null || die "hooks/lib/merge-grant.sh not found"
 [ "$merge" -eq 0 ] || [[ $self =~ $UUID_RE ]] || die "--merge needs a --scratchpad whose parent folder is the lead's session id as a lowercase uuid, because merge-guard.sh finds the lead's transcript by that id"
-lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl" >&2
+# The carry's own line names folders, which never reach this script's output, because merge-guard.sh reads that output.
+case $(lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl") in
+  '') ;;
+  'Scratchpad moved:'*) printf 'Scratchpad moved: this session id changed, so the toolkit copied the records of an earlier session of this lead into --scratchpad.\n' >&2 ;;
+  *) printf 'Scratchpad carry failed: a record of an earlier session of this lead could not be copied into --scratchpad.\n' >&2 ;;
+esac
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
 tmpl="$ROOT/templates/worker-$type.md"
 [ -s "$tmpl" ] || fail "templates/worker-$type.md not found"
@@ -246,4 +252,4 @@ unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
 [ -n "$id" ] || { drop_placeholder; unrecorded "claude --bg printed no 8-hex id"; }
 record() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE"; }
 workers_locked "$scratchpad" record || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
-finish 0 "STARTED $id $name"  # hooks/lib/merge-grant.sh matches this line
+finish 0 "CWD $cwd"$'\n'"STARTED $id $name"  # hooks/lib/merge-grant.sh reads both lines only as the last two

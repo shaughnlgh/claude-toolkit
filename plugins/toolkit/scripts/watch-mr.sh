@@ -3,7 +3,7 @@
 set -uo pipefail
 
 usage() {
-  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review|post-merge> --sha <sha> [--branch <ref>] [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested]\n' "$1" >&2
+  printf 'watch-mr: %s\nusage: watch-mr.sh <github|gitlab> <remotePath> <number> <pipeline|threads|review|post-merge> --sha <sha> [--branch <ref>] [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested] [--rerun <id>:<attempt>]...\n' "$1" >&2
   exit 2
 }
 # Minutes by default, seconds with a trailing s.
@@ -19,7 +19,7 @@ command -v jq >/dev/null 2>&1 || { echo "watch-mr: jq not found on PATH" >&2; ex
 [ $# -ge 4 ] || usage "missing arguments"
 host=$1 path=$2 num=$3 mode=$4
 shift 4
-sha="" branch="" given="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe="" requested=""
+sha="" branch="" given="" bound=180 stuck=10 settle=2 interval=30 bots='[]' reviews='[]' none="" pipe="" requested="" reruns='{}'
 while [ $# -gt 0 ]; do
   if [ "$1" = --requested ]; then requested=1; shift; continue; fi
   [ $# -ge 2 ] || usage "missing value for $1"
@@ -35,6 +35,9 @@ while [ $# -gt 0 ]; do
     --bot) bots=$(jq -cn --argjson a "$bots" --arg b "$2" '$a + [$b]') ;;
     --review-status) reviews=$(jq -cn --argjson a "$reviews" --arg b "$2" '$a + [$b]') ;;
     --pipeline) pipe=$2 ;;
+    --rerun)
+      [[ $2 =~ ^([0-9]+):([0-9]+)$ ]] || usage "bad rerun: $2"
+      reruns=$(jq -cn --argjson a "$reruns" --arg k "$((10#${BASH_REMATCH[1]}))" --argjson n "$((10#${BASH_REMATCH[2]}))" '$a + {($k): $n}') ;;
     *) usage "unknown option: $1" ;;
   esac
   shift 2
@@ -45,6 +48,7 @@ case $mode in pipeline | threads | review | post-merge) ;; *) usage "unknown mod
 [ -z "$requested" ] || [ "$mode" = review ] || usage "--requested applies to review mode only"
 [ -z "$none" ] || [ "$mode" = pipeline ] || [ "$mode" = post-merge ] || usage "--none applies to pipeline and post-merge modes only"
 [ -z "$branch" ] || [ "$mode" = post-merge ] || usage "--branch applies to post-merge mode only"
+[ "$reruns" = '{}' ] || [ "$mode" = post-merge ] || usage "--rerun applies to post-merge mode only"
 if [ "$mode" = post-merge ]; then
   [ -n "$branch" ] || usage "missing --branch"
   [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $branch != *..* ]] || usage "bad branch: $branch"
@@ -90,7 +94,7 @@ get() {
   raw=$("$@" 2>"$errf") && out=$(printf '%s' "$raw" | jq -cs 'add' 2>"$errf")
 }
 MARK='review in progress by coderabbit.ai'
-q() { jq -r --arg s "$full" --arg mark "$MARK" --argjson bots "$bots" --argjson reviews "$reviews" "$TS $1" <<<"$2" 2>"$errf"; }
+q() { jq -r --arg s "$full" --arg mark "$MARK" --argjson bots "$bots" --argjson reviews "$reviews" --argjson reruns "$reruns" "$TS $1" <<<"$2" 2>"$errf"; }
 
 stuck_check() {
   [ "$mode" != post-merge ] || return 0
@@ -150,6 +154,8 @@ gitlab_verdict() {
   get glab api "projects/$enc/pipelines/$pid/jobs?per_page=100" --paginate || return 1
   jobs=$out
   get glab api "projects/$enc/pipelines/$pid/bridges?per_page=100" --paginate || return 1
+  # A retry gives each retried job and bridge a new, higher id, so a pipeline under --rerun whose highest job or bridge id has not moved still shows the old result.
+  [ "$(jq -r --argjson j "$jobs" --argjson r "$reruns" --arg p "$pid" '([$j[].id, .[].id] | max // 0) <= ($r[$p] // -1)' <<<"$out" 2>"$errf")" != true ] || { stuck_check false; return 0; }
   own=$(jq -c --argjson j "$jobs" '[$j[], .[] | select(.stage != "external")]' <<<"$out" 2>"$errf") || return 1
   failed=false
   if [ "$st" = failed ] || [ "$st" = canceled ]; then
@@ -201,11 +207,12 @@ gitlab_post_merge() {
 
 github_post_merge() {
   full_sha .sha gh api "repos/$path/commits/$sha" || return 1
-  get gh run list --commit "$full" --branch "$branch" --event push -R "$path" --limit 100 --json databaseId,workflowName,status,conclusion || return 1
+  get gh run list --commit "$full" --branch "$branch" --event push -R "$path" --limit 100 --json databaseId,workflowName,status,conclusion,attempt || return 1
   local runs=$out names pending
   if [ "$(q 'length' "$runs")" = 0 ]; then at_bound=none; return 0; fi
   at_bound=bound
-  pending=$(q 'any(.[]; .status != "completed")' "$runs") || return 1
+  # A run under --rerun whose attempt has not moved still shows the result from before the rerun.
+  pending=$(q 'any(.[]; .status != "completed" or ((.attempt // 0) <= ($reruns[.databaseId | tostring] // -1)))' "$runs") || return 1
   [ "$pending" = false ] || return 0
   names=$(q '[.[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .workflowName | gsub("[\\r\\n]"; " ")] | join(",")' "$runs") || return 1
   [ -z "$names" ] || finish 10 "RED $sha $names"

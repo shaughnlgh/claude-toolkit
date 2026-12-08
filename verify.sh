@@ -260,6 +260,14 @@ if [ -n "$sr_gh" ] && [ "$sr_gh" = "$su_gh" ] && [ -n "$sr_gl" ] && [ "$sr_gl" =
 else
   no "merge entry drift -> ship-runner.js gh: [${sr_gh:-<missing>}] setup.md Own PR Merge: [${su_gh:-<missing>}] ship-runner.js glab: [${sr_gl:-<missing>}] setup.md Own MR Merge: [${su_gl:-<missing>}]"
 fi
+# mergeCmd's mergeInRepoRoot form prepends a cd, so both entries and the setup doc name that form.
+if [ "$(grep -cE "^ +Own (PR|MR) Merge: .*, run alone or as cd '<checkout>' && that command from a session in a projects root, where <checkout> is a checkout of that repository that the plan note records, is allowed when " "$P/commands/setup.md")" = 2 ] \
+  && grep -qF 'run alone or behind a `cd` to a checkout of that repository that the plan note records' "$ROOT/docs/commands.md" \
+  && grep -qF "cd '\${a.repoRoot}' && " "$P/workflows/ship-runner.js"; then
+  ok "setup.md's Own PR Merge and Own MR Merge entries and docs/commands.md name the cd form of ship-runner.js mergeCmd"
+else
+  no "setup.md's merge entries or docs/commands.md lost the cd form of ship-runner.js mergeCmd"
+fi
 # Two allowances beside setup's blocks: the plugin manifest fallback reads the toolkit root, and a line whose only plugin read is the every-plugin list finds another plugin's file.
 ipj="$(cd "$P" && grep -rn 'installed_plugins.json' skills agents commands 2>/dev/null | grep -v '^commands/setup\.md:' | grep -vE '^(skills|agents)/[^:]+:[0-9]+:.*\.claude-plugin/plugin\.json' | awk 'index($0, ".plugins[][0].installPath") && !index($0, ".plugins[\"") {next} {print}' | cut -d: -f1 | sort -u | tr '\n' ' ')"
 [ -z "$ipj" ] && ok "only setup's CLAUDE.md blocks and the plugin manifest fallback in skills and agents read the toolkit root from installed_plugins.json, and any other line that names it lists every plugin's root" || no "toolkit root read from installed_plugins.json outside setup's blocks and the plugin manifest fallback, or a keyed read beside the every-plugin list, in: $ipj"
@@ -331,6 +339,8 @@ if grep -qF 'git worktree remove' "$P/doctrine/git-safety.md" && grep -qF 'git w
 if (for f in doctrine/git-safety.md workflows/ship-runner.js; do grep -qF 'gh release create' "$P/$f" && grep -qF 'glab release create' "$P/$f" || exit 1; done); then ok "git-safety and ship-runner both name gh release create and glab release create"; else no "gh release create or glab release create missing from git-safety.md or ship-runner.js"; fi
 if grep -qF '### Commit message shape' "$P/doctrine/git-safety.md" && grep -qF 'at most 72 characters' "$P/doctrine/git-safety.md" && (for f in skills/execution-guide/SKILL.md skills/red-team/SKILL.md workflows/ship-runner.js; do grep -qF 'Commit message shape' "$P/$f" || exit 1; done) && [ "$(grep -oF 'Commit message shape' "$P/skills/execute-flow/SKILL.md" | wc -l)" -ge 2 ] && [ "$(grep -oF '${SUBJECT_RULE}' "$P/workflows/ship-runner.js" | wc -l)" -ge 3 ]; then ok "git-safety defines the Commit message shape with the 72-character subject, execute-flow references it twice, execution-guide and red-team once, and ship-runner uses SUBJECT_RULE in its three fix briefs"; else no "Commit message shape missing from git-safety.md, an execute-flow (two), execution-guide or red-team reference missing, or ship-runner uses SUBJECT_RULE fewer than three times"; fi
 if grep -qF 'const COMMAND_FORM_RULE = ' "$P/workflows/execute-runner.js" && grep -F -- '- `knownEvidence` (optional):' "$P/skills/execute-flow/SKILL.md" | grep -qF 'never wrapped in `bash -c`' && grep -qF 'the only `bash -c` an agent brief carries' "$P/doctrine/git-safety.md"; then ok "execute-runner defines COMMAND_FORM_RULE, the execute-flow knownEvidence bullet keeps quoted commands out of bash -c, and git-safety names the background launch as the only bash -c in a brief"; else no "COMMAND_FORM_RULE missing from execute-runner.js, the bash -c rule missing from the execute-flow knownEvidence bullet, or the only-bash -c clause missing from git-safety.md"; fi
+ps_miss=""; for f in workflows/execute-runner.js agents/implementer.md agents/verifier.md agents/browser-driver.md; do grep -qF 'Never stop a process by pkill, killall, a port or a PID read from ps output' "$P/$f" || ps_miss="$ps_miss $f"; done
+if [ -z "$ps_miss" ]; then ok "execute-runner's command rule and the implementer, verifier and browser-driver agents tell an agent to stop only its own process by its recorded PID"; else no "the process stop sentence is missing from:$ps_miss"; fi
 if grep -qF '(exclude,top)' "$P/scripts/seat-check.sh" && grep -qF '(exclude,top)' "$P/scripts/slice-capture.py" && grep -qF 'scripts/slice-capture.py' "$P/workflows/execute-runner.js" && grep -qF '(exclude,top)' "$P/skills/red-team/SKILL.md" && grep -qF '(exclude,top)' "$P/skills/execute-flow/SKILL.md"; then ok "seat-check, slice-capture, which execute-runner runs, red-team and execute-flow leave Claude Code worktrees out of their path lists"; else no "own-worktree pathspec missing from seat-check.sh, slice-capture.py, red-team or execute-flow, or execute-runner.js no longer runs slice-capture.py"; fi
 grep -qF 'worktree name `<name>` is `<planName>`' "$P/skills/execute-flow/SKILL.md" && ok "execute-flow names the worktree after the plan name" || no "execute-flow no longer names the worktree after the plan name"
 pa_sec="$(sed -n '/^### After approval$/,/^### Record the session on the plan$/p' "$P/skills/plan-guide/SKILL.md")"
@@ -629,7 +639,7 @@ else
   # exit code is part of the pass condition and the RESULT line is picked by prefix,
   # not by trailing position: a merged stderr line must not masquerade as the verdict.
   out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
-  if [ "$hrc" -eq 0 ] && suite_pass "$out" 329; then
+  if [ "$hrc" -eq 0 ] && suite_pass "$out" 377; then
     ok "hook fixture suite"
   else
     no "hook fixture suite (exit $hrc, got: ${out:0:60})"
@@ -724,11 +734,11 @@ echo "== Plan validator =="
 out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "plan-validator fixture suite" "$out" 68
 out="$(bash "$P/scripts/tests/validate-brief/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "brief-validator fixture suite" "$out" 20
+suite_ok "brief-validator fixture suite" "$out" 21
 
 echo "== Topic recall =="
 out="$(bash "$P/scripts/tests/topic-recall/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "topic-recall behavior suite" "$out" 62
+suite_ok "topic-recall behavior suite" "$out" 64
 
 echo "== vault-fs containment =="
 out="$(bash "$P/scripts/tests/vault-fs/run-tests.sh" 2>/dev/null | tail -1)"
@@ -744,7 +754,7 @@ suite_ok "slice-capture behavior suite" "$out" 22
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "several-repos commands suite" "$out" 51
+suite_ok "several-repos commands suite" "$out" 56
 
 echo "== git-ro execution boundary =="
 out="$(bash "$P/scripts/tests/git-ro/run-tests.sh" 2>/dev/null | tail -1)"
@@ -758,11 +768,11 @@ suite_ok "seat-check behavior suite" "$out" 21
 
 echo "== seat-queue order and watcher =="
 out="$(bash "$P/scripts/tests/seat-queue/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "seat-queue behavior suite" "$out" 57
+suite_ok "seat-queue behavior suite" "$out" 58
 
 echo "== worker sessions =="
 out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 151
+suite_ok "worker-spawn behavior suite" "$out" 161
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -808,6 +818,28 @@ if [ -z "$(ws_start "run \`$WS_HEAD --type build --key k --cwd '<main>/.claude/w
 if [ "$(ws_start "run $WS_HEAD --type execute --key k --cwd <main> --task-file t. The seat worker uses --seat for that.")" = "$ws_fix:1" ]; then ok "the worker start check fails an execute start that borrows --seat from a later sentence"; else no "the worker start check passes an execute start that borrows --seat from a later sentence"; fi
 ws_none=(); if [ "$(worker_start_bad ${ws_none[@]+"${ws_none[@]}"})" = "worker_start_bad:no files" ]; then ok "the worker start check reaches its no-files marker for an empty file list under set -u"; else no "the worker start check misses its no-files marker for an empty file list"; fi
 rm -f "$ws_fix"
+# Every written worker start folder that a several-repos note changes names the projects root, the folder its flows require.
+while IFS='|' read -r sr_f sr_t; do
+  if grep -qF -- "$sr_t" "$ROOT/$sr_f"; then ok "$sr_f names the several-repos start folder: $sr_t"; else no "$sr_f lost the several-repos start folder: $sr_t"; fi
+done <<'EOF'
+plugins/toolkit/doctrine/orchestration.md|the recorded `Seat: worktree` path, or the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|where `<wt>` is the note's last `Seat: worktree` path, or the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|started with `--cwd` in the plan's worktree, or in the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|of the same type with `--cwd` in the plan's worktree, or in the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|so the seat worker starts with `--cwd '<projects root>'` in place of `--cwd '<main>'`
+plugins/toolkit/skills/plan-guide/SKILL.md|in the plan's worktree that this session makes, or on a several-repos note in the projects root,
+plugins/toolkit/skills/plan-guide/SKILL.md|starts a seat worker in the projects root, as orchestration Seat defines
+plugins/toolkit/skills/plan-guide/SKILL.md|where `<wt>` is the note's last `Seat: worktree` path, or `<projects root>` on a several-repos note
+plugins/toolkit/skills/execute-flow/SKILL.md|a seat worker that <lead> starts in the main checkout, or in the projects root on a several-repos note, runs the seat run
+plugins/toolkit/skills/execute-flow/SKILL.md|On a several-repos note, each of these next steps names `in the projects root` in place of `in the plan's worktree` and `in the main checkout`.
+plugins/toolkit/skills/ship-flow/SKILL.md|on a several-repos note `remove <own name> with worker-remove.sh, then start a seat worker in the projects root, then start a fresh ship worker in the projects root for the push`
+docs/glossary.md|or with `--seat` and `--cwd` in the projects root on a several-repos note
+docs/context/context-worktree-seat.md|A seat worker starts with `--seat` and `--cwd` in the main checkout, or in the projects root on a several-repos note.
+docs/context/context-worktree-seat.md|or on a several-repos note starts it in the projects root, where it makes the worktrees
+docs/scripts.md|or, on a several-repos note, in the projects root, where it makes its own worktrees
+docs/skills.md|or, on a several-repos note, starts it in the projects root, where it makes the worktrees
+EOF
+if grep -qF "Each pass-2 launch also passes \`mergeInRepoRoot: true\` with the repo's root as \`repoRoot\`" "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow 3b pass 2 passes mergeInRepoRoot: true with the repo's root"; else no "ship-flow 3b pass 2 lost mergeInRepoRoot: true"; fi
 if lead_scoped 'In a session that is not a lead, run it here.' 'run it here'; then ok "lead_scoped passes a sentence that holds not a lead"; else no "lead_scoped fails a sentence that holds not a lead"; fi
 if ! lead_scoped 'The session may run it here.' 'run it here'; then ok "lead_scoped fails a sentence that holds no lead marker"; else no "lead_scoped passes a sentence that holds no lead marker"; fi
 if ! lead_scoped 'No such words.' 'run it here'; then ok "lead_scoped fails a text that never holds the phrase"; else no "lead_scoped passes a text that never holds the phrase"; fi
@@ -826,7 +858,7 @@ suite_ok "resolve-models behavior suite" "$out" 37
 
 echo "== watch-mr watcher =="
 out="$(bash "$P/scripts/tests/watch-mr/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "watch-mr behavior suite" "$out" 174
+suite_ok "watch-mr behavior suite" "$out" 182
 
 echo "== plan-builder control flow =="
 if command -v node >/dev/null 2>&1; then
@@ -839,7 +871,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 384
+  suite_ok "execute-runner control-flow suite" "$out" 385
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
@@ -847,7 +879,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 666
+  suite_ok "ship-runner control-flow suite" "$out" 693
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -1181,4 +1213,4 @@ echo "RESULT: $pass passed, $skip skipped, $fail failed"
 # Floor, not just zero-failures: silently deleting real checks must not read green.
 # Floor on pass+skip, not pass alone: an environment-dependent skip (no claude CLI,
 # no node, no local plugin install) must not read as a vanished check.
-[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 246 ]
+[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 249 ]

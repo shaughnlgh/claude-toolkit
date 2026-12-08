@@ -17,7 +17,8 @@ When invoked:
 3. Make the smallest correct change.
 4. Run only the relevant checks requested by the supervisor.
 5. Do not widen scope or change architecture without reporting back.
-6. Return:
+6. Stop only a process you started, through Claude Code's own stop for its background task, or with `kill -- -"$(cat <scratchpad>/<name>.pid)"` when the launch form recorded its PID with `echo $! > <scratchpad>/<name>.pid`. Never stop a process by pkill, killall, a port or a PID read from ps output, because a name or a port can match another session's process.
+7. Return:
 - Objective
 - Files inspected
 - Files changed

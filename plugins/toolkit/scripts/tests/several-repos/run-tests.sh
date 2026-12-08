@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Hermetic suite for the execute-flow section 2a, 2b and 11b command forms. Each command is kept as the template text the skill
-# writes, checked verbatim against execute-flow SKILL.md, filled with fixture values and run on fixture repos under
-# mktemp -d. Needs git, jq and python3. No network.
+# Hermetic suite for the execute-flow section 2a, 2b and 11b command forms and the ship-runner commit stage's staged-removal read.
+# Each command is kept as the template text the skill or the runner writes, checked verbatim against its source, filled with fixture
+# values and run on fixture repos under mktemp -d. Needs git, jq and python3. No network.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL="$HERE/../../../skills/execute-flow/SKILL.md"
 SHIP="$HERE/../../../skills/ship-flow/SKILL.md"
 CAP="$HERE/../../slice-capture.py"
+RUNNER="$HERE/../../../workflows/ship-runner.js"
 PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
@@ -53,16 +54,19 @@ T_ROW1='| free | 0 | from approved or start-work | a default branch, or any bran
 T_ROW2='| free | 0 | from approved or start-work | `<branch>`, or any other when `<branch>` is blank and no base branch is named | main checkout |'
 T_BASE_RULE='When a base branch is named, the flow builds in the main checkout only when it already sits on the note'"'"'s non-blank branch, and every other branch, the base branch included, takes a worktree, so a run that starts in the main checkout never builds on the branch it found there.'
 T_STATUS="git -c core.quotePath=false status --porcelain -uall -- ':(exclude,top).claude/worktrees/' ':(exclude,top)<path>/'"
+T_BASEWARN="git for-each-ref --sort=-committerdate --sort=-symref --count=2 --format='%(refname:lstrip=3) %(symref:lstrip=3) %(objectname) %(committerdate:relative)' refs/remotes/origin"
+T_REMOVED='git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D'
 
 missing=""
 for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" "$T_FETCH" "$T_ADD" "$T_FETCH1" "$T_ADD1" "$T_LIST" \
-  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE"; do
+  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE" "$T_BASEWARN"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
 for t in "$T_WRM" "$T_BRD"; do  # ship-flow section 9 cleanup commands
   grep -qF -- "$t" "$SHIP" || missing="$missing [$t]"
 done
-[ -z "$missing" ] && ok "every template the suite runs appears verbatim in execute-flow and ship-flow SKILL.md" || no "templates missing from SKILL.md:$missing"
+grep -qF -- "$T_REMOVED first," "$RUNNER" || missing="$missing [$T_REMOVED]"
+[ -z "$missing" ] && ok "every template the suite runs appears verbatim in execute-flow and ship-flow SKILL.md and ship-runner.js" || no "templates missing from their source:$missing"
 
 # origin: seed a work tree with the files a function writes there, commit on main, and keep a bare copy.
 origin() {
@@ -371,6 +375,43 @@ printf 'unsaved\n' > "$SW/first/unsaved.txt"
 runin "$SOLO" "$(fill "$T_WRM" "<worktree>=$SW/first")"
 { [ "$RC" -ne 0 ] && [ -e "$SW/first/unsaved.txt" ]; } \
   && ok "git worktree remove on a worktree with an uncommitted file exits non-zero and keeps the file" || no "worktree remove over an uncommitted file (rc=$RC)"
+
+# The base warning read on the shared fixture: shop's origin default is stale and develop is newer, payments' default is its newest branch.
+. "$HERE/../lib/several-repos-fixture.sh"
+mkdir -p "$T/sr"; several_repos_fixture "$T/sr" || no "the several-repos fixture did not build"
+GIT_COMMITTER_DATE='2020-01-01T00:00:00' git -C "$SR_MAIN1" commit -q --allow-empty --no-verify -m stale && git -C "$SR_MAIN1" push -q origin main
+git -C "$SR_MAIN1" switch -q -c develop && git -C "$SR_MAIN1" commit -q --allow-empty --no-verify -m fresh && git -C "$SR_MAIN1" push -q origin develop && git -C "$SR_MAIN1" switch -q main
+git -C "$SR_MAIN1" fetch -q origin
+runin "$SR_MAIN1" "$T_BASEWARN"
+{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 1p)" == "HEAD main "*" years ago" ]] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "develop "* ]]; } \
+  && ok "the base warning read names the stale default branch with its tip age and the newer origin branch" || no "base warning read on a stale default (rc=$RC): $OUT $(cat "$T/err")"
+runin "$SR_MAIN2" "$T_BASEWARN"
+{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "main "* ]]; } \
+  && ok "the base warning read names the default branch as the newest when no other origin branch is newer" || no "base warning read on a fresh default (rc=$RC): $OUT $(cat "$T/err")"
+git -C "$SR_MAIN2" push -q origin main:aaa && git -C "$SR_MAIN2" fetch -q origin
+runin "$SR_MAIN2" "$T_BASEWARN"
+newer=$(printf '%s\n' "$OUT" | awk 'NR == 1 { d = $2; o = $3 } NR == 2 && $1 != d && $2 != o { print $1 }')
+{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "aaa "* ]] && [ -z "$newer" ]; } \
+  && ok "a branch at the default branch's commit that sorts first takes the second line with the same commit, so no newer branch is named" || no "base warning read with a branch at the default's tip (rc=$RC): $OUT $(cat "$T/err")"
+
+# The commit stage's staged-removal read and existence tests, applied to the plan paths as the runner's brief says.
+CS="$T/commitstage"; git init -q "$CS"
+printf 'a\n' > "$CS/a.txt"; printf 'c\n' > "$CS/c.txt"; printf 's\n' > "$CS/sp ace.txt"; printf 'e\n' > "$CS/café.txt"
+git -C "$CS" add -A && git -C "$CS" commit -qm base --no-verify
+git -C "$CS" mv a.txt b.txt && git -C "$CS" rm -q c.txt && printf 'new c\n' > "$CS/c.txt" \
+  && git -C "$CS" mv 'sp ace.txt' 'sp ace2.txt' && git -C "$CS" rm -q café.txt
+runin "$CS" "$T_REMOVED"
+{ [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | LC_ALL=C sort | tr '\n' '|')" = "$(printf '%s\n' a.txt c.txt café.txt 'sp ace.txt' | LC_ALL=C sort | tr '\n' '|')" ]; } \
+  && ok "the staged-removal read lists a git mv source, a removed then recreated path, a spaced name and a non-ASCII name unquoted" || no "staged-removal read (rc=$RC): $OUT $(cat "$T/err")"
+keep=()
+for p in a.txt b.txt c.txt 'sp ace.txt' 'sp ace2.txt' café.txt; do
+  if printf '%s\n' "$OUT" | grep -qxF -- "$p" && ! (cd "$CS" && test -e "$p") && ! (cd "$CS" && test -L "$p"); then continue; fi
+  keep+=("$p")
+done
+git -C "$CS" add -- "${keep[@]}" 2>"$T/err"; RC=$?
+git -C "$CS" commit -qm slice --no-verify >/dev/null 2>&1
+{ [ "$RC" -eq 0 ] && [ -z "$(git -C "$CS" status --porcelain -uall)" ] && [ "$(git -C "$CS" show HEAD:c.txt 2>/dev/null)" = 'new c' ]; } \
+  && ok "git add of every plan path but the listed ones no file sits at exits 0, commits the recreated file and leaves a clean tree" || no "commit-stage add (rc=$RC, kept: ${keep[*]}): $(cat "$T/err") $(git -C "$CS" status --porcelain -uall)"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
