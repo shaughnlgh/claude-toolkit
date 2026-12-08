@@ -65,7 +65,7 @@ carry_missing() {
   done
   return 0
 }
-# Copies the workers and flow-run-options files that scratchpad $1 lacks from the latest earlier session that transcript $2 descends from, and prints one line saying what it did. Candidates are the sibling session folders of $1.
+# Copies the workers and flow-run-options files that scratchpad $1 lacks from the latest earlier session that transcript $2 descends from, and prints one line saying what it did. Candidates are the sibling session folders of $1 whose names hold only letters, digits, _ and -.
 lead_records_carry() {
   local own=$1 t=$2 sid base d cid pos best="" bestpos=-1 f copied="" cands=() mine=""
   sid=$(basename "$(dirname "$own")"); base=$(dirname "$(dirname "$own")")
@@ -74,6 +74,7 @@ lead_records_carry() {
   [ -f "$own/$WORKERS_FILE" ] && [ -f "$own/$RUN_OPTIONS_FILE" ] && return 0
   for d in "$base"/*/scratchpad; do
     cid=$(basename "$(dirname "$d")"); [ "$cid" = "$sid" ] && continue
+    case "$cid" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
     [ -n "$(carry_missing "$d" "$own")" ] && cands+=("$d")
   done
   [ ${#cands[@]} -gt 0 ] || return 0

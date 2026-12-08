@@ -38,7 +38,7 @@ case "$(basename "$0") $*" in
   "gh pr view 7 -R o/r --json headRefOid") k=head ;;
   "gh pr checks 7 -R o/r --json name,bucket") k=checks ;;
   "gh run list --commit $SHA -R o/r --limit 100 --json status,conclusion") k=runs ;;
-  "gh run list --commit $SHA --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion") k=pmruns ;;
+  "gh run list --commit $SHA --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion,attempt") k=pmruns ;;
   "gh api repos/o/r/commits/1111111") k=ghcommit ;;
   "glab api projects/g%2Fsub%2Fr/pipelines?sha=$SHA&ref=main&source=push") k=pmpls ;;
   "glab api projects/g%2Fsub%2Fr/repository/commits/1111111") k=glcommit ;;
@@ -410,7 +410,8 @@ expect "a gitlab rate-limit note read in a quiet round does not survive a later 
 
 echo "== post-merge =="
 PM=(post-merge --sha "$SHA" --branch main --interval 1)
-run_ci() { printf '{"databaseId":%s,"workflowName":"%s","status":"%s","conclusion":"%s"}' "$1" "$2" "$3" "$4"; }
+run_ci() { printf '{"databaseId":%s,"workflowName":"%s","status":"%s","conclusion":"%s","attempt":%s}' "$1" "$2" "$3" "$4" "${5:-1}"; }
+gljob() { printf '{"id":%s,"name":"%s","stage":"test","status":"%s","allow_failure":false}' "$1" "$2" "$3"; }
 glpm() { printf '{"id":55,"sha":"%s","status":"%s","ref":"main"}' "${2:-$SHA}" "$1"; }
 new; expect_err "post-merge without --branch exits 2" 2 "missing --branch" "${GH[@]}" post-merge --sha "$SHA"
 new; expect_err "--branch outside post-merge mode exits 2" 2 "--branch applies to post-merge mode only" "${GH[@]}" pipeline --sha "$SHA" --branch main
@@ -422,6 +423,8 @@ new; expect_err "--stuck in post-merge mode exits 2" 2 "--stuck does not apply t
 new; expect_err "--settle in post-merge mode exits 2" 2 "--settle does not apply to post-merge mode" "${GL[@]}" "${PM[@]}" --settle 1
 new; expect_err "--requested in post-merge mode exits 2" 2 "--requested applies to review mode only" "${GH[@]}" "${PM[@]}" --requested
 new; expect_err "--review-status in post-merge mode exits 2" 2 "--review-status applies to pipeline mode only" "${GH[@]}" "${PM[@]}" --review-status x
+new; expect_err "--rerun outside post-merge mode exits 2" 2 "--rerun applies to post-merge mode only" "${GH[@]}" pipeline --sha "$SHA" --rerun 1:1
+new; expect_err "a --rerun with no attempt exits 2" 2 "bad rerun" "${GH[@]}" "${PM[@]}" --rerun 11
 
 new; fx pmruns "[$(run_ci 1 pages completed success),$(run_ci 2 ci completed skipped),$(run_ci 3 lint completed neutral)]"
 expect "github post-merge: success, skipped and neutral runs are GREEN" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --bound 30s
@@ -440,6 +443,10 @@ new; fx pmruns.1 '[]'; fx pmruns "[$(run_ci 1 pages completed success)]"
 expect "github post-merge: a run that appears inside --none is watched to GREEN" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --none 3s --bound 30s
 new; fx ghcommit "{\"sha\":\"$SHA\"}"; fx pmruns "[$(run_ci 1 pages completed success)]"
 expect "github post-merge: a short sha resolves to the full sha" 0 "GREEN 1111111" "${GH[@]}" post-merge --sha 1111111 --branch main --interval 1 --bound 30s
+new; fx pmruns.1 "[$(run_ci 1 pages completed failure 1)]"; fx pmruns "[$(run_ci 1 pages completed success 2)]"
+expect "github post-merge: under --rerun the old failed attempt reads pending and the new attempt decides" 0 "GREEN $SHA" "${GH[@]}" "${PM[@]}" --rerun 1:1 --bound 30s
+new; fx pmruns "[$(run_ci 1 pages completed failure 1)]"
+expect "github post-merge: under --rerun an attempt that never moves waits to BOUND, never RED" 12 "BOUND $SHA 0" "${GH[@]}" "${PM[@]}" --rerun 1:1 --bound 2s
 new; fx pmruns.err "HTTP 502 bad gateway"
 expect_err "github post-merge: five failed rounds exit 3" 3 "HTTP 502 bad gateway" "${GH[@]}" "${PM[@]}" --bound 30s
 new; fx pmruns.1 '[]'; fx pmruns.err "HTTP 502 bad gateway"
@@ -455,6 +462,14 @@ new; fx pmpls '[]'
 expect "gitlab post-merge: no pipeline and no --none reaches BOUND" 12 "BOUND $SHA 0" "${GL[@]}" "${PM[@]}" --bound 2s
 new; fx pmpls.1 "[$(glpm running)]"; fx pmpls "[$(glpm success)]"; fx jobs "[$(job unit test running)]"; fx statuses "[$(st 1 unit running)]"
 expect "gitlab post-merge: running then success is GREEN" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --bound 30s
+new; fx pmpls.1 "[$(glpm failed)]"; fx pmpls "[$(glpm success)]"; fx jobs "[$(gljob 900 build failed),$(gljob 899 unit success)]"
+expect "gitlab post-merge: under --rerun a failed pipeline whose highest job id has not moved reads pending and the next read decides" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --rerun 55:900 --bound 30s
+new; fx pmpls "[$(glpm failed)]"; fx jobs "[$(gljob 900 build failed),$(gljob 899 unit success)]"
+expect "gitlab post-merge: under --rerun a job id that never moves waits to BOUND, never RED" 12 "BOUND $SHA 0" "${GL[@]}" "${PM[@]}" --rerun 55:900 --bound 2s
+new; fx pmpls "[$(glpm failed)]"; fx jobs "[$(gljob 901 build failed),$(gljob 899 unit success)]"
+expect "gitlab post-merge: under --rerun a retried job that failed again is RED" 10 "RED $SHA build" "${GL[@]}" "${PM[@]}" --rerun 55:900 --bound 30s
+new; fx pmpls "[$(glpm failed)]"; fx jobs "[$(gljob 899 unit success)]"; fx bridges "[$(gljob 901 downstream failed)]"
+expect "gitlab post-merge: under --rerun a retried bridge with a higher id moves the marker, so its failure is RED" 10 "RED $SHA downstream" "${GL[@]}" "${PM[@]}" --rerun 55:900 --bound 3s
 new; fx pmpls.1 '[]'; fx pmpls.err "HTTP 502 bad gateway"
 expect_err "gitlab post-merge: failed reads after one empty read never end NONE" 3 "HTTP 502 bad gateway" "${GL[@]}" "${PM[@]}" --none 3s --bound 30s
 new; fx pmpls "[$(glpm success),{\"id\":54,\"sha\":\"$SHA\",\"status\":\"failed\",\"ref\":\"main\"}]"

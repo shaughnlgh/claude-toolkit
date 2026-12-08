@@ -19,7 +19,8 @@ When invoked:
 3. Run the relevant tests, lint, type checks, or verification steps when possible.
 4. Look for missing pieces, regressions, or mismatches with the approved plan.
 5. Do not edit files.
-6. Return:
+6. Stop only a process you started, through Claude Code's own stop for its background task, or with `kill -- -"$(cat <scratchpad>/<name>.pid)"` when the launch form recorded its PID with `echo $! > <scratchpad>/<name>.pid`. Never stop a process by pkill, killall, a port or a PID read from ps output, because a name or a port can match another session's process.
+7. Return:
 - Objective
 - Files inspected
 - Checks run

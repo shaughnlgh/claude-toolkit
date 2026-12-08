@@ -56,7 +56,7 @@ case_() {  # $1 the recorded mode, or - for no record
   [ "${1:-auto}" = - ] || { printf 'permission_mode: %s\n' "${1:-auto}" > "$SP/worker-spawn-mode"; touch -t "$(ago 120)" "$SP/worker-spawn-mode"; }
 }
 BASE=(--scratchpad "$SP" --type execute --key proj-12 --plan proj-12 --note "$NOTE" --lead-name lead-proj --model opus --effort high --task-file "$TASK" --cwd "$T/repo")
-run() { OUT="$(bash "$SPAWN" "$@" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"; }
+run() { FULL="$(bash "$SPAWN" "$@" 2>"$CASE/err")"; RC=$?; OUT="$(grep -v '^CWD ' <<<"$FULL")"; ERR="$(cat "$CASE/err")"; }
 calls() { cat "$CASE/calls" 2>/dev/null; }
 argv_has() { grep -qxF -- "$1" "$CASE/argv" 2>/dev/null; }
 argv_pair() { grep -A1 -xF -- "$1" "$CASE/argv" 2>/dev/null | sed -n 2p; }
@@ -65,6 +65,7 @@ no_spawn() { [ ! -e "$CASE/argv" ]; }
 
 case_; run "${BASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "clean spawn prints STARTED with id and name" || no "clean spawn (rc=$RC): $OUT $ERR"
+[ "$FULL" = "CWD $T/repo"$'\n'"STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "clean spawn prints its canonical cwd on a CWD line before STARTED" || no "CWD line: $FULL"
 awk -F'\t' 'NF == 6 && $1 == "a1b2c3d4" && $2 == "worker-execute-proj-12" && $3 == "execute" && $4 == "proj-12" && $5 ~ /^[0-9]+$/ && $6 == "owns-worktree:no"' "$SP/workers" | grep -q . \
   && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && ok "workers line holds id, name, type, plan, epoch and owns-worktree:no" || no "workers line: $(cat "$SP/workers" 2>&1)"
 { argv_has --bg && [ "$(argv_pair -n)" = worker-execute-proj-12 ] && [ "$(argv_pair --permission-mode)" = auto ] \
@@ -74,6 +75,10 @@ awk -F'\t' 'NF == 6 && $1 == "a1b2c3d4" && $2 == "worker-execute-proj-12" && $3 
 [ "$(argv_pair --plugin-dir)" = "$TOOLKIT" ] && ok "run from the repo passes --plugin-dir" || no "plugin-dir: $(argv_pair --plugin-dir)"
 grep -qF "Run options recorded for this task: ceiling: mr, nits: fix, session_model: opus, session_effort: high. " "$CASE/prompt" && ok "execute prompt holds every run option the note records" || no "run options line: $(grep '^Run options' "$CASE/prompt")"
 grep -qF 'Build the widget & ship it' "$CASE/prompt" && ok "an & in the task text stays literal" || no "task text: $(grep '^Task' "$CASE/prompt")"
+case_; ln -s "$T/repo" "$T/repolink"; run "${BASE[@]}" --cwd "$T/repolink"
+[ "$FULL" = "CWD $T/repo"$'\n'"STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "a spawn whose --cwd is a symlink prints the resolved path on its CWD line" || no "CWD line of a symlink (rc=$RC): $FULL $ERR"
+case_; mkdir -p "$T/ctl"$'\n'"dir"; run "${BASE[@]}" --cwd "$T/ctl"$'\n'"dir"
+{ [ "$RC" -eq 2 ] && [ -z "$FULL" ] && no_spawn; } && ok "a --cwd whose real path holds a control character exits 2 and starts nothing" || no "control character cwd (rc=$RC): $FULL $ERR"
 
 case_; run "${BASE[@]}" --worktree proj-12
 { [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -qF -- '--cwd' && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no workers line" || no "--worktree (rc=$RC): $ERR"
@@ -397,6 +402,18 @@ case_; run --check --cwd "$TMAIN" --seat
 [ "$RC" -eq 2 ] && ok "--check with an extra option exits 2" || no "check extra option (rc=$RC): $OUT $ERR"
 case_; trust "$TMAIN" false; before=$(shasum -a 256 "$HOME/.claude.json"); run --check --cwd "$TMAIN"
 [ "$before" = "$(shasum -a 256 "$HOME/.claude.json")" ] && ok "--check on an untrusted repo leaves the config unchanged" || no "check wrote the config"
+
+# A several-repos note runs from the projects root, which is no checkout, so its seat worker starts there.
+. "$HERE/../lib/several-repos-fixture.sh"
+mkdir -p "$T/sr"; several_repos_fixture "$T/sr" || no "the several-repos fixture did not build"
+case_; run "${BASE[@]}" --key proj-12-seat --seat --cwd "$SR_PROJECTS"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12-seat" ] && [ "$(cat "$CASE/pwd")" = "$SR_PROJECTS" ]; } && ok "a --seat start in the projects root of a several-repos fixture starts the seat worker there" || no "--seat in the projects root (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --key proj-12-seat --seat --cwd "$SR_MAIN1"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SR_MAIN1" ]; } && ok "a --seat start in one repo's main checkout of a several-repos fixture also starts, so only the written start folder keeps that seat run out of a checkout" || no "--seat in a several-repos main checkout (rc=$RC): $OUT $ERR"
+case_; trust "$SR_MAIN1" true; run --check --cwd "$SR_PROJECTS"
+{ [ "$RC" -eq 16 ] && [ "$OUT" = "UNTRUSTED $SR_PROJECTS" ]; } && ok "--check on the projects root reads the projects root's own trust record, not a repo's" || no "check projects root (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --main --cwd "$SR_PROJECTS"
+{ [ "$RC" -eq 3 ] && no_spawn && [ ! -e "$SP/workers" ] && [ "$ERR" = "error: seat-queue.sh list $SR_PROJECTS failed" ]; } && ok "a --main start in the projects root exits 3 and starts nothing, because the closing cleanup of a several-repos note is handed per repo" || no "ship --main in the projects root (rc=$RC): $OUT $ERR"
 case_; mkdir -p "$T/cfg"; jq -n --arg p "$TMAIN" '{projects: {($p): {hasTrustDialogAccepted: true}}}' > "$T/cfg/.claude.json"; rm -f "$HOME/.claude.json"; CLAUDE_CONFIG_DIR="$T/cfg" run --check --cwd "$TMAIN"
 [[ $OUT == "READY $TMAIN" ]] && ok "--check reads the trust record under CLAUDE_CONFIG_DIR when it is set" || no "check config dir (rc=$RC): $OUT $ERR"
 SUPER="$T/trustsuper"; SEPD="$T/trustsep"
@@ -470,8 +487,25 @@ carry_clean
 transcript "$PROJ/old-d.jsonl" 7
 transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-d/scratchpad"
 case_; printf 'tests: on\n' > "$SP/flow-run-options"; run "${BASE[@]}"
-{ grep -q 'w-d' "$SP/workers" 2>/dev/null && [ "$(cat "$SP/flow-run-options")" = "tests: on" ] && [[ $ERR == *"copied workers from"* ]]; } && ok "a scratchpad holding only flow-run-options gets the workers file and keeps its options" || no "per-file carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+{ grep -q 'w-d' "$SP/workers" 2>/dev/null && [ "$(cat "$SP/flow-run-options")" = "tests: on" ] && [[ $ERR == *"Scratchpad moved: this session id changed"* ]]; } && ok "a scratchpad holding only flow-run-options gets the workers file and keeps its options" || no "per-file carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 carry_clean
+transcript "$PROJ/old-a.jsonl" 7
+transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad"
+case_; run "${BASE[@]}"
+{ grep -q 'w-a' "$SP/workers" 2>/dev/null && [[ $FULL$ERR != *old-a* ]]; } && ok "a spawn that carries records prints no folder name on stdout or stderr" || no "carry names a folder (rc=$RC): $FULL $ERR"
+carry_clean
+badname() {  # $1 a candidate folder name. Runs a spawn whose transcript names that candidate.
+  mkscratch "$1"; printf 'e1\tw-e\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/$1/scratchpad/workers"
+  transcript "$PROJ/$1.jsonl" 7
+  transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/$1/scratchpad"
+  case_; run "${BASE[@]}"
+}
+badname "old e"
+{ [ "$RC" -eq 0 ] && ! grep -q 'w-e' "$SP/workers"; } && ok "a candidate scratchpad whose folder name holds a space is skipped by the carry" || no "space name carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+rm -rf "$T/sessions/old e"; carry_clean
+badname "old"$'\n'"e"
+{ [ "$RC" -eq 0 ] && ! grep -q 'w-e' "$SP/workers"; } && ok "a candidate scratchpad whose folder name holds a newline is skipped by the carry" || no "newline name carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+rm -rf "$T/sessions/old"$'\n'"e"; carry_clean
 
 # --merge is the lead's own grant: a ceiling-merge note renders only with it, and only for the types that merge.
 MNOTE="$T/notes/plan - merge-12.md"

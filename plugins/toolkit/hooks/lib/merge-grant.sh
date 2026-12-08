@@ -22,10 +22,10 @@ merge_spawn_call() {
   [[ $1 != *[[:cntrl:]]* && $1 != *[\\\$\`]* ]] || return 1
   [[ $(mask_quotes "$1") =~ $MERGE_SPAWN_RE ]] && has_merge_flag "$1"
 }
-# $1 lead session id, $2 this session id. 0 granted, 1 no grant record, 3 no readable lead transcript, 4 the lead transcript reads as a worker, 5 a session id that is no uuid, 6 more than one lead transcript, 7 jq failed on the transcript.
+# $1 lead session id, $2 this session id. Prints the granting call's CWD line, or CWD - when its result holds a CWD line that is not the one line directly before STARTED or holds a control character. 0 granted, 1 no grant record, 3 no readable lead transcript, 4 the lead transcript reads as a worker, 5 a session id that is no uuid, 6 more than one lead transcript, 7 jq failed on the transcript.
 lead_granted_merge() {
   [[ $1 =~ $UUID_RE && $2 =~ $UUID_RE ]] || return 5
-  local f t="" n=0 s="${2:0:8}" ids cmds cmd
+  local f t="" n=0 s="${2:0:8}" ids cmds cmd line text
   for f in "$(projects_root)"/*/"$1.jsonl"; do
     [ -r "$f" ] || continue
     t=$f; n=$((n + 1))
@@ -33,21 +33,29 @@ lead_granted_merge() {
   [ "$n" -gt 0 ] || return 3
   [ "$n" -eq 1 ] || return 6
   transcript_is_worker "$t" && return 4
-  # Pass 1: tool_result ids of this session's STARTED line, from user records outside a sidechain. worker-spawn.sh prints that line, and names the worker worker-<type>-<key>.
+  # Pass 1: tool_result ids whose last non-empty line is this session's STARTED line, from user records outside a sidechain. worker-spawn.sh prints that line last, and names the worker worker-<type>-<key>.
+  text='.content | if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else "" end | sub("\n+$"; "") | split("\n")'
   ids=$(grep -F "STARTED $s worker-" "$t" | jq -r -R --arg s "$s" 'fromjson?
     | select(.type == "user" and (.isSidechain | not)) | .message.content | arrays | .[]
     | select(.type == "tool_result")
-    | select((.content | if type == "string" then . elif type == "array" then map(.text? // "") | join("\n") else "" end)
-             | split("\n") | any(startswith("STARTED " + $s + " worker-")))
+    | select('"$text"' | .[-1] // "" | test("^STARTED " + $s + " worker-[a-z0-9-]+$"))
     | .tool_use_id' 2>/dev/null) || return 7
   [ -n "$ids" ] || return 1
-  # Pass 2: Bash commands of assistant records outside a sidechain whose tool_use id is one of those ids.
+  # Pass 2: Bash commands of assistant records outside a sidechain whose tool_use id is one of those ids, each after its id and a tab.
   cmds=$(grep -F 'worker-spawn.sh' "$t" | jq -r -R --arg ids "$ids" '($ids | split("\n")) as $ids | fromjson?
     | select(.type == "assistant" and (.isSidechain | not)) | .message.content | arrays | .[]
     | select(.type == "tool_use" and .name == "Bash" and (.id as $i | any($ids[]; . == $i)))
-    | .input.command | strings | sub("\n+$"; "") | select(contains("\n") | not)' 2>/dev/null) || return 7
-  while IFS= read -r cmd; do
-    merge_spawn_call "$cmd" && return 0
+    | .id as $i | .input.command | strings | sub("\n+$"; "") | select(contains("\n") | not) | $i + "\t" + .' 2>/dev/null) || return 7
+  while IFS= read -r line; do
+    cmd=${line#*$'\t'}
+    merge_spawn_call "$cmd" || continue
+    # Pass 3: the CWD line of that call's own result, which worker-spawn.sh prints directly before STARTED as the canonical folder it started the worker in. A CWD line anywhere else prints CWD -.
+    grep -F "STARTED $s worker-" "$t" | jq -r -R --arg i "${line%%$'\t'*}" 'fromjson?
+      | select(.type == "user" and (.isSidechain | not)) | .message.content | arrays | .[]
+      | select(.type == "tool_result" and .tool_use_id == $i)
+      | '"$text"' | (map(select(startswith("CWD "))) | length) as $n | (.[-2] // "") as $p
+      | if $n == 0 then empty elif $n == 1 and ($p | startswith("CWD ")) and ($p | test("[[:cntrl:]]") | not) then $p else "CWD -" end' 2>/dev/null || return 7
+    return 0
   done <<<"$cmds"
   return 1
 }

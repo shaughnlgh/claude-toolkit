@@ -275,6 +275,9 @@ stub agents.last.json "$(row "$LIVE" s1 "$WT")"
 qs list "$MAIN"
 [ "$(tagged)" = "seated s1;" ] && ok "59 list reads again when a seated entry's live row is missing from the first read" || no "59 list missed row (rc=$RC): $OUT"
 
+reset; enter 1000000000 s1; agents "$(row "$LIVE" s1 "$MAIN")" "$(row "$L2" p "$MAIN")" "$(row "$L3" s2 "$MAIN")"; q list "$MAIN" --lead p
+[ "$(printf '%s\n' "$OUT" | grep '^unqueued: ' | cut -f4 | tr '\n' ' ')" = "s2 " ] && ok "60 list with --lead prints no unqueued line for the own lead" || no "60 list own lead (rc=$RC): $OUT"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

@@ -1,7 +1,9 @@
 """Behavior tests for topic-recall.py. Run through run-tests.sh."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from typing import Any, List, Optional
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "topic-recall.py")
@@ -19,6 +22,10 @@ _spec = importlib.util.spec_from_file_location("topic_recall", SCRIPT)
 tr = importlib.util.module_from_spec(_spec)
 sys.modules["topic_recall"] = tr
 _spec.loader.exec_module(tr)
+
+_vi_spec = importlib.util.spec_from_file_location("vault_index", INDEXER)
+vi = importlib.util.module_from_spec(_vi_spec)
+_vi_spec.loader.exec_module(vi)
 
 PLAIN_ROW = "- [[3D Secure]] — 3D Secure authenticates card payments. (shop-a, shop-b; unverified)"
 STALE_ROW = "- [[tenant-hub-identity]] — tenant-hub splits tenant identity. (tenant-hub; verified 2026-08-10; ⚠ stale)"
@@ -97,6 +104,13 @@ def run_cli(home: str, *args: str, cwd: Optional[str] = None, script: str = SCRI
 
 def run_indexer(root: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-I", INDEXER, root], capture_output=True, text=True, timeout=10)
+
+
+def index_without_scan(root: str) -> int:
+    """Run the indexer in process with a topic scan that fails the test if it runs."""
+    with mock.patch.object(vi.tr, "scan_topics", side_effect=AssertionError("scan_topics ran")), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        return vi.main(root)
 
 
 def read_bytes(path: str) -> bytes:
@@ -550,6 +564,17 @@ class TopicRecallTest(unittest.TestCase):
         run_indexer(root)
 
         self.assertEqual(read_bytes(os.path.join(root, "INDEX.md")), before)
+
+    def test_generator_skips_an_index_without_the_marker_before_scanning(self):
+        _home, root = make_vault(self, {"INDEX.md": index(SHOP_ROW), "Projects/shop/Gadget Board.md": GADGET_NOTE})
+
+        self.assertEqual(index_without_scan(root), 0)
+
+    def test_generator_refuses_an_index_that_is_not_a_file_before_scanning(self):
+        _home, root = make_vault(self, {"Projects/shop/Gadget Board.md": GADGET_NOTE})
+        os.makedirs(os.path.join(root, "INDEX.md"))
+
+        self.assertEqual(index_without_scan(root), 1)
 
     def test_second_generator_run_keeps_the_bytes(self):
         _home, root = make_vault(self, {"Projects/shop/Widget Cache.md": TOPIC_NOTE})

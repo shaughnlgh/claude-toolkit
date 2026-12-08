@@ -46,7 +46,6 @@ def unindexable(rows) -> list[str]:
 
 
 def main(root: str) -> int:
-    rows = tr.scan_topics(root)
     index_path = os.path.join(root, tr.INDEX_NAME)
     current = None
     if os.path.lexists(index_path):
@@ -58,6 +57,7 @@ def main(root: str) -> int:
         if tr.GENERATED_MARKER not in current.splitlines():
             print("skipped: INDEX.md is written by another tool")
             return 0
+    rows = tr.scan_topics(root)
     bad = unindexable(rows)
     if bad:
         print("vault-index: wrote nothing and the frontmatter scan stays in use, because these notes cannot be indexed: "

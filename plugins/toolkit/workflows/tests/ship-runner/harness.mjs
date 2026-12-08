@@ -99,6 +99,7 @@ const DEFAULTS = {
   'pipeline:start': { id: 77, noJobs: false, ...ok },
   'pipeline:watch:ready': watchOf('green', C),
   'mr:reviewer': { added: true, ...ok },
+  'mr:reviewers': { reviewers: ['bob'], ...ok },
   'review:request': { active: false, posted: true, ...ok },
   'review:landed': { landed: true, ...ok },
   'merge:paths': { fixPaths: [D, E, G2, G3].map((sha) => ({ sha, paths: ['src/a.js'] })), ...ok },
@@ -146,17 +147,18 @@ const glMerge = (kind) => ({ 'merge:mr': { state: 'merged', mergedSha: M, kind, 
 const GL = { 'mr:create': { url: MR_URL, number: 7, reviewDecision: '', ...ok }, ...glMerge('merge') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'postmerge:rerun': I, 'postmerge:rewatch': V, 'postmerge:watch': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'review:landed': V, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
-const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'postmerge:rerun': 'Post-merge', 'postmerge:rewatch': 'Post-merge', 'postmerge:watch': 'Post-merge', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'review:landed': 'Merge', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
+const AGENT_TYPES = { 'cleanup:run': I, 'cleanup:state': V, 'commit:paths': I, 'merge:mr': I, 'merge:paths': V, 'mr:create': I, 'mr:ready': I, 'mr:reviewer': I, 'mr:reviewers': V, 'pipeline:fix:1': I, 'pipeline:start': I, 'pipeline:watch:1': V, 'pipeline:watch:2': V, 'pipeline:watch:ready': V, 'pipeline:watch:threads': V, 'postmerge:rerun': I, 'postmerge:rewatch': V, 'postmerge:watch': V, 'prep:fetch': I, 'prep:state': V, 'push:branch': I, 'release:entry': I, 'release:tag': I, 'review:landed': V, 'threads:fetch:1': V, 'threads:fetch:2': V, 'threads:fix:1': I, 'threads:settle': V, 'threads:settle:2': V, 'threads:verdict:1': V, 'threads:wait': V }
+const PHASES = { 'cleanup:run': 'Cleanup', 'cleanup:state': 'Cleanup', 'commit:paths': 'Commit', 'merge:mr': 'Merge', 'merge:paths': 'Merge', 'mr:create': 'MR', 'mr:ready': 'Pipeline', 'mr:reviewer': 'Threads', 'mr:reviewers': 'Threads', 'pipeline:fix:1': 'Pipeline', 'pipeline:start': 'Pipeline', 'pipeline:watch:1': 'Pipeline', 'pipeline:watch:2': 'Pipeline', 'pipeline:watch:ready': 'Pipeline', 'pipeline:watch:threads': 'Threads', 'postmerge:rerun': 'Post-merge', 'postmerge:rewatch': 'Post-merge', 'postmerge:watch': 'Post-merge', 'prep:fetch': 'Prep', 'prep:state': 'Prep', 'push:branch': 'Push', 'release:entry': 'Release', 'release:tag': 'Release', 'review:landed': 'Merge', 'threads:fetch:1': 'Threads', 'threads:fetch:2': 'Threads', 'threads:fix:1': 'Threads', 'threads:settle': 'Threads', 'threads:settle:2': 'Threads', 'threads:verdict:1': 'Threads', 'threads:wait': 'Threads' }
 const RETURN_KEYS = ['stoppedAt', 'stopStage', 'commitSha', 'headSha', 'pushed', 'mr', 'pipeline', 'ready', 'reviewer', 'reviewRequest', 'threads', 'fixShas', 'carried', 'merged', 'mergeReady', 'mergeRefusal', 'tag', 'existingTag', 'releaseEntry', 'postMerge', 'cleanup', 'handoff', 'blocked', 'incomplete']
 const MERGE_CMD = (sha) => `gh pr merge 7 --merge --match-head-commit ${sha}`
 const GH_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 pipeline --sha ${C} --bound 9`
 const GL_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 pipeline --sha ${C} --bound 9`
 const GH_PM_WATCH = `bash /plugin/scripts/watch-mr.sh github o/r 7 post-merge --sha ${M} --branch main --bound 9 --none 2`
 const GL_PM_WATCH = `bash /plugin/scripts/watch-mr.sh gitlab g/r 7 post-merge --sha ${M} --branch main --bound 9 --none 2`
-const GH_PM_RUNS = `gh run list --commit ${M} --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion`
+const GH_PM_RUNS = `gh run list --commit ${M} --branch main --event push -R o/r --limit 100 --json databaseId,workflowName,status,conclusion,attempt`
 const GL_PM_RUNS = `glab api 'projects/g%2Fr/pipelines?sha=${M}&ref=main&source=push'`
 const GL_PM_JOBS = "glab api 'projects/g%2Fr/pipelines/<id>/jobs?per_page=100'"
+const GL_PM_BRIDGES = "glab api 'projects/g%2Fr/pipelines/<id>/bridges?per_page=100'"
 const PM_HEAD = 'git ls-remote origin refs/heads/main'
 const PM_RED = { 'postmerge:watch': pmWatchOf('red') }
 const GH_WAIT = `bash /plugin/scripts/watch-mr.sh github o/r 7 threads --sha ${C} --bound 9`
@@ -260,12 +262,14 @@ const STAGES = [
     allowed: `${PREP_GIT}, gh auth status, and gh pr view feat/x --json number,url,state,reviewDecision,baseRefName`,
     gl: { allowed: `${PREP_GIT}, glab api user, and ${GL_LOOKUP}` } },
   { label: 'commit:paths', who: 'implementer', stage: 'commit', overrides: {}, before: ['prep:state'], own: ['git add --', 'git commit -F -'],
-    allowed: 'git add -- with the listed paths, git commit -F -, git rev-parse HEAD, and git status --porcelain', gl: {} },
+    allowed: 'git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D, test -e and test -L with a path that output lists, git add -- with the listed paths, git commit -F -, git rev-parse HEAD, and git status --porcelain', gl: {} },
   { label: 'push:branch', who: 'implementer', stage: 'push', overrides: {}, before: ['prep:state', 'commit:paths'], own: ['git push -u origin'],
     allowed: 'git push -u origin feat/x, git rev-parse HEAD, and git ls-remote origin refs/heads/feat/x', gl: {} },
   { label: 'mr:create', who: 'implementer', stage: 'mr', overrides: {}, before: ['prep:state', 'commit:paths', 'push:branch'], own: ['gh pr create'],
     allowed: 'gh pr view feat/x --json number,url,state,reviewDecision,baseRefName, and gh pr create --base main --head feat/x --title --body-file',
     gl: { allowed: `${GL_LOOKUP}, glab mr create --source-branch feat/x --target-branch main --title --description --yes, and glab mr view -F json`, own: ['glab mr create'] } },
+  { label: 'mr:reviewers', who: 'verifier', stage: 'reviewer', overrides: {}, args: { reviewer: 'bob' }, before: BASE, own: [],
+    allowed: 'gh pr view 7 --json reviewRequests,latestReviews', gl: { allowed: GL_API } },
   { label: 'pipeline:watch:1', who: 'verifier', stage: 'pipeline', overrides: {}, before: BASE, own: [],
     allowed: `${GH_WATCH}, gh run list --commit ${C} --json databaseId,status,conclusion, and gh run view <id> --log-failed`,
     gl: { allowed: `${GL_WATCH}, ${GL_API}, glab api projects/g%2Fr/pipelines/<id>/jobs, and glab api projects/g%2Fr/jobs/<id>/trace` } },
@@ -292,11 +296,11 @@ const STAGES = [
     allowed: `gh pr view feat/x --json number,url,state,reviewDecision,baseRefName, ${MERGE_CMD(C)}, and gh pr view 7 --json state,mergeCommit`,
     gl: { allowed: `glab mr merge 7 --sha ${C} --auto-merge=false --yes, and ${GL_API}`, own: ['glab mr merge'] } },
   { label: 'postmerge:watch', who: 'verifier', stage: 'postmerge', overrides: {}, before: [...FETCHED, 'merge:mr'], own: [],
-    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, and ${GL_PM_JOBS}` } },
+    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, ${GL_PM_JOBS}, and ${GL_PM_BRIDGES}` } },
   { label: 'postmerge:rerun', who: 'implementer', stage: 'postmerge', overrides: PM_RED, before: [...FETCHED, 'merge:mr', 'postmerge:watch'], own: ['gh run rerun'],
     allowed: `${PM_HEAD}, ${GH_RERUN}`, gl: { allowed: `${PM_HEAD}, ${GL_RERUN}`, own: ['/retry'], overrides: { 'postmerge:watch': pmWatchOf('red', [GL_PM_RED_RUN]) } } },
   { label: 'postmerge:rewatch', who: 'verifier', stage: 'postmerge', overrides: PM_RED, before: [...FETCHED, 'merge:mr', 'postmerge:watch', 'postmerge:rerun'], own: [],
-    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, and ${GL_PM_JOBS}`, overrides: { 'postmerge:watch': pmWatchOf('red', [GL_PM_RED_RUN]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok } } } },
+    allowed: `${GH_PM_WATCH}, and ${GH_PM_RUNS}`, gl: { allowed: `${GL_PM_WATCH}, ${GL_PM_RUNS}, ${GL_PM_JOBS}, and ${GL_PM_BRIDGES}`, overrides: { 'postmerge:watch': pmWatchOf('red', [GL_PM_RED_RUN]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok } } } },
   { label: 'release:tag', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'postmerge:watch'], own: ['git tag -a', 'git push origin v1.2.0'],
     allowed: `git fetch origin main, git tag -a v1.2.0 -m <tag message> ${M}, and git push origin v1.2.0`, gl: {} },
   { label: 'release:entry', who: 'implementer', stage: 'release', overrides: {}, before: [...FETCHED, 'merge:mr', 'postmerge:watch', 'release:tag'], own: ['gh release create'],
@@ -1636,6 +1640,39 @@ const cases = [
     return same({ rerunCommands: result.postMerge.rerunCommands, runs: result.postMerge.runs, blocked: result.blocked },
       { rerunCommands: [GH_RERUN], runs: [{ name: 'pages', conclusion: 'failure', rerun: true }, { name: 'ci', conclusion: 'cancelled', rerun: false }], blocked: ['The post-merge rerun failed, so no tag or release entry was made, and the rerun command is gh run rerun 12 --failed -R o/r: HTTP 403'] })
   }],
+  ['a rerun stage denied after its first rerun exited 0 still credits that rerun in postMerge', async () => {
+    const second = { ...PM_RUN, id: 12, name: 'ci', conclusion: 'cancelled' }
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('red', [PM_RED_RUN, second]), 'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN)], blockers: [], deniedCommand: 'gh run rerun 12 --failed -R o/r' } })
+    return same({ rerunCommands: result.postMerge.rerunCommands, runs: result.postMerge.runs, handoff: result.handoff, blocked: result.blocked },
+      { rerunCommands: [GH_RERUN], runs: [{ name: 'pages', conclusion: 'failure', rerun: true }, { name: 'ci', conclusion: 'cancelled', rerun: false }], handoff: { stage: 'postmerge', command: 'gh run rerun 12 --failed -R o/r' }, blocked: ['The implementer postmerge:rerun was denied the command: gh run rerun 12 --failed -R o/r.'] })
+  }],
+  ['a rerun stage that reports blockers after its rerun exited 0 still credits that rerun and rewatches nothing', async () => {
+    const { result, prompts } = await run({ ...PM_RED, 'postmerge:rerun': { targetHead: M, results: [resultOf(GH_RERUN)], blockers: ['The session ended.'], deniedCommand: '' } })
+    return same({ rerunCommands: result.postMerge.rerunCommands, rewatch: 'postmerge:rewatch' in prompts, tag: result.tag }, { rerunCommands: [GH_RERUN], rewatch: false, tag: null })
+  }],
+  ['after a rerun the rewatch passes the attempt each rerun run showed, and its git rule names that command', async () => {
+    const { prompts } = await run({ 'postmerge:watch': pmWatchOf('red', [{ ...PM_RED_RUN, attempt: 1 }]) })
+    return prompts['postmerge:rewatch'].includes(rule(`${GH_PM_WATCH} --rerun 11:1, and ${GH_PM_RUNS}`))
+  }],
+  ['a rewatch that still shows the attempt the run had before the rerun reads pending, not stayed red', async () => {
+    const red = [{ ...PM_RED_RUN, attempt: 1 }]
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('red', red), 'postmerge:rewatch': pmWatchOf('red', red) })
+    return same({ state: result.postMerge.state, blocked: result.blocked, tag: result.tag }, { state: 'pending', blocked: [`The post-merge runs for ${M} were still pending at the watch bound.`], tag: null })
+  }],
+  ['a rewatch that shows a new attempt of the run still red stays red', async () => {
+    const { result } = await run({ 'postmerge:watch': pmWatchOf('red', [{ ...PM_RED_RUN, attempt: 1 }]), 'postmerge:rewatch': pmWatchOf('red', [{ ...PM_RED_RUN, attempt: 2 }]) })
+    return same({ state: result.postMerge.state, blocked: result.blocked }, { state: 'red', blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is ${GH_RERUN}.`] })
+  }],
+  ['under gitlab a rewatch whose highest job id has not moved past the one before the retry reads pending, and the rewatch passes that job id', async () => {
+    const red = pmWatchOf('red', [{ ...GL_PM_RED_RUN, attempt: 900 }], ['build'])
+    const { result, prompts } = await run({ ...GL, 'postmerge:watch': red, 'postmerge:rerun': { targetHead: M, results: [resultOf(GL_RERUN)], ...ok }, 'postmerge:rewatch': red }, GL_ARGS)
+    return same({ state: result.postMerge.state, watch: prompts['postmerge:rewatch'].includes(`Run ${GL_PM_WATCH} --rerun 55:900 as one Bash call`) }, { state: 'pending', watch: true })
+  }],
+  ['the post-merge read asks for the attempt of each run, the run attempt on GitHub and the highest job or bridge id on GitLab', async () => {
+    const gh = await run(PM_RED)
+    const gl = await run({ ...GL }, GL_ARGS)
+    return gh.prompts['postmerge:watch'].includes('attempt as the attempt field') && gl.prompts['postmerge:watch'].includes(`attempt as the highest id among the jobs that ${GL_PM_JOBS} printed and the bridges that ${GL_PM_BRIDGES} printed, or 0 when those reads did not run`)
+  }],
   ['a red run with no usable id gets no rerun and an unknown rerun command', async () => {
     const { result, prompts } = await run({ 'postmerge:watch': pmWatchOf('red', [{ name: 'pages', conclusion: 'failure' }]) })
     return same({ rerun: 'postmerge:rerun' in prompts, blocked: result.blocked }, { rerun: false, blocked: [`The post-merge run pages on ${M} stayed failure, so no tag or release entry was made, and the rerun command is unknown.`] })
@@ -1687,6 +1724,14 @@ const cases = [
     const { prompts } = await run()
     const p = prompts['commit:paths']
     return same({ paths: p.includes('PATHS TO STAGE:\nsrc/a.js\nsrc/b.js\n'), message: p.includes(`COMMIT MESSAGE:\n${MESSAGE}\n`), addAll: outsideRule(p).includes('git add -A') }, { paths: true, message: true, addAll: false })
+  }],
+  ['the commit prompt reads the staged removals unquoted first and leaves out of git add only a listed path that no file sits at', async () => {
+    const { prompts } = await run()
+    const p = prompts['commit:paths']
+    return same({
+      read: p.includes('Run git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D first, and for each path that output lists, run test -e and then test -L with that path double-quoted.'),
+      skip: p.includes('leave out a path only when that output lists it and both tests exit non-zero, because its removal is already staged and no file sits at it.'),
+    }, { read: true, skip: true })
   }],
   ['the push prompt names git push -u origin feat/x and no --force', async () => {
     const { prompts } = await run()
@@ -2261,6 +2306,50 @@ const cases = [
     const { prompts } = await run(prepWith({ existingMr: { url: PR_URL, number: 7, reviewDecision: '', baseBranch: 'main' } }), { ...ARGS, reviewer: 'bob' })
     return labels(prompts).includes('mr:reviewer')
   }],
+  ['a new PR with a reviewer reads the host reviewer list right after the create and returns the reviewer added when the host lists it', async () => {
+    const { result, prompts } = await run({ 'mr:reviewers': { reviewers: ['coderabbitai', 'Bob'], ...ok } }, { ...ARGS, reviewer: 'bob' })
+    return same({ order: before(labels(prompts), 'mr:create', 'mr:reviewers'), reviewer: result.reviewer, blocked: result.blocked }, { order: true, reviewer: { login: 'bob', added: true }, blocked: [] })
+  }],
+  ['a new PR whose host reviewer list shows the reviewer with a [bot] suffix returns the reviewer added', async () => {
+    const { result } = await run({ 'mr:reviewers': { reviewers: ['bob[bot]'], ...ok } }, { ...ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return same(result.reviewer, { login: 'bob', added: true })
+  }],
+  ['a new PR whose reviewer list read halts with a blocker leaves reviewer unset and names the blocker', async () => {
+    const { result } = await run({ 'mr:reviewers': { reviewers: [], blockers: ['The view failed.'], deniedCommand: '' } }, { ...ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return same({ reviewer: result.reviewer, blocked: result.blocked }, { reviewer: null, blocked: ['The verifier mr:reviewers reported blockers: The view failed.'] })
+  }],
+  ['a reused PR whose reviewer list read halts after the add leaves reviewer unset and names the blocker', async () => {
+    const { result } = await run({ ...prepWith({ existingMr: { url: PR_URL, number: 7, reviewDecision: '', baseBranch: 'main' } }), 'mr:reviewers': { reviewers: [], blockers: ['The view failed.'], deniedCommand: '' } }, { ...ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return same({ reviewer: result.reviewer, blocked: result.blocked }, { reviewer: null, blocked: ['The verifier mr:reviewers reported blockers: The view failed.'] })
+  }],
+  ['a new GitLab MR with a reviewer reads the MR reviewers and returns the reviewer added when the host lists it', async () => {
+    const { result, prompts } = await run({ ...GL, 'mr:reviewers': { reviewers: ['bob'], ...ok } }, { ...GL_ARGS, reviewer: 'bob' })
+    return same({ order: before(labels(prompts), 'mr:create', 'mr:reviewers'), reviewer: result.reviewer }, { order: true, reviewer: { login: 'bob', added: true } })
+  }],
+  ['a new PR whose host reviewer list shows only the review bot returns the reviewer not added and still watches the pipeline', async () => {
+    const { result, prompts } = await run({ 'mr:reviewers': { reviewers: [REVIEW_BOT], ...ok } }, { ...ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return same({ reviewer: result.reviewer, watched: 'pipeline:watch:1' in prompts }, { reviewer: { login: 'bob', added: false }, watched: true })
+  }],
+  ['a new GitLab MR whose host reviewer list shows only the review bot returns the reviewer not added', async () => {
+    const { result } = await run({ ...GL, 'mr:reviewers': { reviewers: ['review-bot'], ...ok } }, { ...GL_ARGS, reviewer: 'bob', ceiling: 'mr' })
+    return same(result.reviewer, { login: 'bob', added: false })
+  }],
+  ['a draft reviewer add that the host reviewer list does not show blocks by name and runs no merge', async () => {
+    const { result, prompts } = await run({ 'mr:reviewers': { reviewers: [REVIEW_BOT], ...ok } }, DRAFT)
+    return same({ reviewer: result.reviewer, blocked: result.blocked, merge: 'merge:mr' in prompts }, { reviewer: { login: 'bob', added: false }, blocked: [`The host does not list the reviewer bob on ${PR_URL} after the implementer mr:reviewer reported it added.`], merge: false })
+  }],
+  ['a GitLab draft reviewer add that the host reviewer list does not show blocks by name', async () => {
+    const { result } = await run({ ...GL, 'mr:reviewers': { reviewers: ['review-bot'], ...ok } }, GL_DRAFT)
+    return same(result.blocked, [`The host does not list the reviewer bob on ${MR_URL} after the implementer mr:reviewer reported it added.`])
+  }],
+  ['a reused PR whose reviewer add the host reviewer list shows returns the reviewer added', async () => {
+    const { result, prompts } = await run(prepWith({ existingMr: { url: PR_URL, number: 7, reviewDecision: '', baseBranch: 'main' } }), { ...ARGS, reviewer: 'bob' })
+    return same({ order: before(labels(prompts), 'mr:reviewer', 'mr:reviewers'), reviewer: result.reviewer }, { order: true, reviewer: { login: 'bob', added: true } })
+  }],
+  ['a run with no reviewer configured reads no reviewer list and returns reviewer null', async () => {
+    const { result, prompts } = await run()
+    return same({ read: 'mr:reviewers' in prompts, reviewer: result.reviewer }, { read: false, reviewer: null })
+  }],
   ['a new PR with a reviewer and no draft runs no reviewer stage', async () => {
     const { prompts } = await run({}, { ...ARGS, reviewer: 'bob' })
     return !labels(prompts).includes('mr:reviewer')
@@ -2641,6 +2730,11 @@ const cases = [
     const p = prompts['review:landed']
     return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, listed: p.includes(`COMMITS:\n${C}\n${F}`) }, { merged: M, blocked: [], listed: true })
   }],
+  ['a thread fix that moves the head keeps the first pushed commit and the fix commit in review:landed', async () => {
+    const { prompts } = await run({ ...BOT_THREAD }, { ...ARGS, reviewer: 'bob' })
+    const listed = prompts['review:landed'].split('COMMITS:\n')[1].split('\n\n')[0].split('\n')
+    return same({ first: listed.includes(C), fix: listed.includes(E) }, { first: true, fix: true })
+  }],
   ['a draft run with a reviewer reads review:landed for that reviewer before the merge', async () => {
     const { prompts } = await run({}, DRAFT)
     return same({ account: prompts['review:landed'].includes('REQUESTED ACCOUNT:\nbob\n'), merge: 'merge:mr' in prompts }, { account: true, merge: true })
@@ -2672,6 +2766,16 @@ const cases = [
     const { prompts } = await run()
     const p = prompts['merge:mr']
     return same({ sentence: p.includes(`Run the merge command as its own Bash call, exactly as shown, with no cd, env or other command joined to it, from the session's working directory.`), from: p.includes('From /repo,') }, { sentence: true, from: false })
+  }],
+  ['mergeInRepoRoot that is not a boolean throws', () => throwsWith({ ...ARGS, mergeInRepoRoot: 'yes' }, 'ship-runner mergeInRepoRoot must be a boolean, got "yes"')],
+  ['mergeInRepoRoot with a repoRoot that holds a backslash throws', () => throwsWith({ ...ARGS, repoRoot: '/pro\\jects', mergeInRepoRoot: true }, 'ship-runner mergeInRepoRoot needs a repoRoot that is an absolute path with no single quote, backslash or line break')],
+  ['the merge:mr prompt names cd to repoRoot before the pinned line under mergeInRepoRoot and the bare pinned line without it', async () => {
+    const cmdOf = ({ prompts }) => prompts['merge:mr'].match(/run ((?:cd '[^']*' && )?(?:gh pr|glab mr) merge .+?) once/)[1]
+    const sentence = (r) => r.prompts['merge:mr'].includes('Run the merge command as one Bash call, exactly as shown, cd included, with no env or other command joined to it.')
+    const bare = await run()
+    const gh = await run({}, { ...ARGS, mergeInRepoRoot: true })
+    const gl = await run(GL, { ...GL_ARGS, ceiling: 'merge', mergeInRepoRoot: true })
+    return same({ bare: [cmdOf(bare), sentence(bare)], gh: [cmdOf(gh), sentence(gh)], gl: [cmdOf(gl), sentence(gl)] }, { bare: [MERGE_CMD(C), false], gh: [`cd '/repo' && ${MERGE_CMD(C)}`, true], gl: [`cd '/repo' && glab mr merge 7 --sha ${C} --auto-merge=false --yes`, true] })
   }],
 ]
 

@@ -126,7 +126,7 @@ case $sub in
     for f in $(entries); do  # one read can miss a seated entry's live row, so a missing row is read again after the settle delay
       [ -s "$Q/$f" ] && ! has "$(sids live)" "${f#*-}" && { sleep "$SETTLE"; seat || die "the seat check could not run"; break; }
     done
-    queued=""
+    queued="$lead"$'\n'  # the own lead holds no seat, as in the verdict
     for f in $(entries); do
       s=${f#*-}; tag=waiter; [ -s "$Q/$f" ] && tag=seated; queued+="$s"$'\n'
       printf '%s\n' "$SEAT_OUT" | sed -n 's/^live: //p' | awk -F'\t' -v s="$s" -v t="$tag" '$4 == s { print t ": " $0 }'

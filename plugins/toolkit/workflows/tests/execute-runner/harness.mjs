@@ -111,6 +111,7 @@ const HOOK_REFUSAL = 'a bare dot or double dot, a bare glob, a path with a /../ 
 const HOOK_WRITE = "must hold a command the hook refuses, such as a script's recursive delete of a variable, create it with the Write tool"
 const BLOCKERS_ONLY = 'The runner stops on any blockers entry, so blockers holds only work you could not do and is empty when the work is done.'
 const COMMAND_FORM_RULE = "Run a repo command in its plain form, such as <tool> exec <service> scripts/check <paths>, never wrapped in bash -c or sh -c, because the permission checks cannot read a wrapped script. The one exception is the background launch form bash -c 'set -m; <launch> ...' for a long-running local process."
+const PROCESS_STOP = 'Stop only a process you started, through Claude Code\'s own stop for its background task, or with kill -- -"$(cat <scratchpad>/<name>.pid)" when the launch form recorded its PID with echo $! > <scratchpad>/<name>.pid. Never stop a process by pkill, killall, a port or a PID read from ps output, because a name or a port can match another session\'s process.'
 const STDIN_RULE = 'Run any verify or test suite, such as bash verify.sh, with stdin from /dev/null (bash verify.sh </dev/null), because a suite that reads stdin hangs when stdin is a pipe.'
 const REPO_STATE = "The tree at repoRoot is the POST-change state this diff produces. There is no pre-change checkout. Reconstruct the pre-change state from the diff's context and removed lines. A defect the diff introduces is in scope even though it is present in the tree."
 const STANDING = ['toolkit:code-reviewer', 'toolkit:silent-failure-hunter', 'toolkit:pr-test-analyzer']
@@ -436,6 +437,11 @@ const cases = [
     const { prompts, agents } = await run(FULL_RUN)
     const missing = Object.keys(prompts).filter((k) => [I, V].includes(agents[k].agentType) && !prompts[k].includes(COMMAND_FORM_RULE)).sort()
     return same(missing, ['diff:final', 'diff:post-doc', 'diff:red-team', 'plan:index', 'remember:pass'])
+  }],
+  ['every prompt that carries COMMAND_FORM_RULE also carries the process stop sentence', async () => {
+    const { prompts } = await run(FULL_RUN)
+    const carrying = Object.keys(prompts).filter((k) => prompts[k].includes(COMMAND_FORM_RULE))
+    return carrying.length > 0 && same(carrying.filter((k) => !prompts[k].includes(PROCESS_STOP)), [])
   }],
   ['SHARED prompts and verify:validation carry the hook rule, the Write-tool sentence goes to SHARED only', async () => {
     const { prompts } = await run(FULL_RUN)

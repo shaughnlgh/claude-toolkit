@@ -5,12 +5,12 @@ export const meta = {
     { title: 'Prep', detail: 'when the merge check reads the log, implementer fetches the merge target first, then verifier checks the tree, the branch, the remote head, auth and any existing PR or MR' },
     { title: 'Commit', detail: 'implementer stages the listed paths and commits' },
     { title: 'Push', detail: 'implementer pushes the branch and reads the remote head' },
-    { title: 'MR', detail: 'implementer reuses or opens the PR or MR, as a draft under draft, with a reviewer only when the PR or MR is not a draft' },
+    { title: 'MR', detail: 'implementer reuses or opens the PR or MR, as a draft under draft, with a reviewer only when the PR or MR is not a draft, and verifier reads the host reviewer list after a create or an add that set the reviewer' },
     { title: 'Carried', detail: 'when carriedFindings is set, implementer fixes the carried findings in one commit, with regression tests under the carriedVerify testDirs, and verifier rechecks each finding and runs the carriedVerify command' },
     { title: 'Pipeline', detail: 'verifier watches the pipeline of the pushed commit, ending at 2 minutes when noCiConfig is set and no check has shown, implementer fixes, bounded by maxFixRounds, and under draft implementer marks the draft ready once the pipeline is green or the host started none for the draft, on GitLab starts a pipeline for it, and a second watch reads the pipeline that the ready event started' },
     { title: 'Threads', detail: 'when reviewComment is set on GitHub and no earlier run pushed a fix, implementer posts it once as a PR comment unless reviewBot already shows review activity on the head or the PR already holds a comment with exactly that text, and the round-1 wait then holds a quiet review of reviewBot for 10 minutes, verifier waits for a bot review, by name in round 1 when botAuthors is set and no fix was pushed, else until none is in progress, and fetches the review threads, implementer fixes each fixable bot thread, a nit thread only under nits fix, in rounds bounded by maxThreadRounds, after a verifier verdict per open bot thread: under threadMode manual nothing is fixed or posted and an open thread holds the run at the MR, under automatic the real threads are fixed, a real thread that is not a nit together with every other instance of its class of mistake in the lines the branch changed in the plan\'s other paths that are not hands-off, and implementer posts and resolves a pushback on a false thread whose verdict cites the thread\'s file or a plan path that exists at the head' },
     { title: 'Merge', detail: 'implementer merges the exact pushed commit when its pipeline is green, or when noCiConfig is set and the host showed no check for it in the pipeline watch and again in a read just before the merge, with no open thread, the requested review landed when the run asked for one, and every fix commit inside the plan\'s paths, and under mergeCheck at ceiling mr verifier reads the same refusal reasons and nothing merges' },
-    { title: 'Post-merge', detail: 'under ceiling merge, verifier watches the workflow runs or the pipeline that the push of the merge commit started on the merge target, skipped when noPostMergeCi is set, implementer reruns the failed jobs once when a run is red, postMergeRerun is not set and the merge target still points at the merge commit, and a run that stays red or pending holds the tag and the release entry' },
+    { title: 'Post-merge', detail: 'under ceiling merge, verifier watches the workflow runs or the pipeline that the push of the merge commit started on the merge target, skipped when noPostMergeCi is set, implementer reruns the failed jobs once when a run is red, postMergeRerun is not set and the merge target still points at the merge commit, the rewatch reads a rerun run as pending until the host shows a newer attempt, and a run that stays red or pending holds the tag and the release entry' },
     { title: 'Release', detail: 'implementer tags the merge commit and pushes the tag, then creates the host release entry when the host has none' },
     { title: 'Cleanup', detail: 'under ceiling merge with mainRoot, verifier reads the main checkout, the worktrees, the branch on both sides, the seat and the worktree occupants, and implementer removes the plan worktree, switches and pulls the main checkout, and deletes the merged branch locally then on origin, each only when the read proves it safe' },
   ],
@@ -23,7 +23,7 @@ if (typeof a === 'string') {
 const REQUIRED = ['planName', 'repoRoot', 'repoName', 'host', 'remotePath', 'defaultBranch', 'branch', 'commitMessage', 'mrTitle', 'mrBody', 'ceiling', 'scratchDir', 'pluginRoot']
 const isStrList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string' && s)
 if (!a || REQUIRED.some((k) => typeof a[k] !== 'string' || !a[k]) || !isStrList(a.paths) || !a.paths.length) {
-  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, seatHold?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?, noPostMergeCi?, postMergeRerun?}')
+  throw new Error('ship-runner requires args: {planName, repoRoot, repoName, host, remotePath, defaultBranch, branch, commitMessage, mrTitle, mrBody, ceiling, scratchDir, pluginRoot, paths, baseBranch?, tag?, draft?, reviewer?, reviewComment?, reviewBot?, botAuthors?, nits?, threadMode?, botLogins?, reviewStatuses?, tagName?, tagMessage?, maxFixRounds?, startAt?, recordedSha?, mergedSha?, mr?, knownShas?, userReviewedShas?, protectedPaths?, models, mainRoot?, sessionId?, leadSessionId?, worktree?, seatSha?, seatHold?, priorFixShas?, maxThreadRounds?, noCiConfig?, mergeCheck?, carriedFindings?, carriedVerify?, priorCarried?, noPostMergeCi?, postMergeRerun?, mergeInRepoRoot?}')
 }
 const REF = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 const SESSION = /^[0-9a-f][0-9a-f-]{7,63}$/
@@ -68,6 +68,10 @@ if (a.postMergeRerun != null && typeof a.postMergeRerun !== 'boolean') {
 }
 // An earlier run of the same ask already reran the failed jobs, so this run reruns nothing.
 const POST_MERGE_RERUN_SPENT = a.postMergeRerun === true
+if (a.mergeInRepoRoot != null && typeof a.mergeInRepoRoot !== 'boolean') throw new Error(`ship-runner mergeInRepoRoot must be a boolean, got ${JSON.stringify(a.mergeInRepoRoot)}`)
+// merge-guard.sh accepts the cd form only with such a path.
+if (a.mergeInRepoRoot === true && !/^\/[^'\\\n\r]*$/.test(a.repoRoot)) throw new Error(`ship-runner mergeInRepoRoot needs a repoRoot that is an absolute path with no single quote, backslash or line break, got ${JSON.stringify(a.repoRoot)}`)
+const MERGE_IN_ROOT = a.mergeInRepoRoot === true
 if (a.mergeCheck != null && typeof a.mergeCheck !== 'boolean') throw new Error(`ship-runner mergeCheck must be a boolean, got ${JSON.stringify(a.mergeCheck)}`)
 if (a.mergeCheck === true && a.ceiling !== 'mr') throw new Error(`ship-runner mergeCheck needs ceiling mr, got ${JSON.stringify(a.ceiling)}`)
 if (a.seatHold != null && typeof a.seatHold !== 'boolean') throw new Error(`ship-runner seatHold must be a boolean, got ${JSON.stringify(a.seatHold)}`)
@@ -233,7 +237,7 @@ const PUSHBACK = stage({ missing: bool, replied: bool, resolved: bool })
 const MERGE_KINDS = GH ? ['merge', 'unknown'] : ['merge', 'squash', 'fast-forward']
 const MERGE = stage({ state: str, mergedSha: str, kind: { type: 'string', enum: MERGE_KINDS }, ...(GH ? { reviewDecision: str } : { detailedMergeStatus: str }) })
 const TAG = stage({ tagged: bool, pushed: bool })
-const POST_WATCH = stage({ state: { type: 'string', enum: ['green', 'red', 'pending', 'none'] }, runs: list(obj({ id: num, name: str, conclusion: str })), failedJobs: strList })
+const POST_WATCH = stage({ state: { type: 'string', enum: ['green', 'red', 'pending', 'none'] }, runs: list(obj({ id: num, name: str, conclusion: str, attempt: num })), failedJobs: strList })
 const POST_RERUN = stage({ targetHead: str, results: list(obj({ command: str, exitCode: num, output: str })) })
 const ENTRY = stage({ existed: bool, created: bool })
 const VERIFY = obj({ exitCode: num, failing: strList })
@@ -251,7 +255,7 @@ const REVIEW_DECISION = '(the reviewDecision field on GitHub, an empty string on
 // GitHub node ids and GitLab discussion ids both fit this pattern, so anything else is unsafe to put in a command.
 const safeId = (v) => typeof v === 'string' && /^[A-Za-z0-9_=:-]+$/.test(v)
 const mrApi = () => mrApiOf(mrRef.number)
-const mergeCmd = () => (GH
+const mergeCmd = () => (MERGE_IN_ROOT ? `cd '${a.repoRoot}' && ` : '') + (GH
   ? `gh pr merge ${mrRef.number} --merge --match-head-commit ${headSha}`
   : `glab mr merge ${mrRef.number} --sha ${headSha} --auto-merge=false --yes`)
 const GH_THREADS_QUERY = 'query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved path line comments(first:50){nodes{databaseId body author{login __typename}}}}}}}}'
@@ -427,7 +431,7 @@ ${a.paths.join('\n')}
 COMMIT MESSAGE:
 ${a.commitMessage}
 
-Stage and commit exactly the paths above in ${a.repoRoot}. Run git add -- followed by each path double-quoted, then git commit -F - with the message above as a quoted heredoc, then git rev-parse HEAD. Change no file. ${NO_TRAILER} ${gitRule('git add -- with the listed paths, git commit -F -, git rev-parse HEAD, and git status --porcelain')} ${BLOCKER_RULE} ${DENIAL_RULE} Return sha as the rev-parse output, ${RETURN_STOP}`)
+Stage and commit exactly the paths above in ${a.repoRoot}. Run git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D first, and for each path that output lists, run test -e and then test -L with that path double-quoted. Then run git add -- followed by each path double-quoted, and leave out a path only when that output lists it and both tests exit non-zero, because its removal is already staged and no file sits at it. If no path is left, run no git add. Then run git commit -F - with the message above as a quoted heredoc, then git rev-parse HEAD. Change no file. ${NO_TRAILER} ${gitRule('git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D, test -e and test -L with a path that output lists, git add -- with the listed paths, git commit -F -, git rev-parse HEAD, and git status --porcelain')} ${BLOCKER_RULE} ${DENIAL_RULE} Return sha as the rev-parse output, ${RETURN_STOP}`)
     if (!halted('implementer', 'commit:paths', 'commit', commit)) {
       if (!commit.sha || commit.sha === prep.headSha) blocked.push('The commit stage made no new commit.')
       else {
@@ -457,6 +461,18 @@ In ${a.repoRoot}, run git push -u origin ${a.branch}, then git rev-parse HEAD, t
       } else blocked.push(`The push left origin/${a.branch} at ${push.remoteSha || 'nothing'}, not HEAD ${push.localSha || 'unknown'}.`)
     }
   }
+}
+
+const REVIEWERS = stage({ reviewers: strList })
+// The host's own list decides, because an add can report success and leave the reviewer off.
+const readReviewers = async (phaseName) => {
+  const view = GH ? `gh pr view ${mrRef.number} --json reviewRequests,latestReviews` : mrApi()
+  const listed = GH ? 'each login of a reviewRequests entry and each author login of a latestReviews entry' : 'each username in the reviewers field'
+  const r = await run('verifier', 'mr:reviewers', phaseName, REVIEWERS, `${CONTEXT}
+
+From ${a.repoRoot}, run ${view} once. Return reviewers as ${listed}, exactly as printed, or an empty list when it lists none. Change no file. ${gitRule(view)} ${BLOCKER_RULE} ${DENIAL_RULE} Return reviewers as above, ${RETURN_STOP}`)
+  if (halted('verifier', 'mr:reviewers', 'reviewer', r)) return null
+  return (r.reviewers || []).some((x) => String(x || '').replace(/\[bot\]$/, '').toLowerCase() === a.reviewer.toLowerCase())
 }
 
 if (runs('mr')) {
@@ -492,6 +508,11 @@ In ${a.repoRoot}: ${how} Change no file. ${gitRule(MR_CMDS)} ${BLOCKER_RULE} ${D
   // The create command carries the reviewer only for a new MR, so a reused one gets it at the reviewer stage.
   reuseReviewer = Boolean(known) && a.draft !== true && Boolean(a.reviewer)
   asked = !known && a.draft !== true && Boolean(a.reviewer)
+  // A new MR whose host list lacks the reviewer is reported, not blocked, so the run goes on to the pipeline and the review.
+  if (asked && mrRef && open()) {
+    const listed = await readReviewers('MR')
+    if (listed !== null) reviewer = { login: a.reviewer, added: listed }
+  }
 }
 
 // The bound stays under the ten-minute harness cap on a foreground Bash call so the script exits before the harness kills it.
@@ -576,8 +597,14 @@ const reviewerStage = async () => {
 
 From ${a.repoRoot}, run ${view} and read the reviewers. If ${a.reviewer} is already ${listed}, run nothing else and return added true. Otherwise run ${cmd} once. Change no file. ${gitRule(`${view}, ${cmd}`)} ${BLOCKER_RULE} ${DENIAL_RULE} Return added as whether ${a.reviewer} is now requested, ${RETURN_STOP}`)
   if (halted('implementer', 'mr:reviewer', 'reviewer', r)) return
-  if (r.added !== true) blocked.push(`The implementer mr:reviewer did not add the reviewer ${a.reviewer} to ${mrRef.url}.`)
-  else if (reviewer) reviewer.added = true
+  if (r.added !== true) {
+    blocked.push(`The implementer mr:reviewer did not add the reviewer ${a.reviewer} to ${mrRef.url}.`)
+    return
+  }
+  const shown = await readReviewers('Threads')
+  if (shown === null) return
+  reviewer = { login: a.reviewer, added: shown }
+  if (!shown) blocked.push(`The host does not list the reviewer ${a.reviewer} on ${mrRef.url} after the implementer mr:reviewer reported it added.`)
 }
 
 const fetchCmd = () => (GH
@@ -661,9 +688,9 @@ Wait until no bot review of ${mrRef.url} is in progress for the pushed commit ${
   if (r.outcome === 'busy') blocked.push(`A ${requested ? 'requested review' : 'bot review'} of ${mrRef.url} was still ${requested ? 'pending' : 'in progress'} for ${headSha} at the watch bound.`)
 }
 const REVIEW_LANDED = stage({ landed: bool })
-// A fix push asks for no new review, so a review on any earlier commit of the run counts.
+// A fix push asks for no new review, so a review on any earlier commit of the run counts, the head each fix moved from included.
 const readLanded = async () => {
-  const shas = [...new Set([headSha, ...KNOWN_SHAS, ...PRIOR_FIX_SHAS, ...fixShas])]
+  const shas = [...new Set([headSha, ...Object.values(fixBefore), ...KNOWN_SHAS, ...PRIOR_FIX_SHAS, ...fixShas])]
   const reads = GH
     ? `gh api repos/${a.remotePath}/pulls/${mrRef.number}/reviews --paginate, gh api repos/${a.remotePath}/issues/${mrRef.number}/comments --paginate`
     : `glab api --paginate projects/${PROJECT}/merge_requests/${mrRef.number}/notes, glab api projects/${PROJECT}/merge_requests/${mrRef.number}/approvals`
@@ -1045,7 +1072,7 @@ if (runs('merge') && !threadHold) {
       : `Run ${mrApi()} and read detailed_merge_status. Only if it is mergeable, run ${mergeCmd()} once. Then run ${read}`
     const r = await run('implementer', 'merge:mr', 'Merge', MERGE, `${CONTEXT}
 
-${how}. Run the merge command as its own Bash call, exactly as shown, with no cd, env or other command joined to it, from the session's working directory. Change no file. ${gitRule(MERGE_CMDS)} ${BLOCKER_RULE} ${DENIAL_RULE} Return ${RETURN_STOP}`)
+${how}. ${MERGE_IN_ROOT ? 'Run the merge command as one Bash call, exactly as shown, cd included, with no env or other command joined to it.' : "Run the merge command as its own Bash call, exactly as shown, with no cd, env or other command joined to it, from the session's working directory."} Change no file. ${gitRule(MERGE_CMDS)} ${BLOCKER_RULE} ${DENIAL_RULE} Return ${RETURN_STOP}`)
     if (!halted('implementer', 'merge:mr', 'merge', r)) {
       if (r.mergedSha) merged = { sha: r.mergedSha, kind: MERGE_KINDS.includes(r.kind) ? r.kind : 'unknown' }
       if (GH && r.reviewDecision === 'CHANGES_REQUESTED') blocked.push(`The merge was refused because the PR review decision is CHANGES_REQUESTED, and the merge command is ${mergeCmd()}.`)
@@ -1065,21 +1092,26 @@ if (ceilingRank >= RANK.merge && merged && open()) {
   else {
     phase('Post-merge')
     const before = blocked.length
-    const PM_WATCH = `${watchCmd('post-merge', sha, ` --branch ${TARGET}`)} --none ${NONE_MINUTES}`
+    // marks maps a rerun run's id to the attempt it showed before the rerun, so the watch reads it pending until the host shows a newer one.
+    const pmWatchCmd = (marks) => `${watchCmd('post-merge', sha, ` --branch ${TARGET}`)} --none ${NONE_MINUTES}${Object.entries(marks).map(([id, n]) => ` --rerun ${id}:${n}`).join('')}`
     const PM_RUNS = GH
-      ? `gh run list --commit ${sha} --branch ${TARGET} --event push -R ${a.remotePath} --limit 100 --json databaseId,workflowName,status,conclusion`
+      ? `gh run list --commit ${sha} --branch ${TARGET} --event push -R ${a.remotePath} --limit 100 --json databaseId,workflowName,status,conclusion,attempt`
       : `glab api 'projects/${PROJECT}/pipelines?sha=${sha}&ref=${TARGET}&source=push'`
     const PM_JOBS = `glab api 'projects/${PROJECT}/pipelines/<id>/jobs?per_page=100'`
+    const PM_BRIDGES = `glab api 'projects/${PROJECT}/pipelines/<id>/bridges?per_page=100'`
     const PM_HEAD = `git ls-remote origin refs/heads/${TARGET}`
     const pmRead = GH
-      ? `Then run ${PM_RUNS}. Return runs as one {id, name, conclusion} per run, with id as databaseId, name as workflowName and conclusion as the conclusion field or the status field when the conclusion is empty, and failedJobs as an empty list.`
-      : `Then run ${PM_RUNS} and take the newest pipeline, the first entry. Return runs as that one pipeline as {id, name, conclusion}, with name as pipeline <id> and conclusion as its status. When its status is failed or canceled, run ${PM_JOBS} and return failedJobs as the name of each job whose status is failed or canceled, else an empty list. Return runs as an empty list when the pipeline list is empty.`
-    const pmCmds = GH ? `${PM_WATCH}, and ${PM_RUNS}` : `${PM_WATCH}, ${PM_RUNS}, and ${PM_JOBS}`
-    const pmWatch = async (label) => {
+      ? `Then run ${PM_RUNS}. Return runs as one {id, name, conclusion, attempt} per run, with id as databaseId, name as workflowName, conclusion as the conclusion field or the status field when the conclusion is empty, and attempt as the attempt field, and failedJobs as an empty list.`
+      : `Then run ${PM_RUNS} and take the newest pipeline, the first entry. Return runs as that one pipeline as {id, name, conclusion, attempt}, with name as pipeline <id>, conclusion as its status, and attempt as the highest id among the jobs that ${PM_JOBS} printed and the bridges that ${PM_BRIDGES} printed, or 0 when those reads did not run. When its status is failed or canceled, run ${PM_JOBS} and ${PM_BRIDGES}, and return failedJobs as the name of each job whose status is failed or canceled, else an empty list. Return runs as an empty list when the pipeline list is empty.`
+    const pmWatch = async (label, marks = {}) => {
+      const PM_WATCH = pmWatchCmd(marks)
+      const pmCmds = GH ? `${PM_WATCH}, and ${PM_RUNS}` : `${PM_WATCH}, ${PM_RUNS}, ${PM_JOBS}, and ${PM_BRIDGES}`
       const r = await run('verifier', label, 'Post-merge', POST_WATCH, `${CONTEXT}
 
 Watch the runs that the push of the merge commit ${sha} started on ${TARGET} for ${mrRef.url}, from ${a.repoRoot}. Run ${PM_WATCH} ${WATCH_CALL} Map the exit code to state: 0 is green, 10 red, 12 pending, 13 none. An exit of 10, 12 or 13 is a result, not a blocker. If it exits 11 or 14, record a blocker sentence that carries its status line. If it exits 2 or 3, record a blocker sentence that carries its stderr text. ${pmRead} Change no file. ${gitRule(pmCmds)} ${BLOCKER_RULE} ${DENIAL_RULE} Return state as above, runs and failedJobs as above, ${RETURN_STOP}`)
       if (halted('verifier', label, 'postmerge', r)) return null
+      // The host can answer the first read after a rerun with the old result, which is never a pass.
+      if ((r.runs || []).some((x) => !pmRunOk(x) && x.id in marks && !(x.attempt > marks[x.id]))) return { ...r, state: 'pending' }
       // A green or none state beside a failed run reads as red, and beside a run still going reads as pending, so a wrong exit mapping never tags.
       if (r.state !== 'green' && r.state !== 'none') return r
       if ((r.runs || []).some(pmRunFailed)) return { ...r, state: 'red' }
@@ -1106,21 +1138,23 @@ From ${a.repoRoot}, first run ${PM_HEAD} and return targetHead as the sha it pri
         rerunStopped = true
         for (const [i, cmd] of cmds.entries()) blocked.push(`The merge target ${TARGET} moved past ${sha} to ${head}, so no rerun of ${todo[i].name} was made and no tag or release entry was made, and the rerun command is ${cmd}.`)
       }
+      // A rerun that exited 0 counts even when a later command of the stage was denied, so a later ask never reruns that run again.
       for (const [i, cmd] of cmds.entries()) {
-        if (rerunStopped) break
         const res = onSha && (x.results || [])[i]
         if (res && res.command === cmd && res.exitCode === 0) {
           rerunCommands.push(cmd)
           reran.add(todo[i].id)
           continue
         }
-        rerunStopped = true
-        blocked.push(res && res.command === cmd
+        if (!rerunStopped) blocked.push(res && res.command === cmd
           ? `The post-merge rerun failed, so no tag or release entry was made, and the rerun command is ${cmd}: ${firstLine(res.output)}`
           : `The post-merge rerun returned no result for the rerun command ${cmd}, so no tag or release entry was made.`)
+        rerunStopped = true
+        break
       }
       if (!rerunStopped) {
-        const again = await pmWatch('postmerge:rewatch')
+        const marks = Object.fromEntries(todo.filter((t) => reran.has(t.id) && Number.isInteger(t.attempt) && t.attempt >= 0).map((t) => [t.id, t.attempt]))
+        const again = await pmWatch('postmerge:rewatch', marks)
         if (again) r = again
         else rerunStopped = true
       }

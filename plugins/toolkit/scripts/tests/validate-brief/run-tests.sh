@@ -44,6 +44,9 @@ esac
 out="$(python3 -I "$V" --desk "$FX/desk" 2>&1)"
 if [ "$out" = "$FX/desk/open/brief - open-one.md" ]; then ok "16 --desk lists only the open desk note"; else no "16 --desk output" "$out"; fi
 
+out="$(python3 -I "$V" --desk "$FX/desk-evicted" 2>/dev/null)"; err="$(python3 -I "$V" --desk "$FX/desk-evicted" 2>&1 >/dev/null)"
+if [ "$out" = "$FX/desk-evicted/open/brief - open-one.md" ] && [ "$err" = "validate-brief.py: not downloaded, so the desk cannot read its status: $FX/desk-evicted/gone/.brief - gone-one.md.icloud" ]; then ok "21 --desk names a brief note that iCloud evicted to a placeholder"; else no "21 --desk evicted placeholder" "out: $out err: $err"; fi
+
 out="$(python3 -I "$V" --text "$FX/text-lead-notes/brief - text-lead-notes.md" 2>&1)"
 case "$out" in
   *"The user's words."*) case "$out" in *"Lead's notes"*|*"Items"*) no "17 --text stops above Lead's notes" "$out";; *) ok "17 --text stops above Lead's notes";; esac;;
