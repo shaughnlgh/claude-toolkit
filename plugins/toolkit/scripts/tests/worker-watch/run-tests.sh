@@ -262,8 +262,8 @@ kill "$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "sess-$A" 120; limit "$LEAD" -600; watch --self "$LEAD"
 { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a held lead limit keeps a passed worker LIMIT back" || no "lead held (rc=$RC): $OUT"
 
-case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "$LEAD" 120; limit "sess-$A" 120; watch --self "$LEAD"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "LIMIT self - $LAT $LEAD"$'\n'"LIMIT worker-execute-$A $A $LAT sess-$A" ]; } && ok "passed lead and worker limits give LIMIT self and then the worker LIMIT" || no "both limits (rc=$RC): $OUT"
+case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "$LEAD" 180; LLAT=$LAT; limit "sess-$A" 120; watch --self "$LEAD"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "LIMIT self - $LLAT $LEAD"$'\n'"LIMIT worker-execute-$A $A $LAT sess-$A" ]; } && ok "passed lead and worker limits give LIMIT self and then the worker LIMIT" || no "both limits (rc=$RC): $OUT"
 watch --self "$LEAD"
 { [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ]; } && ok "a second watch after both limits were reported gives no LIMIT" || no "both limits repeat (rc=$RC): $OUT"
 

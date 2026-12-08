@@ -72,6 +72,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-ship-flow-constraints.md`](context/context-ship-flow-constraints.md): Ship flow constraints.
 - [`context-watch-mr.md`](context/context-watch-mr.md): Watch MR script.
 - [`context-worker-session-entries.md`](context/context-worker-session-entries.md): Worker session entries.
+- [`context-worker-watch.md`](context/context-worker-watch.md): Worker watch internals.
 - [`context-workflow-script-authoring.md`](context/context-workflow-script-authoring.md): Workflow script authoring.
 - [`context-worktree-seat.md`](context/context-worktree-seat.md): Worktree seat.
 
