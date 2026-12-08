@@ -17,7 +17,7 @@ The note crawl creates first, before any plan exists, in a directory named for t
 
 ### Build worker
 
-The worker session `worker-build-<key>` that runs straight to execute in a worktree the lead made. A `chain` type in an older record reads as `build`.
+The worker session `worker-build-<key>` that runs straight to execute in a worktree the lead made. It never ships: on the user's yes to the ship question the lead removes it and starts a ship worker. A `chain` type in an older record reads as `build`.
 
 ### Ceiling
 
@@ -141,4 +141,4 @@ The folder of markdown notes that the toolkit writes plan notes and topic notes 
 
 ### Worker session
 
-A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `worker-remove.sh`, which runs `claude stop` and `claude rm`, once it accepts its report, and a plan worker once the user approves the plan or drops it.
+A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It has one job, which its template states as its sole purpose, so a later phase runs in a fresh worker session of that phase's type, and only a ship worker merges. See [ADR 0030](decisions/0030-one-job-per-worker.md). It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `worker-remove.sh`, which runs `claude stop` and `claude rm`, once it accepts its report, and a plan worker once the user approves the plan or drops it.

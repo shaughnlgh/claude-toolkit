@@ -13,6 +13,8 @@ Date: 2026-12-06
 
 Status: Accepted
 
+Amended by [0030](0030-one-job-per-worker.md), which replaces the first Decision bullet's types, so `worker-spawn.sh` takes `--merge` for the type ship only, and a build or execute worker never merges.
+
 ## Context
 
 The merge guard took a worker's permission to merge from the text the worker was started with. The start script filled that text from the plan note's `ceiling` key, and a worker can write that note. A worker that follows its prompt and the toolkit's own scripts could therefore raise the ceiling and start a ship worker that the guard lets merge. The user decides how far a run goes, so the grant has to rest on a record that no worker writes.

@@ -652,9 +652,12 @@ STUB
   _mg_deny_reason "real path deny: a second copy of the lead transcript under another slug" "more than one transcript carries the session id of the lead" "$out"
 
   _mg_real 11 "$nm" execute --merge
+  _mg_report "real path spawn: a lead's execute spawn with --merge exits 2 and starts nothing" "$([[ $MG_SPAWN_RC -eq 2 && -z $MG_SPAWN_OUT && ! -e $MG_TMP/spawned/prompt ]] && echo 1 || echo 0)"
+
+  _mg_real 34 "$nm" execute
   _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_check "real path pass: a lead's execute spawn with --merge grants the execute worker's merge" pass "$out"
+  _mg_deny_reason "real path deny: an execute worker started on a ceiling-merge note with no flag" "first prompt reads no 'up to the ceiling merge'" "$out"
 
   RL_OPEN=$MG_OPEN _mg_real 12 "$nm" ship --merge
   _mg_report "real path spawn: a worker's ship spawn with --merge from its own scratchpad prints STARTED" "$([[ $MG_SPAWN_RC -eq 0 && $MG_SPAWN_OUT == "CWD "*$'\n'"STARTED ${RWID:0:8} "* ]] && echo 1 || echo 0)"
@@ -701,37 +704,38 @@ STUB
 
   _mg_real 20 "$nm" execute --seat
   _mg_report "real path spawn: a lead's seat spawn on a ceiling-merge note with no flag prints STARTED" "$([[ $MG_SPAWN_RC -eq 0 && $MG_SPAWN_OUT == "CWD "*$'\n'"STARTED ${RWID:0:8} "* ]] && echo 1 || echo 0)"
-  _mg_report "real path spawn: the seat worker's prompt reads up to the ceiling merge" "$([[ "$(cat "$MG_TMP/spawned/prompt")" == *'up to the ceiling merge'* ]] && echo 1 || echo 0)"
+  _mg_report "real path spawn: the seat worker's prompt reads no up to the ceiling merge" "$([[ "$(cat "$MG_TMP/spawned/prompt")" != *'up to the ceiling merge'* ]] && echo 1 || echo 0)"
   _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_deny_reason "real path deny: the seat worker that reads the ceiling merge" "$nogrant" "$out"
+  _mg_deny_reason "real path deny: the seat worker on a ceiling-merge note" "first prompt reads no 'up to the ceiling merge'" "$out"
 
   local spsh="bash $(cd "$ROOT/.." && pwd)/scripts/worker-spawn.sh"
-  _mg_real 22 "$nm" execute --seat
+  # A ship worker's prompt reads the ceiling merge, so cases 22, 23, 25 and 26 record a --main spawn of the closing worker in its place, whose template is the same.
+  _mg_real 22 "$nm" ship --merge
   _mg_call "$RL" "$spsh --type ship --key other --merge" "STARTED deadbeef worker-ship-other"
-  _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
+  _mg_call "$RL" "$spsh --type ship --main --cwd /m" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_deny_reason "real path deny: a --merge spawn of another worker in the same lead transcript does not grant the seat worker" "$nogrant" "$out"
+  _mg_deny_reason "real path deny: a --merge spawn of another worker in the same lead transcript does not grant the --main worker" "$nogrant" "$out"
 
-  _mg_real 23 "$nm" execute --seat
-  _mg_call "$RL" "$spsh --type execute --seat --lead-name 'a --merge b'" "$MG_SPAWN_OUT"
+  _mg_real 23 "$nm" ship --merge
+  _mg_call "$RL" "$spsh --type ship --main --lead-name 'a --merge b'" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_deny_reason "real path deny: --merge inside a quoted value of the seat spawn" "$nogrant" "$out"
+  _mg_deny_reason "real path deny: --merge inside a quoted value of the --main spawn" "$nogrant" "$out"
 
   _mg_real 24 "$nm" ship --merge
   _mg_call "$RL" "$spsh --type ship --note \$N --merge" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
   _mg_deny_reason "real path deny: a spawn with a variable in an argument" "$nogrant" "$out"
 
-  _mg_real 25 "$nm" execute --seat
-  _mg_call "$RL" "$spsh --type execute --seat --cwd /m # --merge" "$MG_SPAWN_OUT"
+  _mg_real 25 "$nm" ship --merge
+  _mg_call "$RL" "$spsh --type ship --main --cwd /m # --merge" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_deny_reason "real path deny: --merge only in a trailing comment of the seat spawn" "$nogrant" "$out"
+  _mg_deny_reason "real path deny: --merge only in a trailing comment of the --main spawn" "$nogrant" "$out"
 
-  _mg_real 26 "$nm" execute --seat
-  _mg_call "$RL" "$spsh --type execute --seat --lead-name --merge --cwd /m" "$MG_SPAWN_OUT"
+  _mg_real 26 "$nm" ship --merge
+  _mg_call "$RL" "$spsh --type ship --main --lead-name --merge --cwd /m" "$MG_SPAWN_OUT"
   out="$(_mg_hook "$RW" "$MG_GH_LINE")"
-  _mg_deny_reason "real path deny: --merge as the value of another option of the seat spawn" "$nogrant" "$out"
+  _mg_deny_reason "real path deny: --merge as the value of another option of the --main spawn" "$nogrant" "$out"
 
   _mg_real 27 "$nm" ship --merge
   rm -f "$RL"
