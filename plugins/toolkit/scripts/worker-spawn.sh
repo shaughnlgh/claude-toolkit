@@ -6,7 +6,6 @@ die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
 WRITES_REPO_TYPES="build execute ship"  # worker types that write repo files, which verify.sh reads from this line
-MERGE_TYPES="build execute ship"  # worker types whose template renders a ship ceiling
 USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main] [--merge]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
 
 claude_config() { printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"; }
@@ -69,10 +68,10 @@ case $type in chain) type=build ;; esac  # old records and older leads name the 
 case $type in investigate | plan | execute | ship | build) ;; *) die "bad --type: $type. $USAGE" ;; esac
 [ "$seat" -eq 0 ] || [ "$type" = execute ] || die "--seat is for --type execute only"
 [ "$main_ok" -eq 0 ] || { [ "$type" = ship ] && [ "$seat" -eq 0 ]; } || die "--main is for --type ship only and takes no --seat"
-[ "$merge" -eq 0 ] || { [[ " $MERGE_TYPES " == *" $type "* ]] && [ "$main_ok" -eq 0 ] && [ "$seat" -eq 0 ]; } || die "--merge is for --type ship, execute or build only and takes no --main or --seat, because those workers never merge"
+[ "$merge" -eq 0 ] || { [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; } || die "--merge is for --type ship only and takes no --main, because only a ship worker merges and the closing cleanup worker never merges"
 [[ $key =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad --key: $key"
 [ "$plan" = - ] || [[ $plan =~ ^[a-z0-9][a-z0-9-]{0,99}$ ]] || die "bad --plan: $plan"
-case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # its ship trigger names the plan
+case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # the lead finds a plan's worker by the plan field of its workers line
 if [ "$type" = investigate ]; then
   [ "$note" = - ] || die "an investigate worker takes --note -"
 else
@@ -125,13 +124,13 @@ fi
 case $type in plan | investigate) ceiling=${ceiling:-none} ;; esac
 # The ceiling is the user's permission given in advance, so a worker never starts without one.
 case $ceiling in none | mr | merge) ;; *) die "the plan note records no ceiling of none, mr or merge" ;; esac
-if [[ " $MERGE_TYPES " == *" $type "* ]] && [ "$main_ok" -eq 0 ] && [ "$seat" -eq 0 ]; then
+if [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; then
   [ "$ceiling" != merge ] || [ "$merge" -eq 1 ] || die "the plan note records ceiling merge and no --merge was passed. Pass --merge only when the user typed the merge word, the run-option answer or the standing grant in your own session, else ask the user one question and pass no --merge until the user answers. When the user declines the merge, report that the run needs a lower ceiling, which only the user sets, and never lower the note's ceiling yourself"
   [ "$merge" -eq 0 ] || [ "$ceiling" = merge ] || die "--merge was passed and the plan note records ceiling $ceiling. Pass --merge only on the user's own word, and set the note's ceiling to merge to match"
 fi
 prompt=$(cat "$tmpl")
 fill() { prompt=${prompt//"{{$1}}"/$2}; }
-fill lead_name "$lead_name"; fill lead_session_id "$self"; fill key "$key"; fill plan_name "$plan"
+fill lead_name "$lead_name"; fill lead_session_id "$self"; fill key "$key"
 fill plan_note "$note_text"; fill ceiling "$ceiling"; fill run_options "${run_opts:-ceiling: $ceiling}"
 fill plugin_root "$ROOT"; fill task "$(cat "$task_file")"
 # No filled value may hold {{, so a placeholder left now is one the template misnames.

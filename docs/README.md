@@ -58,6 +58,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0027`](decisions/0027-brief-note-is-the-leads-desk.md): Brief note is the lead's desk.
 - [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md): Merge grant comes from the lead's spawn call.
 - [`0029`](decisions/0029-post-merge-runs-gate-the-release.md): Post-merge runs gate the release.
+- [`0030`](decisions/0030-one-job-per-worker.md): One job per worker. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md).
 
 ## Context notes
 
@@ -72,6 +73,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-ship-flow-constraints.md`](context/context-ship-flow-constraints.md): Ship flow constraints.
 - [`context-watch-mr.md`](context/context-watch-mr.md): Watch MR script.
 - [`context-worker-session-entries.md`](context/context-worker-session-entries.md): Worker session entries.
+- [`context-worker-templates.md`](context/context-worker-templates.md): Worker templates.
 - [`context-worker-watch.md`](context/context-worker-watch.md): Worker watch internals.
 - [`context-workflow-script-authoring.md`](context/context-workflow-script-authoring.md): Workflow script authoring.
 - [`context-worktree-seat.md`](context/context-worktree-seat.md): Worktree seat.

@@ -114,7 +114,7 @@ case_; OUT="$(cd "$T" && bash "$SPAWN" "${BASE[@]}" --note "notes/plan - proj-12
 grep -qxF "Plan note: $NOTE" "$CASE/prompt" && ok "a relative --note reaches the prompt as an absolute path" || no "relative note (rc=$RC): $(grep '^Plan note' "$CASE/prompt" 2>&1) $(cat "$CASE/err")"
 QUOTED="$T/quoted/plan - proj-12.md"; mkdir -p "$T/quoted"
 printf -- '---\r\nstatus: approved\r\nceiling: "merge" \r\nsession_model: opus\r\n---\r\n' > "$QUOTED"
-case_; run "${BASE[@]}" --note "$QUOTED" --merge
+case_; run "${BASE[@]}" --type ship --note "$QUOTED" --merge
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, session_model: opus. " "$CASE/prompt"; } \
   && ok "a quoted ceiling with trailing space in a CRLF note reads as validate-plan reads it" || no "quoted ceiling (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 THREADED="$T/threaded/plan - proj-12.md"; mkdir -p "$T/threaded"
@@ -507,22 +507,26 @@ badname "old"$'\n'"e"
 { [ "$RC" -eq 0 ] && ! grep -q 'w-e' "$SP/workers"; } && ok "a candidate scratchpad whose folder name holds a newline is skipped by the carry" || no "newline name carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
 rm -rf "$T/sessions/old"$'\n'"e"; carry_clean
 
-# --merge is the lead's own grant: a ceiling-merge note renders only with it, and only for the types that merge.
+# --merge is the lead's own grant: a ship worker on a ceiling-merge note starts only with it, and no other type takes it.
 MNOTE="$T/notes/plan - merge-12.md"
 printf -- '---\nstatus: approved\nceiling: merge\nsession_model: opus\nsession_effort: high\n---\n' > "$MNOTE"
 case_; run "${BASE[@]}" --type ship --note "$MNOTE"
 { [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "ship with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "ship --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE" --merge
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "execute with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "execute --merge (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"only a ship worker merges"* ]]; } && ok "execute with --merge exits 2, starts nothing and says only a ship worker merges" || no "execute --merge (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --note "$MNOTE"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ! grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "execute on a ceiling-merge note with no --merge starts and its Flows line grants no merge" || no "execute merge note without --merge (rc=$RC): $OUT $ERR"
 mkdir -p "$T/sessions/lead-sid-1/scratchpad"
-case_; run "${BASE[@]}" --note "$MNOTE" --merge --scratchpad "$T/sessions/lead-sid-1/scratchpad"
+case_; run "${BASE[@]}" --type ship --note "$MNOTE" --merge --scratchpad "$T/sessions/lead-sid-1/scratchpad"
 { [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *uuid* ]]; } && ok "--merge with a scratchpad parent that is no uuid exits 2 and starts nothing" || no "--merge non-uuid lead (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --merge
 { [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *--merge* ]]; } && ok "ship with --merge on a ceiling-mr note exits 2 and starts nothing" || no "ship --merge on mr note (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type build --note "$MNOTE"
-{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *--merge* ]]; } && ok "build on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "build merge note without --merge (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ]; } && ok "build on a ceiling-merge note with no --merge starts" || no "build merge note without --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type build --note "$MNOTE" --merge
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-build-proj-12" ]; } && ok "build with --merge on a ceiling-merge note starts" || no "build --merge (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"only a ship worker merges"* ]]; } && ok "build with --merge exits 2, starts nothing and says only a ship worker merges" || no "build --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type plan --note "$MNOTE" --merge
 { [ "$RC" -eq 2 ] && no_spawn; } && ok "plan with --merge exits 2 and starts nothing" || no "plan --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type plan --note "$MNOTE"
@@ -535,6 +539,19 @@ case_; run "${BASE[@]}" --seat --note "$MNOTE" --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "execute --seat on a ceiling-merge note with no --merge starts" || no "--seat merge note (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --seat --merge --note "$MNOTE" --cwd "$GMAIN"
 { [ "$RC" -eq 2 ] && no_spawn; } && ok "execute --seat --merge exits 2 and starts nothing" || no "--seat --merge (rc=$RC): $OUT $ERR"
+
+# A worker session has one job, so every template, a later one included, has one Flows granted line and names at most one flow in "run the <plan|execute|ship> flow" or "run the Straight to execute" phrasing anywhere in its text.
+grants() { grep -oiE 'run the (plan|execute|ship)[ -]flow|run the straight to execute' "$1" | tr '[:upper:]' '[:lower:]' | tr '-' ' ' | sort -u; }
+TEMPLATES=("$TOOLKIT"/templates/worker-*.md)
+[ -f "${TEMPLATES[0]}" ] && ok "the worker templates glob finds templates" || no "no templates/worker-*.md found"
+for t in "${TEMPLATES[@]}"; do
+  lines=$(grep -c '^Flows granted:' "$t"); flows=$(grants "$t")
+  { [ "$lines" -eq 1 ] && [ "$(grep -c . <<<"$flows")" -le 1 ]; } && ok "$(basename "$t") grants one job" || no "$(basename "$t") grants more than one job: $lines Flows granted lines granting $(tr '\n' ',' <<<"$flows")"
+done
+{ cat "$TOOLKIT/templates/worker-execute.md"; echo 'Stop point: when the lead messages you, run the ship flow on that plan note.'; } > "$T/stray-grant.md"
+[ "$(grants "$T/stray-grant.md" | grep -c .)" -eq 2 ] && ok "the one-job check counts a ship grant added on a line other than Flows granted" || no "the one-job check misses a ship grant outside the Flows granted line"
+{ cat "$TOOLKIT/templates/worker-plan.md"; echo 'Stop point: then Run The Ship-Flow on the note.'; } > "$T/hyphen-grant.md"
+[ "$(grants "$T/hyphen-grant.md" | grep -c .)" -eq 2 ] && ok "the one-job check counts a hyphenated ship-flow grant in any case" || no "the one-job check misses a hyphenated ship-flow grant"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
