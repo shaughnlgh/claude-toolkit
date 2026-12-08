@@ -972,32 +972,40 @@ S=os.path.join(ROOT,"site")
 repo=json.load(open(os.path.join(ROOT,"plugins/toolkit/.claude-plugin/plugin.json")))["repository"].rstrip("/")
 # A repo is added here when the site links it.
 extra=[]
-def allowed(v,repos): return any(v==r or v.startswith(r+"/") for r in repos)
-bad=[]
-sample=[repo,"https://github.com/o/listed"]
-if not allowed("https://github.com/o/listed/pulls",sample): bad.append("self-check: a listed repo link fails")
-if allowed("https://github.com/o/listed-two",sample) or allowed("https://github.com/o/unlisted",sample): bad.append("self-check: an unlisted repo link passes")
+def allowed(u,repos):
+    p=u.path.rstrip("/")
+    return any(p==r or p.startswith(r+"/") for r in (urlsplit(r).path.rstrip("/") for r in repos))
 class Page(HTMLParser):
-    def __init__(self,name):
-        super().__init__(); self.name=name
+    def __init__(self,name,repos,out):
+        super().__init__(); self.name,self.repos,self.out=name,repos,out
     def handle_starttag(self,tag,attrs):
-        if tag=="script": bad.append(f"{self.name}: <script> tag")
+        if tag=="script": self.out.append(f"{self.name}: <script> tag")
         for k,v in attrs:
             if k not in ("href","src") or not v: continue
             u=urlsplit(v)
             asset=k=="src" or tag=="link"
             if u.scheme or u.netloc:
-                if asset: bad.append(f"{self.name}: asset from another host {v}")
-                if u.netloc.lower() in ("github.com","www.github.com") and not allowed(v,[repo]+extra):
-                    bad.append(f"{self.name}: github link outside the repository and the listed repos {v}")
+                if asset: self.out.append(f"{self.name}: asset from another host {v}")
+                if u.netloc.lower() in ("github.com","www.github.com") and not allowed(u,self.repos):
+                    self.out.append(f"{self.name}: github link outside the repository and the listed repos {v}")
             elif u.path:
                 t=os.path.normpath(os.path.join(S,u.path))
                 if not t.startswith(S+os.sep) or not os.path.isfile(t):
-                    bad.append(f"{self.name}: {k} {v} does not resolve to a file under site/")
+                    self.out.append(f"{self.name}: {k} {v} does not resolve to a file under site/")
+def scan(name,html,listed=()):
+    out=[]; Page(name,[repo]+extra+list(listed),out).feed(html); return out
+bad=[]
+fixture=('<a href="https://github.com/o/listed/pulls"></a><a href="https://github.com/o/listed-two"></a><a href="https://github.com/x/unrelated"></a>'
+    '<a href="https://github.com/o/listed?tab=readme"></a><a href="https://github.com/o/listed#readme"></a><a href="https://GitHub.com/o/listed/issues"></a><a href="https://www.github.com/o/listed"></a><a href="https://GitHub.com/x/case"></a><a href="https://www.github.com/x/www"></a>'
+    '<script></script><img src="https://cdn.example/a.png"><link rel="stylesheet" href="https://cdn.example/a.css"><a href="missing.html"></a><a href="../README.md"></a><a href="index.html"></a>')
+got=scan("fixture",fixture,["https://github.com/o/listed"])
+if got!=["fixture: github link outside the repository and the listed repos https://github.com/o/listed-two","fixture: github link outside the repository and the listed repos https://github.com/x/unrelated",
+    "fixture: github link outside the repository and the listed repos https://GitHub.com/x/case","fixture: github link outside the repository and the listed repos https://www.github.com/x/www",
+    "fixture: <script> tag","fixture: asset from another host https://cdn.example/a.png","fixture: asset from another host https://cdn.example/a.css","fixture: href missing.html does not resolve to a file under site/","fixture: href ../README.md does not resolve to a file under site/"]: bad.append(f"self-check: the parser reported {got or 'no findings'}")
 pages=sorted(glob.glob(os.path.join(S,"*.html")))
 if not pages: bad.append("no site/*.html pages")
 for f in pages:
-    Page(os.path.basename(f)).feed(open(f).read())
+    bad+=scan(os.path.basename(f),open(f).read())
 idx=open(os.path.join(S,"index.html")).read() if os.path.isfile(os.path.join(S,"index.html")) else ""
 for h in sorted(glob.glob(os.path.join(ROOT,"plugins/toolkit/hooks/*.sh"))):
     if os.path.basename(h) not in idx: bad.append(f"index.html does not name hook {os.path.basename(h)}")
