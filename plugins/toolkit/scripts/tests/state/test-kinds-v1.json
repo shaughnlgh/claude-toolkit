@@ -1,0 +1,4 @@
+{
+  "test-versioned": {"writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": false, "version": 1,
+                     "forms": {"1": {"note": {"type": "text"}}}}
+}

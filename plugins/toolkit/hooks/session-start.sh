@@ -21,6 +21,7 @@ fi
 . "$(dirname "${BASH_SOURCE[0]}")/lib/session-scratchpad.sh" 2>/dev/null || SCRATCHPAD_LIB_MISSING=1
 . "$(dirname "${BASH_SOURCE[0]}")/lib/component-names.sh" 2>/dev/null || NAMES_LIB_MISSING=1
 . "$(dirname "${BASH_SOURCE[0]}")/lib/vault-config.sh" 2>/dev/null || VAULT_LIB_MISSING=1
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plugin-root-line.sh" 2>/dev/null || PRL_LIB_MISSING=1
 VERBOSE="${TOOLKIT_SESSION_VERBOSE:-0}"
 CTX=""
 add() { [ -n "$CTX" ] && CTX="${CTX}
@@ -49,6 +50,11 @@ fi
 
 # Write-time rules + doctrine pointer, live from the plugin (always current; no local
 # copies). Frontend rules stay on-demand via the frontend-designer agent.
+if [ -n "${PRL_LIB_MISSING:-}" ]; then
+  [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && add "toolkit session-start: hooks/lib/plugin-root-line.sh not found, so no plugin root line was injected and a skill pointer line falls through to the installed root."
+else
+  PRL=$(plugin_root_line 2>/dev/null) && add "$PRL"
+fi
 RULES_MISSING_PATH=""
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -d "${CLAUDE_PLUGIN_ROOT}/rules" ]; then
   # Body of $1: CRLF-normalized; frontmatter exists only when line 1 is exactly "---",

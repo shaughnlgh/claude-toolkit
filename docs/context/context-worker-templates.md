@@ -25,6 +25,7 @@ source_refs:
 - One `Flows granted:` line names at most one flow.
 - Only `worker-ship.md` writes `up to the ceiling {{ceiling}}` on its `Flows granted:` line. `merge-guard.sh` denies a merge when that line reads no `up to the ceiling merge`, so a build or execute worker on a ceiling `merge` note cannot merge.
 - `worker-spawn.sh` exits 2 on any `{{...}}` placeholder left after the fill, so a template uses only the placeholders the script fills.
+- One `State file:` line tells the worker never to record a person kind in the state file, because only the lead records one, on the user's own typed words. The line names no `state.py` subcommand, so a template is not a call site of the state command.
 
 ## Checks that pin it
 

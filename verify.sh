@@ -273,17 +273,25 @@ ipj="$(cd "$P" && grep -rn 'installed_plugins.json' skills agents commands 2>/de
 [ -z "$ipj" ] && ok "only setup's CLAUDE.md blocks and the plugin manifest fallback in skills and agents read the toolkit root from installed_plugins.json, and any other line that names it lists every plugin's root" || no "toolkit root read from installed_plugins.json outside setup's blocks and the plugin manifest fallback, or a keyed read beside the every-plugin list, in: $ipj"
 # The installed-root expression is extracted from setup.md's CLAUDE.md block, never hardcoded here.
 ir_jq="$(grep -m1 -oE "jq -r '[^']+' ~/.claude/plugins/installed_plugins.json" "$P/commands/setup.md")"
+# A skill that names <plugin-root> holds one pointer line: the base-directory root, then the injected root line's prefix from plugin-root-line.sh, then the installed root.
+pr_prefix="$(sed -nE "s/^PLUGIN_ROOT_PREFIX='([^']+)'$/\1/p" "$P/hooks/lib/plugin-root-line.sh")"
+pr_clause="$(. "$P/hooks/lib/plugin-root-line.sh" && printf '%s' "$PLUGIN_ROOT_POINTER_CLAUSE")"
 pr_n=0; pr_bad=""
 for f in "$P"/skills/*/SKILL.md; do
-  while IFS= read -r l; do
-    pr_n=$((pr_n+1))
-    if [[ "$l" != *'This root takes precedence over a CLAUDE.md line that resolves the installed root.'* ]] || [[ "$l" != *'`../../.claude-plugin/plugin.json` does not exist'* ]] || [ -z "$ir_jq" ] || [[ "$l" != *"$ir_jq"* ]]; then pr_bad="${pr_bad} $(basename "$(dirname "$f")")"; fi
-  done < <(grep -E '(plugin root|`<plugin-root>`) is `\.\./\.\.` from this skill' "$f")
+  grep -qF '<plugin-root>' "$f" || continue
+  pr_n=$((pr_n+1))
+  pl="$(grep -F -e "${pr_clause:-<no clause>}" -e "${pr_prefix:-<no prefix>}" "$f")"
+  pr_r="${pl#*"$pr_clause"}"; pr_r2="${pr_r#*"$pr_prefix"}"
+  if [ -z "$pr_prefix" ] || [ -z "$pr_clause" ] || [ -z "$ir_jq" ] || [ "$(printf '%s\n' "$pl" | grep -c .)" -ne 1 ] || [ "$pr_r" = "$pl" ] || [ "$pr_r2" = "$pr_r" ] || [[ "$pr_r2" != *"$ir_jq"* ]]; then pr_bad="${pr_bad} $(basename "$(dirname "$f")")"; fi
 done
-if [ "$pr_n" -gt 0 ] && [ -z "$pr_bad" ]; then ok "each of the ${pr_n} skill plugin-root sentences states its precedence and falls back to the installed root when ../.. holds no plugin manifest"; else no "skill plugin-root sentence without the precedence sentence or the plugin manifest fallback (${pr_n} found) ->${pr_bad}"; fi
-# A /toolkit:override copy reaches plugin files only through <plugin-root>, so ../ survives only in the plugin-root sentence.
-bare_rel="$(cd "$P" && grep -nE '(^|[^.])\.\./' skills/*/SKILL.md | sed -e 's/`\.\.\/\.\.` from this skill//g' -e 's/`\.\.\/\.\.\/\.claude-plugin\/plugin\.json` does not exist//g' | grep -E '(^|[^.])\.\./' | cut -d: -f1,2 | tr '\n' ' ')"
-[ -z "$bare_rel" ] && ok "no skill line outside its plugin-root sentence reaches a plugin file by a bare ../.. or ../<name>/ path" || no "skill line reaches a plugin file by a bare ../.. or ../<name>/ path instead of <plugin-root>: $bare_rel"
+if [ "$pr_n" -gt 0 ] && [ -z "$pr_bad" ]; then ok "each of the ${pr_n} skills that name <plugin-root> holds one pointer line with the ../.. manifest clause, the injected root line prefix and the installed root, in that order"; else no "skill that names <plugin-root> without exactly one ordered pointer line (${pr_n} found) ->${pr_bad}"; fi
+mf_bad=""; for d in "$P"/skills/*/; do [ -f "$d../../.claude-plugin/plugin.json" ] || mf_bad="${mf_bad} $(basename "$d")"; done
+[ -z "$mf_bad" ] && ok "../../.claude-plugin/plugin.json exists beside every shipped skill" || no "../../.claude-plugin/plugin.json missing beside skill:$mf_bad"
+prec="$(grep -rlF 'takes precedence over a CLAUDE.md line that resolves the installed root' "$P")"; prec_rc=$?
+[ "$prec_rc" -eq 1 ] && ok "no plugin file carries the old plugin-root precedence sentence" || no "plugin file still carries the old plugin-root precedence sentence, or grep could not read the tree (exit $prec_rc): $(printf '%s' "$prec" | sed "s|^$P/||" | tr '\n' ' ')"
+# A /toolkit:override copy reaches plugin files only through <plugin-root>, so ../ survives only in the pointer line.
+bare_rel="$(cd "$P" && grep -nE '(^|[^.])\.\./' skills/*/SKILL.md | while IFS= read -r l; do printf '%s\n' "${l//"$pr_clause"/}"; done | grep -E '(^|[^.])\.\./' | cut -d: -f1,2 | tr '\n' ' ')"
+[ -z "$bare_rel" ] && ok "no skill line outside its pointer line reaches a plugin file by a bare ../.. or ../<name>/ path" || no "skill line reaches a plugin file by a bare ../.. or ../<name>/ path instead of <plugin-root>: $bare_rel"
 repo_ptr="$(grep -rnF -e 'docs/scripts.md' -e 'ADR 0001' -e "in the repo's \`docs/decisions/\`" -e 'cannot share a name in the plugin registry' "$P/skills" "$P/doctrine" | cut -d: -f1,2 | sed "s|^$P/||" | tr '\n' ' ')"; repo_ptr_rc=$?
 [ "$repo_ptr_rc" -eq 1 ] && ok "no skill or doctrine file points at docs/scripts.md, ADR 0001 or the repo's docs/decisions/, which only the toolkit repo holds, or carries the plugin registry naming rationale" || no "skill or doctrine file points at a repo-only doc or carries the plugin registry naming rationale, or grep could not read the tree (exit $repo_ptr_rc): $repo_ptr"
 fd_blk="$(sed -n '/^```bash$/,/^```$/p' "$P/agents/frontend-designer.md")"
@@ -647,7 +655,7 @@ else
   # exit code is part of the pass condition and the RESULT line is picked by prefix,
   # not by trailing position: a merged stderr line must not masquerade as the verdict.
   out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
-  if [ "$hrc" -eq 0 ] && suite_pass "$out" 377; then
+  if [ "$hrc" -eq 0 ] && suite_pass "$out" 389; then
     ok "hook fixture suite"
   else
     no "hook fixture suite (exit $hrc, got: ${out:0:60})"
@@ -903,6 +911,164 @@ fi
 echo "== post_mr_comments GITLAB_TOKEN guard =="
 out="$(bash "$P/scripts/tests/post-mr-comments/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "post-mr-comments token-guard suite" "$out" 5
+
+echo "== state file =="
+# The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
+out="$(bash "$P/scripts/tests/state/run-tests.sh" 2>/dev/null | tail -1)"
+suite_ok "state behavior suite" "$out" 173
+ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
+st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
+[ -n "$ws_types" ] && [ "$ws_types" = "$st_types" ] && ok "state.py's worker name type takes the worker types worker-spawn.sh takes" || no "state.py WORKER_RE types [$st_types] differ from worker-spawn.sh --type [$ws_types]"
+
+echo "== script status lines and call sites =="
+# outcome_sites_bad: scripts dir, frozen legacy names (space-separated), scanned files. Prints one line per problem and nothing when the call sites hold.
+# Each top-level script is marked "# toolkit-outcomes" or named on the frozen legacy list. Each marked script lists its codes on --outcomes as "<subcommand> <CODE> <exit>" lines, or "- <CODE> <exit>" lines when it has no subcommands.
+# A scanned file that calls "<script> <subcommand>", or names a no-subcommand script, holds each code of that call but USAGE and ENV as a backticked code on exactly one line.
+outcome_sites_bad() {
+  python3 -I - "$@" <<'PY'
+import ast, os, re, subprocess, sys
+sd, legacy, files = sys.argv[1], sys.argv[2].split(), sys.argv[3:]
+FUTURE_EXEMPT = {"merge-conflict-overview.py", "plan-index.py", "run-checkpoint.py", "slice-capture.py", "validate-brief.py", "validate-plan.py"}
+bad = []
+if len(legacy) > 18:
+    bad.append("legacy_scripts holds %d names, more than the frozen 18" % len(legacy))
+if len(FUTURE_EXEMPT) != 6:
+    bad.append("the future-import exempt list holds %d names, not the frozen 6" % len(FUTURE_EXEMPT))
+if not files:
+    bad.append("no scanned files")
+def read(p):
+    with open(p, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+marked = []
+for n in sorted(os.listdir(sd)):
+    p = os.path.join(sd, n)
+    if not os.path.isfile(p) or n.endswith(".template"):
+        continue
+    if re.search(r"^# toolkit-outcomes$", read(p), re.M):
+        marked.append(n)
+    elif n not in legacy:
+        bad.append("%s: no # toolkit-outcomes marker and not on the frozen legacy list" % n)
+if not marked:
+    bad.append("no marked script found")
+table = {}
+for n in marked:
+    cmd = ["python3", "-I"] if n.endswith(".py") else ["bash"]
+    try:
+        out = subprocess.run(cmd + [os.path.join(sd, n), "--outcomes"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        out = ""
+    lines = [l for l in out.splitlines() if l.strip()]
+    if not lines:
+        bad.append("%s: --outcomes printed no list" % n)
+        continue
+    subs, bare, odd = {}, [], [l for l in lines if not re.fullmatch(r"([a-z][a-z0-9-]*|-) [A-Z][A-Z0-9_]* [0-9]+", l)]
+    if odd:
+        bad.append("%s: --outcomes line in neither form: %s" % (n, odd[0][:60]))
+        continue
+    for l in lines:
+        s, c, _ = l.split(" ")
+        if s == "-":
+            bare.append(c)
+        else:
+            subs.setdefault(s, []).append(c)
+    if subs and bare:
+        bad.append("%s: --outcomes mixes subcommand lines and - lines" % n)
+        continue
+    table[n] = subs or {None: bare}
+for f in files:
+    text = read(f)
+    need = set()
+    for n, subs in table.items():
+        for s, codes in subs.items():
+            word = re.escape(n) + ("" if s is None else " " + re.escape(s))
+            if re.search(r"(?<![A-Za-z0-9_.-])" + word + r"(?![A-Za-z0-9_-])", text):
+                need.update(c for c in codes if c not in ("USAGE", "ENV"))
+    for c in sorted(need):
+        k = sum(1 for l in text.split("\n") if "`%s`" % c in l)
+        if k != 1:
+            bad.append("%s: `%s` on %d lines, wanted 1" % (f, c, k))
+    for m in re.finditer(r"(?:<plugin-root>|\$\{CLAUDE_PLUGIN_ROOT\}|plugins/toolkit)/scripts/([A-Za-z0-9_.-]+)", text):
+        name = m.group(1).rstrip(".")
+        if not os.path.exists(os.path.join(sd, name)):
+            bad.append("%s: names scripts/%s, which does not exist" % (f, name))
+for d, ds, fs in os.walk(sd):
+    ds[:] = [x for x in ds if x not in ("__pycache__", "node_modules")]
+    for x in sorted(fs):
+        rel = os.path.relpath(os.path.join(d, x), sd)
+        if not x.endswith(".py") or rel in FUTURE_EXEMPT:
+            continue
+        try:
+            body = ast.parse(read(os.path.join(d, x))).body
+        except SyntaxError:
+            body = []
+        if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+            body = body[1:]
+        if not (body and isinstance(body[0], ast.ImportFrom) and body[0].module == "__future__" and any(a.name == "annotations" for a in body[0].names)):
+            bad.append("%s: first statement is not from __future__ import annotations" % rel)
+print("\n".join(bad))
+PY
+}
+legacy_scripts=(git-ro.sh merge-conflict-overview.py override.sh plan-index.py resolve-models.sh run-checkpoint.py seat-check.sh seat-queue.sh slice-capture.py topic-recall.py validate-brief.py validate-plan.py vault-fs.sh vault-index.py watch-mr.sh worker-remove.sh worker-spawn.sh worker-watch.sh)
+os_dir="$(mktemp -d)"
+# os_build: --outcomes text, scanned file text. Builds a scripts dir that holds one marked script, fx.sh, which prints that text.
+os_build() {
+  rm -rf "$os_dir/scripts"; mkdir "$os_dir/scripts"
+  printf '%s\n' "$1" > "$os_dir/out.txt"; printf '%s\n' "$2" > "$os_dir/doc.md"
+  printf '#!/bin/bash\n# toolkit-outcomes\ncat "$(dirname "$0")/../out.txt"\n' > "$os_dir/scripts/fx.sh"
+}
+os_run() { outcome_sites_bad "$os_dir/scripts" "${1:-}" "$os_dir/doc.md"; }
+OS_OUT=$'run DONE 0\nrun BAD 10\nrun USAGE 2\nrun ENV 3'
+OS_DOC=$'Run `bash <plugin-root>/scripts/fx.sh run`.\n- `DONE`: go on.\n- `BAD`: stop.'
+os_self=0
+# os_want: name, output, expected substring (empty means the check must print nothing).
+os_want() {
+  if { [ -z "$3" ] && [ -z "$2" ]; } || { [ -n "$3" ] && [[ "$2" == *"$3"* ]]; }; then ok "$1"; else no "$1 (got: ${2:0:80})"; os_self=1; fi
+}
+os_build "$OS_OUT" "$OS_DOC"; os_want "the call-site check passes a call site that holds each code once" "$(os_run)" ""
+os_build "$OS_OUT" $'Run `fx.sh run`.\n- `DONE`: go on.'; os_want "the call-site check fails a call site that lacks a code" "$(os_run)" '`BAD` on 0 lines'
+os_build "$OS_OUT" "$OS_DOC"$'\n- `BAD` again.'; os_want "the call-site check fails a code on two lines" "$(os_run)" '`BAD` on 2 lines'
+os_build "$OS_OUT" $'Run `python3 -I state.py check-env` first.\n- `ENV_OK`: go on.'; cp "$P/scripts/state.py" "$os_dir/scripts/"
+os_want "the call-site check holds a prefix-less state.py check-env call to its codes" "$(os_run)" '`ENV_OLD` on 0 lines'
+os_build "$OS_OUT" 'Run `fx.sh <subcommand>`, or `fx.sh --outcomes` for the list.'; os_want "the call-site check does not hold a placeholder or flag call to any code" "$(os_run)" ""
+os_build "$OS_OUT" "$OS_DOC"; printf '#!/bin/bash\n' > "$os_dir/scripts/fx.sh"; os_want "the call-site check fails an empty marker set" "$(os_run fx.sh)" "no marked script found"
+os_build "" "$OS_DOC"; os_want "the call-site check fails a marked script with an empty list" "$(os_run)" "printed no list"
+os_build "$OS_OUT" "$OS_DOC"; printf '#!/bin/bash\n' > "$os_dir/scripts/new.sh"; os_want "the call-site check fails an unmarked script that is not on the frozen list" "$(os_run)" "new.sh: no # toolkit-outcomes marker"
+os_build $'- DONE 0\n- BAD 10\n- USAGE 2' $'Run `fx.sh`.\n- `DONE`: go on.'; os_want "the call-site check fails a no-subcommand script whose call site lacks a code" "$(os_run)" '`BAD` on 0 lines'
+os_build $'run DONE 0\nrun done 1' "$OS_DOC"; os_want "the call-site check fails an --outcomes line in neither form" "$(os_run)" "line in neither form"
+os_build $'run DONE 0\n- BAD 10' "$OS_DOC"; os_want "the call-site check fails an --outcomes list that mixes both forms" "$(os_run)" "mixes"
+os_build "$OS_OUT" "$OS_DOC"; os_want "the call-site check fails a legacy list of 19 names" "$(os_run "${legacy_scripts[*]} extra.sh")" "more than the frozen 18"
+os_build "$OS_OUT" "$OS_DOC"$'\nThen run `bash <plugin-root>/scripts/fx-typo.sh`.'; os_want "the call-site check fails a misspelt script path" "$(os_run)" "scripts/fx-typo.sh, which does not exist"
+os_ns="Run \`state.py put --plan p\`."$'\n'"$(python3 -I "$P/scripts/state.py" --outcomes put | awk '$2 != "NEEDS_SETUP" && $2 != "USAGE" && $2 != "ENV" { print "- `" $2 "`: act." }')"
+os_build "$OS_OUT" "$os_ns"; cp "$P/scripts/state.py" "$os_dir/scripts/"; os_want "the call-site check fails a writing state.py call with no NEEDS_SETUP line" "$(os_run)" '`NEEDS_SETUP` on 0 lines'
+os_build "$OS_OUT" "$OS_DOC"; mkdir -p "$os_dir/scripts/tests/x"; printf 'import os\n' > "$os_dir/scripts/tests/x/helper.py"; os_want "the call-site check fails a Python test helper without the future import" "$(os_run)" "tests/x/helper.py: first statement"
+rm -rf "$os_dir"
+if [ "$os_self" != "0" ]; then
+  echo "FATAL: the call-site check does NOT fail closed" >&2
+  exit 2
+fi
+os_files=(); for f in "$P"/skills/*/SKILL.md "$P"/doctrine/*.md "$P"/templates/*.md "$P"/commands/*.md; do [ -f "$f" ] && os_files+=("$f"); done
+os_bad="$(outcome_sites_bad "$P/scripts" "${legacy_scripts[*]}" ${os_files[@]+"${os_files[@]}"})"
+[ -z "$os_bad" ] && ok "every script is marked or on the frozen legacy list, every marked script lists its outcomes, every call site holds each code once, every named script exists, and every new Python file starts with the future import" || no "script status line or call-site problem -> $(printf '%s' "$os_bad" | tr '\n' ';' | sed "s|$P/||g")"
+
+echo "== merge permission is never read as a grant =="
+# Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/lib/merge-grant.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
+# TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them. hooks/lib/session-scratchpad.sh is not under it for the same reason.
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/merge-guard.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/merge-guard.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
+# Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind.
+mg_libs=(); while IFS= read -r l; do mg_libs+=("$P/hooks/$l"); done < <(grep -oE 'lib/[a-z-]+[.]sh' "$P/hooks/merge-guard.sh" | sort -u)
+if [ "${#mg_libs[@]}" -eq 0 ]; then
+  no "the kind-name ban found no lib that hooks/merge-guard.sh sources"
+else
+  mg_hits="$(grep -nF 'merge-permission-recorded' "$P/hooks/merge-guard.sh" "${mg_libs[@]}")"; mg_rc=$?
+  [ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh and the ${#mg_libs[@]} libs it sources never name merge-permission-recorded" || no "hooks/merge-guard.sh or a lib it sources names merge-permission-recorded, or grep could not read them (exit $mg_rc): $mg_hits"
+fi
+# Permanent: the state file's test seams stay out of every shipped file but state.py and the tests.
+seam="$(grep -rlE --exclude-dir=__pycache__ 'TOOLKIT_STATE_TEST_KINDS|TOOLKIT_STATE_TEST_STAMP' "$P")"; seam_rc=$?
+seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(state[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
+seam="${seam# }"; [ -z "$seam" ] && ok "only state.py and the tests name TOOLKIT_STATE_TEST_KINDS or TOOLKIT_STATE_TEST_STAMP" || no "a shipped file names a state file test seam: $seam"
 
 echo "== Design detector (vendored, Apache-2.0) =="
 DD="$P/scripts/design-detector"
@@ -1229,4 +1395,4 @@ echo "RESULT: $pass passed, $skip skipped, $fail failed"
 # Floor, not just zero-failures: silently deleting real checks must not read green.
 # Floor on pass+skip, not pass alone: an environment-dependent skip (no claude CLI,
 # no node, no local plugin install) must not read as a vanished check.
-[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 249 ]
+[ "$fail" -eq 0 ] && [ "$((pass+skip))" -ge 272 ]

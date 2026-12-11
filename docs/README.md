@@ -59,18 +59,24 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md): Merge grant comes from the lead's spawn call.
 - [`0029`](decisions/0029-post-merge-runs-gate-the-release.md): Post-merge runs gate the release.
 - [`0030`](decisions/0030-one-job-per-worker.md): One job per worker. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md).
+- [`0031`](decisions/0031-run-state-in-one-local-state-file.md): Run state in one local state file.
+- [`0032`](decisions/0032-one-release-and-no-reader-for-old-run-state.md): One release and no reader for old run state.
+- [`0033`](decisions/0033-run-facts-append-only-with-checked-kinds.md): Run facts append-only with checked kinds.
 
 ## Context notes
 
 - [`context-execute-flow-adjudication.md`](context/context-execute-flow-adjudication.md): Execute flow adjudication.
 - [`context-git-tree-state-capture.md`](context/context-git-tree-state-capture.md): Git tree state capture.
 - [`context-github-issue-commands.md`](context/context-github-issue-commands.md): GitHub issue commands.
+- [`context-hooks-test-suite.md`](context/context-hooks-test-suite.md): Hooks test suite.
 - [`context-macos-script-portability.md`](context/context-macos-script-portability.md): macOS script portability.
 - [`context-model-routing.md`](context/context-model-routing.md): Model routing.
 - [`context-plan-note-section-checks.md`](context/context-plan-note-section-checks.md): Plan note section checks.
 - [`context-plugin-packaging.md`](context/context-plugin-packaging.md): Plugin packaging.
 - [`context-review-scoring.md`](context/context-review-scoring.md): Review scoring.
+- [`context-script-status-lines.md`](context/context-script-status-lines.md): Script status lines.
 - [`context-ship-flow-constraints.md`](context/context-ship-flow-constraints.md): Ship flow constraints.
+- [`context-state-file.md`](context/context-state-file.md): State file.
 - [`context-watch-mr.md`](context/context-watch-mr.md): Watch MR script.
 - [`context-worker-session-entries.md`](context/context-worker-session-entries.md): Worker session entries.
 - [`context-worker-templates.md`](context/context-worker-templates.md): Worker templates.

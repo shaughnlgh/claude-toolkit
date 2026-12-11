@@ -112,3 +112,5 @@ Required by the planning workflow's scripts (vault config resolution, the plan v
 brew install python3
 ```
 
+The state file needs Python 3.9 or later linked against SQLite 3.35.0 or later. The SQLite floor exists because a layout down step must be able to drop a column, and `ALTER TABLE ... DROP COLUMN` arrived in SQLite 3.35.0. The floor leaves out a Python linked against an SQLite older than March 2021. `/toolkit:setup` check 5 proves both floors with `state.py check-env`. When SQLite is below the floor, install a Python linked against a newer SQLite. The Claude config dir, which holds the state file, must sit on a local disk, because SQLite's WAL mode needs one host and a local disk, so keep it out of a synced or network folder.
+

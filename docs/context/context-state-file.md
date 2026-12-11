@@ -1,0 +1,192 @@
+---
+title: State file
+summary: Where the toolkit's one local state file lives, its append-only fact layout and checked kinds list, who writes it, how concurrent writers, backups, upgrades, downgrades and prune work, the minimum Python and SQLite versions, and the rule that a recorded fact is never a permission source.
+type: context
+status: active
+owner: Shaughn
+last_reviewed: 2026-12-11
+source_refs:
+  - plugins/toolkit/scripts/state.py
+  - plugins/toolkit/scripts/tests/state/run-tests.sh
+  - plugins/toolkit/scripts/tests/state/test-kinds.json
+  - plugins/toolkit/commands/setup.md
+---
+<!-- managed-by: toolkit -->
+
+# State file
+
+The state file holds the run facts of the toolkit's flows: one SQLite file per machine that only scripts and hooks write, through `scripts/state.py`. Notes keep the prose. The usage, the outcome codes and the guardrails of `state.py` are in [scripts.md](../scripts.md), and the status-line pattern it follows is in [context-script-status-lines.md](context-script-status-lines.md).
+
+## Boundary
+
+The state file is a log with lookups and never a scheduler. No script reads it to decide on its own what runs next without a caller asking, and nothing polls it. It records only what Claude Code cannot tell a script, so session liveness comes from the agents list. The end state is a fixed runner that drives the steps and calls the model only for judgement, with the state file as its journal.
+
+## Location
+
+The file is `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. One file serves every session and every repo on the machine. The folder is created with mode 0700 and the file with mode 0600, on the first write. A read, `where` and `check-env` create nothing.
+
+The file sits outside any synced folder. WAL mode needs every writer on one host and on a local disk, and a sync service copies the file and its `-wal` and `-shm` files on its own schedule, not as one consistent set. `state.py` refuses a state folder inside the vault with `REFUSED_LOCATION` on every subcommand that touches the file, `where` included, so setup check 5 reports such a folder as not ready. It checks the vault only, so a Claude config dir that itself sits in a synced or network folder passes the check, and the config dir must be on a local disk.
+
+`TOOLKIT_STATE_DIR` overrides the folder for tests only.
+
+## Layout
+
+- `facts` holds one row per fact: `id`, `at`, `plan`, `repo`, `run`, `kind`, `kind_version`, `key`, `value`, `writer`, `session`, `withdrawn` and `txn`. `key` is a compact JSON array of the kind's key field values in order, `value` is JSON text, and `txn` is one id shared by every row one call wrote.
+- Two triggers, `facts_no_update` and `facts_no_delete`, refuse every update and delete. A withdrawn fact is a new row with `withdrawn` set to 1 and a reason, never a change to the old row.
+- The `latest` view keeps the newest row for each plan, repo, kind and key, and drops a key whose newest row is a withdraw. A reader asks for the latest value by default, or for every row with `--history`.
+- `meta` holds one `created_by_schema` row, the layout version that created the file.
+- Indexes cover plan with kind, key and repo, session, and run.
+- `PRAGMA user_version` holds the file's layout version.
+
+The value is checked in Python against the kind's fields, with no dependency on SQLite's JSON functions.
+
+## Kinds
+
+The `KINDS` list in `state.py` is the one checked list of fact kinds. Each kind names:
+
+- Its writers: `script`, `hook` or `person`.
+- Its plan scope: `required` or `empty`. A required plan is a plan slug, and `--plan -` stands for no plan on a kind whose plan scope is empty.
+- Its repo scope: `required`, `optional` or `empty`. An optional repo scope takes an empty repo on a one-repo note and the repo's path on a several-repos note.
+- Its key fields, in order. The key fields are fields of the value too, and the latest view keeps one row per value of them.
+- Its version and the field form of every version it still accepts.
+
+A value with an unknown field, a missing field, a wrong type, or a plan or repo outside the kind's scope prints `REFUSED_VALUE` with the kind's expected form. No kind field is a yes or no answer. A later task adds its kinds to this list with its own suite cases and no layout change. `state.py kinds` lists them.
+
+| Kind | Writers | Plan | Repo | Key fields | Value fields |
+|---|---|---|---|---|---|
+| `reviewed-by-user` | person | required | optional | none | `shas`: sha40 list |
+| `validation-step-accepted` | person | required | empty | `step` | `step`: text, `reason`: text |
+| `execute-cap-raised` | person | required | empty | none | `reason`: text |
+| `resume-from-journal` | person | required | empty | `run_id` | `run_id`: token, `from_stage`: token, optional |
+| `merge-permission-recorded` | script | required | empty | `worker` | `worker`: worker name, `ceiling`: text |
+| `plan-closed` | script | required | empty | none | the empty object |
+
+Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id.
+
+## Value types and timestamps
+
+- `token`: letters, digits, dot, dash, underscore and colon, with no spaces.
+- `text`: a non-empty string on one line.
+- `timestamp`: the one UTC form `YYYY-MM-DDTHH:MM:SSZ`. `state.py` writes and parses it with the same `strptime` pattern, because Python 3.9's `datetime.fromisoformat` rejects a trailing `Z`. The `at` column uses the same form.
+- sha40 list: a JSON array of at least one string of 40 hexadecimal characters.
+- worker name: `worker-<type>-<key>`, the name `worker-spawn.sh` gives.
+
+A field marked optional may be left out. No field takes `null` except a timed kind's `ended_at`. A time inside a file name, in a backup or a set-aside name, uses the colon-free form `YYYYMMDDTHHMMSSZ`, because some file systems and sync services refuse a colon in a file name.
+
+## Timed kinds
+
+A kind marked `timed` records a step or a run. Its value always carries `run_id` (token), `started_at` (timestamp) and `ended_at` (timestamp, or `null` while the step runs) on top of its own fields, and `ended_at` is never before `started_at`. `put` copies `run_id` into the `run` column and puts it first in the key, so a second run's step never replaces the first run's in the latest view. `withdraw` of a timed kind takes the run id as its first `--key`. `get --run <id> --history` returns every fact of that run except the rows of a key up to that key's newest withdraw, so a step withdrawn and written again keeps its new row, ordered by `started_at`, with each fact's duration in seconds, so a later report of where a run's time went is a read with no transcript.
+
+## Kind versions
+
+Each kind carries its own version number, and each fact stores the version it was written with in `kind_version`. `put` always writes and checks the current version. A reader states the versions it handles with `--accept`, and the default is the current version only. A fact outside the accepted versions, of a version above what this copy knows, or of a kind this copy does not know is left out of the records and counted in the status line, as in `READ 3 skipped-version 1`, so a caller never gets a form it did not ask for. `withdraw` of a fact stored at a newer kind version prints `REFUSED_KIND`.
+
+A new version of a kind is a change to its entry in the list plus a suite case, never a layout migration. The kind keeps the older forms until no reader accepts them, and the change that bumps a kind updates its readers.
+
+## Writers
+
+`--writer script` or `--writer hook` declares a script or hook writer. It is a declaration, not proof of who called, so the kinds list stops a typo or a wrong kind, not a caller that lies, and no kind grants anything.
+
+A person kind records something the user said. The lead records one only on the user's own typed words in the lead's session, with `--by-user`, which sets the writer to `person` and stamps `CLAUDE_CODE_SESSION_ID` as the session. A worker never records a person kind. The worker templates state that rule as text, so until the worker list lives in the state file the rule is as strong as the template text, and the stamped session id makes a record traceable.
+
+## Permission sources
+
+A recorded permission or a person kind is never a permission source. No script reads `merge-permission-recorded` as a grant, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
+
+## Concurrent writers
+
+Every writer opens the file in WAL mode with a busy timeout, 10,000 ms by default or `--busy-ms`, and writes inside `BEGIN IMMEDIATE`. Facts that belong together go in one call, with `put --stdin`, and land in one transaction. A writer that waits past the bound prints `BUSY` and writes nothing, and its caller acts on the code, so no fact is dropped without one. `withdraw` checks for the latest fact inside the transaction that writes the withdrawn row, so of two withdraws of one key at once, one writes and the other prints `REFUSED_VALUE`. On a file at an older layout, `withdraw` also checks for the latest fact before the automatic upgrade, so a refused withdraw leaves the file at its layout and writes no snapshot.
+
+Concurrent first writes on a new file are safe. Each writer creates the folder and opens the file with create but not exclusive, so concurrent creators share one empty file. The switch of a new file to WAL mode can fail at once with `database is locked`, because SQLite skips its busy wait when waiting could deadlock. `state.py` retries that switch every 50 ms until the busy bound runs out, then prints `BUSY`. WAL mode stays recorded in the file header, so the race happens once per file. The layout steps then run inside `BEGIN IMMEDIATE`, which reads the layout version again, so only the first writer applies them and `meta` gets one `created_by_schema` row. The suite proves this with 20 writers started at once against an empty folder, which must all print `WROTE`.
+
+## Backup
+
+There is no automatic backup apart from the pre-upgrade snapshot. `state.py backup --to <folder>` writes a consistent copy through the SQLite online backup API, never a raw file copy, as `state-<stamp>.db` with the colon-free stamp. The copy is switched to a rollback journal, so it is one file with no `-wal` or `-shm` beside it and can sit in a synced folder. The backup refuses a target inside the state folder, which is where the live file and its `-wal` and `-shm` files always sit, a target that is not a folder, and a file name that exists.
+
+## Upgrades
+
+A file whose layout is behind this copy is upgraded on the first write after a plugin update, or by `state.py upgrade`, with no step for the user. Before the first layout step, on a file above layout 0, `state.py` writes a snapshot of the file beside it as `state-before-v<N>.db`, where `N` is the layout it upgrades to. The snapshot is written to a temporary name and then linked to its kept name, and an existing snapshot is never replaced. So after a downgrade and a re-upgrade, the snapshot still shows the file before the first upgrade. Snapshots stay in the state folder until the user deletes them.
+
+When a layout step or the snapshot fails, the transaction rolls back and the file stays as it was, at its old layout, so nothing is broken and nothing is lost. `state.py` prints `NEEDS_SETUP` with the failing step and its error, every call site tells the user to run `/toolkit:setup`, and the next write tries the upgrade again. Setup changes nothing without asking. Its check reports the path, the layout version and `upgrade pending`, and runs `upgrade` in the foreground only on the user's yes. When that run fails again, setup names two ways out and takes neither by itself:
+
+1. Recommended: go back to the previous plugin version, which reads and writes the unchanged file, and report the failing step.
+2. Only on a separate yes: `state.py set-aside` moves the file and its `-wal` and `-shm` files aside as `state-broken-<stamp>.db`, so the next write starts a fresh file. Setup says first that this leaves runs in flight without their recorded facts, and asks the user to stop every other session that runs a toolkit flow, because a state command still open on the file as it moves can write into the moved file or remove the fresh file's `-wal` file by name.
+
+There is no restore from the snapshot, because in this case the snapshot equals the unchanged file.
+
+A file that SQLite cannot read at all, such as a partial copy or a file a sync tool overwrote, raises SQLite's base database error. `where`, `get`, `backup`, `upgrade` and every writing subcommand then print `NEEDS_SETUP` naming the read error, and setup check 5 reports the State file row as not ready and offers only `set-aside`, on a separate yes, because neither an upgrade nor an older plugin copy can read the file. `set-aside` moves such a file too, and any other SQLite error on its lock probe prints `ENV` and moves nothing. `where` reads every page through SQLite's quick check, so it also reports a file whose header reads but whose later pages do not.
+
+## Layout versions and downgrade
+
+Each layout step in `MIGRATIONS` is a pair of up and down lists of single SQL statements, and applying step `n` sets `user_version` to `n` in the same transaction. A copy that finds a file at a newer layout reads it and refuses every write with `SCHEMA_NEWER`, naming both versions. A user who rolls back to an older plugin copy that writes an older layout runs `state.py downgrade --to <n>` from the newer copy first, which runs the down steps.
+
+A later layout step only adds tables, columns, indexes or views, and never changes or drops what an older copy reads. That additive-only rule is what lets an older copy read a newer file. A later task that adds a layout step adds a migration and its test, and every user's file upgrades itself on its next write.
+
+## Prune
+
+`state.py prune --plan <slug>` deletes every fact of one plan whose latest `plan-closed` fact stands, then vacuums the file. It is the one delete: inside one transaction it drops the delete trigger, deletes the plan's rows and creates the trigger again. Nothing prunes on its own, and the user runs it to keep the file small.
+
+## Minimum versions
+
+The floors are Python 3.9 and SQLite 3.35.0. The SQLite floor exists because a down step must be able to drop a column, and `ALTER TABLE ... DROP COLUMN` arrived in SQLite 3.35.0. It leaves out a Python linked against an SQLite older than March 2021. `state.py check-env` proves both floors and prints `ENV_OLD` naming the floor when one fails, and for SQLite it says to install a Python linked against a newer SQLite. Every other subcommand runs the same gate first. Setup check 5 runs `check-env`.
+
+`state.py` loads and reaches its gate on Python 3.8, so a user on 3.8 gets `ENV_OLD` instead of a traceback. It starts with `from __future__ import annotations` and uses no syntax or standard library call newer than 3.8 before the gate. The suite parses it at 3.8 and runs it under a Python 3.9 interpreter when one is installed.
+
+## Tests
+
+Tests and checks always set `TOOLKIT_STATE_DIR` or a temporary HOME with `CLAUDE_CONFIG_DIR` unset, so no test writes the developer's real state file. Two test seams work only when `TOOLKIT_STATE_DIR` is set:
+
+- `TOOLKIT_STATE_TEST_KINDS` names a test-only kinds file whose kinds all start with `test-`, such as `scripts/tests/state/test-kinds.json`. `test-kinds-v1.json` holds one kind at an older version and stands in for an older plugin copy.
+- `TOOLKIT_STATE_TEST_STAMP` fixes the stamp in a backup or set-aside file name.
+
+`verify.sh` keeps both names out of every shipped file except `state.py` and the tests.
+
+- A test kinds file writes each form version as a JSON string key, and `state.py` turns it into an int on load.
+- A timed test kind leaves `run_id`, `started_at` and `ended_at` out of its form, because `state.py` merges those fields under the form of every timed kind and puts `run_id` first in its key.
+- `scripts/tests/state/run-tests.sh` runs `state.py` through its `st` helper, which passes `HOME`, `TOOLKIT_STATE_DIR`, `CLAUDE_CONFIG_DIR`, both test seams and `CLAUDE_CODE_SESSION_ID` as environment variables on every call. `state.py` treats an empty value as unset, so a case clears a setting by leaving it empty.
+- `st` also records each subcommand and outcome code pair a case sees, and the last case fails when `--outcomes` does not list a pair a case observed.
+- Cases count through `expect` and `run` outside any subshell, because the `suite.sh` counters do not survive a pipeline or a command substitution.
+
+## Several repos
+
+Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo kind. `--repo` resolves to the realpath of the repo's main checkout, so a worktree and its main checkout record the same repo. No fact keys by the session's cwd or by a git common dir path. One file serves every session on the machine, so two leads on two plans, or one plan across several repos, write the same file and read their own facts by plan and repo.
+
+## Parent categories
+
+Later tasks move these categories of run facts into the state file. The test kinds in `scripts/tests/state/test-kinds.json` stand in for each one, and the suite proves the layout holds them with no layout change. Every row's `session` column holds the writing session when the writer passes one.
+
+| Category | Plan | Repo | Key fields | Session use |
+|---|---|---|---|---|
+| Worker entry | required | empty | worker, lead session | the lead's session id is a key field |
+| Note line | required | optional | line kind | session column only |
+| Session summary | required | empty | session id | the session id is the key |
+| Run option | required | empty | option | session column only |
+| Run id file | required | empty | run id | session column only |
+| Message receipt | required | empty | worker, message id | session column only |
+| Brief item | required | empty | item | session column only |
+| Seat entry | empty | required | holder | session column only |
+| Updated stamp | required | empty | none | session column only |
+| Sessions entry | required | empty | session id | the session id is the key |
+| Worker watch state | empty | empty | lead session, worker | the lead's session id is a key field |
+
+## Gotchas
+
+- `state.py` never calls `executescript`, because `executescript` commits any open transaction before it runs. Each layout step runs its statements one at a time inside the `BEGIN IMMEDIATE` that also sets `user_version`.
+- A downgrade to layout 0 leaves the `sqlite_sequence` table behind. The `AUTOINCREMENT` id of `facts` creates it, and SQLite does not allow that internal table to be dropped.
+- `EXPLAIN QUERY PLAN` shows the `NOT EXISTS` subquery of the `latest` view answered from the covering index `facts_plan_kind_key_repo`. A change to that index or to the view must keep that plan.
+- The pre-upgrade snapshot opens the live file read-only through a `file:` URI built from the percent-encoded path, so a state folder path with spaces works.
+- `state.py` checks a plan slug with `SLUG_RE` from `validate-plan.py`, loaded through `importlib` because the hyphen in the file name blocks a plain import. The load can write a `.pyc` under `scripts/__pycache__`, which git ignores.
+- `--outcomes` runs in `main()` before any SQLite or version gate and before the state location resolves, so `verify.sh` reads it on any interpreter with no `TOOLKIT_STATE_DIR`.
+- `--repo` resolves the main checkout the way `worker-spawn.sh` does: `core.worktree` from the git common dir first, so a submodule keys as its own checkout, then the parent of a common dir named `.git`, then `--show-toplevel`. The lookup is cached per path, so `put --stdin` runs git once per distinct repo. A put on a repo-required kind whose `--repo` is not inside a git checkout prints `REFUSED_VALUE`.
+- The vault location check sources `hooks/lib/vault-config.sh` and treats any exit other than 0 or 1 as `ENV`, so a plugin copy that lacks the lib fails closed instead of skipping the check.
+- A `timestamp` value passes only when formatting its parsed time gives back the same string, because `strptime` alone accepts unpadded fields and `state.py` compares timestamps as strings.
+- Text-form `get` escapes a tab, LF or CR inside a record field as `\t`, `\n` or `\r`, so one record stays one tab-separated line.
+- `where` and `check-env` on a file in WAL mode leave the state folder byte-identical.
+- `resume-from-journal` is keyed by its own `run_id` field but is not a timed kind, so its `run` column stays empty.
+- The kind-name ban in `verify.sh` finds the libs that `hooks/merge-guard.sh` sources with `grep -oE 'lib/[a-z-]+[.]sh'`, so a lib the guard starts to source joins the ban with no edit to the check.
+
+## Related docs
+
+- [scripts.md](../scripts.md) for the `state.py` usage, outcome codes and guardrails.
+- [context-script-status-lines.md](context-script-status-lines.md) for the status-line and call-site pattern.
+- [prerequisites.md](../prerequisites.md) for the Python and SQLite floors.

@@ -1,0 +1,38 @@
+---
+title: Hooks test suite
+summary: How hooks/tests/run-all.sh counts the cases of the check files it sources, the result line each case prints, and the isolation and shell behavior the merge guard and plugin root line cases rely on.
+type: context
+status: active
+owner: Shaughn
+last_reviewed: 2026-12-11
+source_refs:
+  - plugins/toolkit/hooks/tests/run-all.sh
+  - plugins/toolkit/hooks/tests/merge-guard-check.sh
+  - plugins/toolkit/hooks/tests/plugin-root-line-check.sh
+---
+<!-- managed-by: toolkit -->
+
+# Hooks test suite
+
+`plugins/toolkit/hooks/tests/run-all.sh` runs the JSON fixture cases under `hooks/tests/fixtures/<hook>/` and sources the check files whose cases JSON cannot express, such as `merge-guard-check.sh` and `plugin-root-line-check.sh`. It exits 2 when it cannot source a check file. [hooks.md](../hooks.md) describes what each hook and each check covers.
+
+## Result lines
+
+- Every case prints one line in the form `  PASS  <suite-name> :: <label>` or `  FAIL  <suite-name> :: <label>`, and `run-all.sh` ends with `RESULT: <n> passed, <n> failed`.
+- `run-all.sh` supplies `ROOT` and the `PASS`, `FAIL` and `FAILED_NAMES` counters to every check file it sources. A sourced check file defines its own pass and fail helpers that print the same prefix with its own suite name and update those counters, as `_mg_report` in `merge-guard-check.sh` and `_prl_pass` in `plugin-root-line-check.sh` do. A helper that prints another form still counts, but a grep for `PASS .*:: <label>` misses its lines.
+- The root line cases in `plugin-root-line-check.sh` label themselves `plugin root line: ...`, and a grep counts them by that label. A case there that checks something else, such as the missing-lib case, takes another label so the count holds.
+
+## Merge guard cases
+
+- `_mg_real` in `merge-guard-check.sh` runs the real `worker-spawn.sh` against stubs and writes the rendered prompt as the new worker's first transcript record. A case that leaves out `_mg_call "$RL"` gets a worker whose prompt reads up to the ceiling `merge` while the lead's transcript holds no spawn call, and the guard denies it because no `worker-spawn.sh --merge` call of the lead started the session.
+- An environment assignment written before a call of the `_mg_hook` shell function reaches the guard process, because bash exports an assignment that precedes a function call to the commands the function runs.
+
+## Isolation
+
+- `plugin-root-line-check.sh` runs both hooks with a temporary HOME, a projects root that holds one git repo, and a `cp -R` copy of `plugins/toolkit` outside any plugin cache. It sets `GIT_CEILING_DIRECTORIES` to the temporary base, so git never treats the projects root as a repo. Its missing-lib case deletes the lib from that copy, so it runs last.
+- It reads the line prefix and the pointer clause from `hooks/lib/plugin-root-line.sh` and the installed-root `jq` expression from `commands/setup.md`, the same way `verify.sh` does, so none of them is hard-coded.
+
+## Related docs
+
+- [hooks.md](../hooks.md) for each hook and the Testing section.
+- [context-plugin-packaging.md](context-plugin-packaging.md) for the plugin root line these cases check.
