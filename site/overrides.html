@@ -155,7 +155,7 @@
 <p>Put a same-named copy under <code>~/.claude/</code> and edit it. <code>/toolkit:override</code> makes the copy for you, or you can drop the file in by hand. There is no pointer to write or maintain.</p>
 </li>
 </ul>
-<p>Doctrine and rules take effect because the session-start hook loads them fresh each session. Agents and skills are resolved by Claude Code itself, with no hook involved, but only when called by their bare name. A copied agent or skill sits outside the plugin, so it still runs the scripts of the installed plugin, and a copied skill reads the doctrine, commands, workflows and other skills it names from there too.</p>
+<p>Doctrine and rules take effect because the session-start hook loads them fresh each session. Agents and skills are resolved by Claude Code itself, with no hook involved, but only when called by their bare name. A copied agent or skill sits outside the plugin. A copied skill runs the scripts and reads the doctrine, commands, workflows and other skills it names from the plugin copy the session loaded, which the session-start hook names on its plugin root line, or from the installed plugin when that line is absent. A copied agent runs the scripts of the installed plugin.</p>
 </div>
 </div>
 </section>

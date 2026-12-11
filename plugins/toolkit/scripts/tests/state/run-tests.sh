@@ -1,0 +1,587 @@
+#!/usr/bin/env bash
+# Behavior suite for state.py. Every case runs the script for real against a state folder under a temporary HOME.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
+STATE="$TOOLKIT/scripts/state.py"
+. "$TOOLKIT/scripts/tests/lib/suite.sh"
+. "$TOOLKIT/scripts/tests/lib/several-repos-fixture.sh"
+SUITE_SCRIPT="$STATE"
+suite_tmp
+T="$(cd "$SUITE_TMP" && pwd -P)"
+unset CLAUDE_CONFIG_DIR TOOLKIT_STATE_TEST_KINDS TOOLKIT_STATE_TEST_STAMP CLAUDE_CODE_SESSION_ID
+export HOME="$T/home" TOOLKIT_STATE_DIR="$T/unused-state"
+mkdir -p "$HOME"
+SEEN="$T/seen"
+: > "$SEEN"
+
+# Per-call settings for st: D state folder (empty for the HOME-based one), H home, CCD config dir, TK test kinds, STAMP, SID, PY interpreter.
+D="" H="$HOME" CCD="" TK="" STAMP="" SID="" PY=""
+N=0
+SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+TS0=2026-01-01T00:00:00Z
+
+# Runs state.py with the per-call settings and records "<subcommand> <outcome code>" in SEEN.
+st() {
+  local out rc code
+  out="$(env HOME="$H" TOOLKIT_STATE_DIR="$D" CLAUDE_CONFIG_DIR="$CCD" TOOLKIT_STATE_TEST_KINDS="$TK" TOOLKIT_STATE_TEST_STAMP="$STAMP" \
+    CLAUDE_CODE_SESSION_ID="$SID" "${PY:-python3}" -I "$STATE" "$@")"
+  rc=$?
+  code="${out%%[ $'\n']*}"
+  case $code in '{'*) code="$(printf '%s' "$out" | sed -n 's/^{"outcome":"\([A-Z_]*\)".*/\1/p')" ;; esac
+  printf '%s %s\n' "$1" "$code" >> "$SEEN"
+  printf '%s\n' "$out"
+  return $rc
+}
+fresh() { N=$((N + 1)); D="$T/state.$N"; }
+# Runs st and passes when the status line starts with the code and the exit is the one --outcomes lists for it.
+expect() {
+  local want=$1 name=$2
+  shift 2
+  run st "$@"
+  if [ "${STATUS%% *}" = "$want" ] && want_code "$want"; then ok "$name"; else no "$name" "$STATUS (exit $CODE)"; fi
+}
+check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "got [$2] want [$3]"; fi; }
+sql() {
+  python3 -I -c 'import sqlite3,sys
+c = sqlite3.connect(sys.argv[1])
+print("\n".join("|".join(str(x) for x in r) for r in c.execute(sys.argv[2])))' "$1" "$2"
+}
+sqlw() {
+  python3 -I -c 'import sqlite3,sys
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+try:
+    c.execute(sys.argv[2])
+    print("no error")
+except sqlite3.DatabaseError as e:
+    print(e)' "$1" "$2"
+}
+rows() { sql "$1" "SELECT count(*) FROM facts"; }
+header() { python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(20); print(b[18], b[19])' "$1"; }
+mode() { python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+sha() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
+hashdir() {
+  python3 -I -c 'import hashlib,os,sys
+r = sys.argv[1]
+print("\n".join("%s %s" % (n, hashlib.sha256(open(os.path.join(r, n), "rb").read()).hexdigest()) for n in sorted(os.listdir(r))))' "$1"
+}
+# Evaluates a Python expression over the JSON in $2, bound to d.
+pyq() { python3 -I -c 'import json,sys; d = json.loads(sys.argv[2]); print(eval(sys.argv[1]))' "$1" "$2"; }
+records() { printf '%s\n' "$OUT" | sed 1d; }
+closed() { st put --plan "${1:-fixture-plan}" --kind plan-closed --value '{}' --writer script; }
+make_v1() { closed >/dev/null && closed >/dev/null && st downgrade --to 1 >/dev/null; }
+# Waits up to 30 s for the given pids, kills any left and prints the count left alive.
+reap() {
+  local i=0 alive pid
+  while :; do
+    alive=""
+    for pid in "$@"; do kill -0 "$pid" 2>/dev/null && alive="$alive $pid"; done
+    [ -z "$alive" ] || [ "$i" -ge 300 ] && break
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -z "$alive" ] || kill $alive 2>/dev/null
+  wait 2>/dev/null
+  set -- $alive
+  echo $#
+}
+
+# fresh machine
+H="$T/fresh-home"; mkdir -p "$H"; FH="$H/.claude/toolkit"
+run st where
+check "where on a fresh machine prints the HOME-based path with layout none" "$STATUS" "AT $FH/state.db layout none"
+run st get --plan -
+case $STATUS in "READ 0 "*) [ ! -e "$FH" ] && ok "get on a fresh machine reads 0 and creates nothing" || no "fresh get" "created $FH" ;; *) no "fresh get" "$STATUS" ;; esac
+st check-env >/dev/null; st kinds >/dev/null
+[ ! -e "$H/.claude" ] && ok "check-env and kinds create nothing" || no "check-env and kinds" "created $H/.claude"
+expect WROTE "the first put on a fresh machine writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+check "the first put creates the folder at 0700" "$(mode "$FH")" "0o700"
+check "the first put creates the file at 0600" "$(mode "$FH/state.db")" "0o600"
+check "the first put creates schema version 2" "$(sql "$FH/state.db" "PRAGMA user_version")" "2"
+CCD="$T/config-dir"
+closed >/dev/null
+[ -f "$CCD/toolkit/state.db" ] && ok "with CLAUDE_CONFIG_DIR set the file sits under it" || no "config dir" "no $CCD/toolkit/state.db"
+CCD="" H="$HOME"
+
+# person kinds
+fresh; SID=fixture-session
+expect WROTE "reviewed-by-user accepts its form" put --plan fixture-plan --kind reviewed-by-user --value "{\"shas\":[\"$SHA_A\"]}" --by-user
+expect REFUSED_VALUE "reviewed-by-user refuses a misspelt field" put --plan fixture-plan --kind reviewed-by-user --value "{\"sha\":[\"$SHA_A\"]}" --by-user
+case $STATUS in *'"shas"'*) ok "the refusal names the expected form" ;; *) no "expected form" "$STATUS" ;; esac
+expect REFUSED_VALUE "reviewed-by-user refuses a short sha" put --plan fixture-plan --kind reviewed-by-user --value '{"shas":["abc123"]}' --by-user
+expect WROTE "validation-step-accepted accepts its form" put --plan fixture-plan --kind validation-step-accepted --value '{"step":"3","reason":"covered by the suite"}' --by-user
+expect REFUSED_VALUE "validation-step-accepted refuses a misspelt field" put --plan fixture-plan --kind validation-step-accepted --value '{"step":"3","reson":"x"}' --by-user
+case $STATUS in *'"reason"'*) ok "the validation-step refusal names reason" ;; *) no "validation-step expected form" "$STATUS" ;; esac
+expect WROTE "execute-cap-raised accepts its form" put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"long plan"}' --by-user
+expect REFUSED_VALUE "execute-cap-raised refuses a misspelt field" put --plan fixture-plan --kind execute-cap-raised --value '{"reson":"long plan"}' --by-user
+expect WROTE "resume-from-journal accepts its form with a stage" put --plan fixture-plan --kind resume-from-journal --value '{"run_id":"run-1","from_stage":"review"}' --by-user
+expect WROTE "resume-from-journal accepts its form without a stage" put --plan fixture-plan --kind resume-from-journal --value '{"run_id":"run-2"}' --by-user
+expect REFUSED_VALUE "resume-from-journal refuses a misspelt field" put --plan fixture-plan --kind resume-from-journal --value '{"runid":"run-1"}' --by-user
+case $STATUS in *'"run_id"'*) ok "the resume refusal names run_id" ;; *) no "resume expected form" "$STATUS" ;; esac
+expect REFUSED_WRITER "a person kind refuses a write without --by-user" put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"x"}' --writer script
+expect REFUSED_WRITER "--by-user refuses a --session that differs from the stamped one" put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"x"}' --by-user --session other-session
+run st put --stdin --by-user <<< '{"plan":"fixture-plan","kind":"execute-cap-raised","value":{"reason":"x"},"session":"other-session"}'
+{ [ "${STATUS%% *}" = REFUSED_WRITER ] && want_code REFUSED_WRITER; } && ok "--by-user refuses a stdin line whose session differs from the stamped one" || no "stdin session mismatch" "$STATUS (exit $CODE)"
+SID=""
+expect REFUSED_WRITER "--by-user refuses a write without a session id" put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"x"}' --by-user
+run st get --plan fixture-plan --kind execute-cap-raised
+check "a person kind records writer person and the stamped session" "$(records | cut -f10,11)" "person	fixture-session"
+
+# merge permission is a record only
+fresh; closed >/dev/null
+run st get --plan fixture-plan --kind merge-permission-recorded
+{ [ -f "$D/state.db" ] && [ "$STATUS" = "READ 0 skipped-version 0" ] && want_code READ && [ -z "$(records)" ]; } \
+  && ok "get on a file with no merge permission exits READ and prints no record" || no "empty merge read" "$STATUS (exit $CODE)"
+expect WROTE "merge-permission-recorded writes with --session" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-fixture","ceiling":"merge"}' --writer script --session fixture-session
+expect REFUSED_VALUE "merge-permission-recorded refuses a write without --session" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-fixture","ceiling":"merge"}' --writer script
+SID=fixture-session
+expect REFUSED_WRITER "merge-permission-recorded refuses a person writer" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-fixture","ceiling":"merge"}' --by-user
+SID=""
+expect REFUSED_WRITER "merge-permission-recorded refuses a hook writer" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-fixture","ceiling":"merge"}' --writer hook --session fixture-session
+expect REFUSED_VALUE "merge-permission-recorded refuses a worker that is not a worker name" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"not-a-worker","ceiling":"merge"}' --writer script --session fixture-session
+expect REFUSED_VALUE "a session id with a line break is refused" put --plan fixture-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-fixture","ceiling":"merge"}' --writer script --session $'s1\nplan-closed\tFORGED'
+expect REFUSED_VALUE "put refuses a plan that is not a slug" put --plan Bad_Slug --kind plan-closed --value '{}' --writer script
+expect REFUSED_VALUE "withdraw of merge-permission-recorded refuses a missing --session" withdraw --plan fixture-plan --kind merge-permission-recorded --key worker-ship-fixture --reason "wrong worker" --writer script
+expect REFUSED_VALUE "withdraw refuses a key with no latest fact" withdraw --plan fixture-plan --kind merge-permission-recorded --key worker-ship-fixturx --reason "wrong worker" --writer script --session fixture-session
+run st get --plan fixture-plan --kind merge-permission-recorded
+{ [ "${STATUS%% *}" = READ ] && want_code READ; } && ok "get with a merge permission exits READ" || no "merge read" "$STATUS (exit $CODE)"
+check "the merge permission read prints one 13-field record and nothing else" "$(records | awk -F'\t' 'NF == 13' | wc -l | tr -d ' ')/$(records | wc -l | tr -d ' ')" "1/1"
+# A new subcommand fails this case until a review adds it here, so none answers whether a merge is allowed.
+choices="$(python3 -I -c 'import argparse,importlib.util,sys
+spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(" ".join(sorted(c for a in m.build_parser()._actions if isinstance(a, argparse._SubParsersAction) for c in a.choices)))' "$STATE")"
+check "the subcommands are exactly the reviewed set" "$choices" "backup check-env downgrade get kinds prune put set-aside upgrade where withdraw"
+expect USAGE "an unknown subcommand such as allowed prints USAGE" allowed --plan fixture-plan
+
+# append-only and withdraw
+fresh; closed withdraw-plan >/dev/null
+case $(sqlw "$D/state.db" "UPDATE facts SET value = 'x'") in *append-only*) ok "UPDATE on facts raises through the trigger" ;; *) no "update trigger" ;; esac
+case $(sqlw "$D/state.db" "DELETE FROM facts") in *append-only*) ok "DELETE on facts raises through the trigger" ;; *) no "delete trigger" ;; esac
+expect WROTE "withdraw writes a withdrawn row" withdraw --plan withdraw-plan --kind plan-closed --reason "reopened" --writer script
+run st get --plan withdraw-plan --kind plan-closed
+check "a withdrawn key leaves the latest view" "$STATUS" "READ 0 skipped-version 0"
+run st get --plan withdraw-plan --kind plan-closed --history
+check "a withdrawn key stays in history" "$STATUS" "READ 2 skipped-version 0"
+run st get --plan withdraw-plan --kind plan-closed --history --limit 1
+check "--limit 1 keeps the newest row" "$STATUS $(records | cut -f12)" "READ 1 skipped-version 0 1"
+expect REFUSED_VALUE "withdraw refuses a plan with no facts" withdraw --plan never-written --kind plan-closed --reason "typo" --writer script
+closed race-plan >/dev/null
+python3 -I "$HERE/hold-lock.py" "$D/state.db" "$T/wd.ready" "$T/wd.release" &
+hold=$!
+if wait_for "$T/wd.ready" 100; then
+  for p in 1 2; do st withdraw --plan race-plan --kind plan-closed --reason "reopened" --writer script > "$T/wd.$p" 2>&1 & done
+  # Both withdraws start under the held lock, so an unlocked live check would pass for both.
+  sleep 1
+  touch "$T/wd.release"; wait
+  check "two withdraws of one key at once print one WROTE and one REFUSED_VALUE" "$(cut -d' ' -f1 "$T/wd.1" "$T/wd.2" | sort | tr '\n' ' ')" "REFUSED_VALUE WROTE "
+  check "two withdraws of one key at once leave one withdrawn row" "$(sql "$D/state.db" "SELECT count(*) FROM facts WHERE plan = 'race-plan' AND withdrawn = 1")" "1"
+else
+  no "withdraw race" "hold-lock.py never became ready"
+  touch "$T/wd.release"; wait "$hold"
+fi
+
+# layout capacity
+fresh; TK="$HERE/test-kinds.json"
+SEAT="$T/seat-repo"; git init -q "$SEAT"
+BATCH="$T/batch.jsonl"
+cat > "$BATCH" <<EOF
+{"plan":"fixture-plan","kind":"test-worker-entry","value":{"worker":"worker-a","lead_session":"lead-1","state":"running"}}
+{"plan":"fixture-plan","kind":"test-note-line","value":{"line_kind":"seat","text":"Seat taken"}}
+{"plan":"fixture-plan","kind":"test-session-summary","value":{"session_id":"s-1","summary":"ran the suite"}}
+{"plan":"fixture-plan","kind":"test-run-option","value":{"option":"ceiling","value":"merge"}}
+{"plan":"fixture-plan","kind":"test-run-id-file","value":{"run_id":"run-1","path":"runs/run-1.json"}}
+{"plan":"fixture-plan","kind":"test-message-receipt","value":{"worker":"worker-a","message_id":"m-1","receipt":"received"}}
+{"plan":"fixture-plan","kind":"test-brief-item","value":{"item":"i-1","text":"first item"}}
+{"plan":"","repo":"$SEAT","kind":"test-seat-entry","value":{"holder":"worker-a","since":"$TS0"}}
+{"plan":"fixture-plan","kind":"test-updated-stamp","value":{"stamp":"$TS0"}}
+{"plan":"fixture-plan","kind":"test-sessions-entry","value":{"session_id":"s-1","name":"lead"}}
+{"plan":"","kind":"test-watch-state","value":{"lead_session":"lead-1","worker":"worker-a","state":"idle","since":"$TS0"}}
+{"plan":"fixture-plan","kind":"test-run-step","value":{"run_id":"run-1","started_at":"$TS0","ended_at":null,"step":"build","status":"running"}}
+{"plan":"fixture-plan","kind":"test-versioned","value":{"note":"first","level":"high"}}
+EOF
+expect WROTE "one put --stdin call writes one fact of each test kind" put --stdin --writer script < "$BATCH"
+check "the batch writes 13 facts" "$STATUS" "WROTE 13"
+st put --stdin --writer script < "$BATCH" >/dev/null
+run st get
+check "the latest view returns one row per plan, repo, kind and key" "$STATUS" "READ 13 skipped-version 0"
+run st get --history
+check "history holds both batches" "$STATUS" "READ 26 skipped-version 0"
+st put --plan fixture-plan --kind test-worker-entry --value '{"worker":"worker-b","lead_session":"lead-1","state":"running"}' --writer script >/dev/null
+st put --plan - --kind test-watch-state --value "{\"lead_session\":\"lead-1\",\"worker\":\"worker-b\",\"state\":\"working\",\"since\":\"$TS0\"}" --writer script >/dev/null
+expect WROTE "withdraw of a seat entry writes" withdraw --plan - --kind test-seat-entry --repo "$SEAT" --key worker-a --reason "seat released" --writer script
+run st get --kind test-seat-entry
+check "a withdrawn seat entry leaves the latest view" "$STATUS" "READ 0 skipped-version 0"
+expect WROTE "withdraw of one worker entry writes" withdraw --plan fixture-plan --kind test-worker-entry --key worker-a --key lead-1 --reason "removed" --writer script
+run st get --kind test-worker-entry
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q worker-b; } && ok "withdraw removes only that worker entry" || no "worker withdraw" "$OUT"
+run st get --kind test-watch-state --key lead-1 --key worker-a
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q '"worker":"worker-a"'; } && ok "get by two keys returns the one watch state entry" || no "watch state" "$OUT"
+run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-state\",\"value\":{\"lead_session\":\"lead-1\",\"worker\":\"worker-c\",\"state\":\"idle\",\"since\":\"$TS0\"}}"
+check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
+D=""; H="$T/kinds-home"; mkdir -p "$H"
+run st kinds
+{ [ "$STATUS" = "KINDS 6" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+fresh; H="$HOME"; TK="$T/bad-kinds.json"
+printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
+expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
+TK=""
+
+# first writers
+fw=""
+printf '{"plan":"fixture-plan","kind":"plan-closed","value":{}}\n%.0s' 1 2 3 > "$T/fw.jsonl"
+for round in 1 2 3 4 5; do
+  fresh
+  for p in 1 2 3; do
+    (for i in $(seq 50); do st put --stdin --writer script < "$T/fw.jsonl"; done) > "$T/fw.$round.$p" 2>&1 &
+  done
+  wait
+  good="$(cat "$T/fw.$round."* | grep -cx 'WROTE 3')"
+  all="$(cat "$T/fw.$round."* | wc -l | tr -d ' ')"
+  [ "$good" = 150 ] && [ "$all" = 150 ] || fw="$fw round $round wrote $good of 150 in $all lines: $(cat "$T/fw.$round."* | grep -vx 'WROTE 3' | head -1);"
+  got="$(mode "$D/state.db") $(sql "$D/state.db" "PRAGMA user_version") $(sql "$D/state.db" "PRAGMA journal_mode") \
+$(sql "$D/state.db" "SELECT count(*) FROM meta WHERE key = 'created_by_schema'") \
+$(sql "$D/state.db" "SELECT count(*) FROM (SELECT txn FROM facts GROUP BY txn HAVING count(*) <> 3)") $(rows "$D/state.db")"
+  [ "$got" = "0o600 2 wal 1 0 450" ] || fw="$fw round $round file [$got];"
+done
+[ -z "$fw" ] && ok "first-writers: 5 rounds of 3 new-file writers wrote every call" || no "first-writers" "$fw"
+
+# first-writer burst
+fresh
+for p in $(seq 20); do closed > "$T/burst.$p" 2>&1 & done
+wait
+{ [ "$(cat "$T/burst."* | grep -cx 'WROTE 1')" = 20 ] && [ "$(cat "$T/burst."* | wc -l | tr -d ' ')" = 20 ]; } \
+  && ok "20 first writers at once all print WROTE and nothing else" || no "first-writer burst" "$(cat "$T/burst."* | grep -vx 'WROTE 1' | head -1)"
+check "the burst file holds 20 rows in wal mode" "$(rows "$D/state.db") $(sql "$D/state.db" "PRAGMA journal_mode")" "20 wal"
+
+fresh
+for p in $(seq 20); do st put --plan fixture-plan --kind plan-closed --value '{}' --writer script --busy-ms 50 > "$T/small.$p" 2>&1 & done
+wait
+wrote="$(cat "$T/small."* | grep -cx 'WROTE 1')"
+other="$(cat "$T/small."* | grep -vxE 'WROTE 1|BUSY( .*)?' | wc -l | tr -d ' ')"
+{ [ "$other" = 0 ] && [ "$(cat "$T/small."* | wc -l | tr -d ' ')" = 20 ] && [ "$wrote" -ge 1 ]; } \
+  && ok "20 first writers under a 50 ms bound print WROTE or BUSY and at least one WROTE" || no "small-bound burst" "wrote $wrote other $other"
+check "the small-bound file holds one row per WROTE in wal mode" "$(rows "$D/state.db") $(sql "$D/state.db" "PRAGMA journal_mode")" "$wrote wal"
+
+# busy
+fresh; closed >/dev/null
+python3 -I "$HERE/hold-lock.py" "$D/state.db" "$T/busy.ready" "$T/busy.release" &
+hold=$!
+if wait_for "$T/busy.ready" 100; then
+  expect BUSY "a write under a held lock prints BUSY" put --plan fixture-plan --kind plan-closed --value '{}' --writer script --busy-ms 200
+  check "the BUSY write leaves the row count unchanged" "$(rows "$D/state.db")" "1"
+else
+  no "busy" "hold-lock.py never became ready"
+fi
+touch "$T/busy.release"; wait "$hold"
+
+# syntax floor
+python3 -I -c 'import ast,sys; [ast.parse(open(f).read(), feature_version=(3, 8)) for f in sys.argv[1:]]' "$STATE" "$TOOLKIT/scripts/validate-plan.py" \
+  && ok "syntax-floor: state.py and validate-plan.py parse at Python 3.8" || no "syntax-floor" "parse failed"
+first="$(python3 -I -c 'import ast,sys
+for f in sys.argv[1:]:
+    body = ast.parse(open(f).read()).body
+    if body and isinstance(body[0], ast.Expr) and isinstance(getattr(body[0], "value", None), ast.Constant) and isinstance(body[0].value.value, str):
+        body = body[1:]
+    s = body[0]
+    print(isinstance(s, ast.ImportFrom) and s.module == "__future__" and [a.name for a in s.names] == ["annotations"])' "$STATE" "$HERE/hold-lock.py" | tr '\n' ' ')"
+check "syntax-floor: state.py and hold-lock.py start with the annotations future import" "$first" "True True "
+
+# system interpreter
+PY39=""
+for cand in python3.9 /usr/bin/python3; do
+  if [ "$cand" = /usr/bin/python3 ]; then
+    [ -f "$cand" ] || continue
+    if [ "$(uname)" = Darwin ]; then xcode-select -p >/dev/null 2>&1 || continue; fi
+  else
+    command -v "$cand" >/dev/null 2>&1 || continue
+  fi
+  [ "$("$cand" -c 'import sys; print(sys.version_info[:2])' 2>/dev/null)" = "(3, 9)" ] && { PY39="$cand"; break; }
+done
+if [ -n "$PY39" ]; then
+  fresh; PY="$PY39"
+  si="$(st check-env | cut -d' ' -f1) $(closed | cut -d' ' -f1,2) $(st get --plan fixture-plan | head -1)"
+  TK="$HERE/test-kinds.json"
+  si="$si $(st put --plan fixture-plan --kind test-run-step --value '{"run_id":"run-9","started_at":"2026-01-01T00:00:00Z","ended_at":"2026-01-01T00:01:05Z","step":"build","status":"done"}' --writer script)"
+  j="$(st get --run run-9 --history --format json)"
+  PY="" TK=""
+  si="$si $(pyq 'd["outcome"], len(d["records"]), json.loads(d["records"][0]["value"])["started_at"], json.loads(d["records"][0]["value"])["ended_at"], d["records"][0]["duration"]' "$j")"
+  check "system-interpreter: state.py runs under $PY39" "$si" "ENV_OK WROTE 1 READ 1 skipped-version 0 WROTE 1 ('READ', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:01:05Z', 65)"
+else
+  skip system-interpreter "no Python 3.9 interpreter found"
+fi
+
+# schema newer
+fresh; closed >/dev/null
+sqlw "$D/state.db" "PRAGMA user_version=3" >/dev/null
+expect READ "a newer layout still reads" get --plan fixture-plan
+expect SCHEMA_NEWER "a newer layout refuses a write" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+case $STATUS in *" 3 "*" 2"*) ok "SCHEMA_NEWER names both layout numbers" ;; *) no "schema newer detail" "$STATUS" ;; esac
+run st where
+check "where on a newer layout says so" "$STATUS" "AT $D/state.db layout 3 newer than this copy"
+
+# relative state folder
+fresh; mkdir -p "$T/rel"; cd "$T/rel"
+D="rel-state"; make_v1
+expect WROTE "a relative state folder upgrades a version 1 file and writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+cd "$T"
+
+# automatic upgrade
+fresh; make_v1
+expect WROTE "a put on a version 1 file upgrades it and writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+SNAP="$D/state-before-v2.db"
+check "the pre-upgrade snapshot passes integrity_check" "$(sql "$SNAP" "PRAGMA integrity_check")" "ok"
+check "the snapshot holds every version 1 row at layout 1" "$(rows "$SNAP") $(sql "$SNAP" "PRAGMA user_version")" "2 1"
+check "the snapshot has header bytes 18 and 19 at 1" "$(header "$SNAP")" "1 1"
+check "the live file is at layout 2 with every old row plus the new one" "$(sql "$D/state.db" "PRAGMA user_version") $(rows "$D/state.db")" "2 3"
+before="$(sha "$SNAP")"; closed >/dev/null
+check "a second put leaves the snapshot unchanged" "$(sha "$SNAP")" "$before"
+fresh; make_v1; TK="$HERE/test-kinds.json"
+expect REFUSED_VALUE "withdraw of a missing key on a version 1 file is refused" withdraw --plan fixture-plan --kind test-brief-item --key i-9 --reason "typo" --writer script
+TK=""
+check "the refused withdraw leaves layout 1 and writes no snapshot" "$(sql "$D/state.db" "PRAGMA user_version") $(ls "$D" | grep -c '^state-before-v')" "1 0"
+fresh; make_v1
+pids=""
+for p in $(seq 20); do closed > "$T/up.$p" 2>&1 & pids="$pids $!"; done
+left="$(reap $pids)"
+check "no writer on the version 1 file is alive after 30 seconds" "$left" "0"
+check "20 writers on a version 1 file print WROTE or BUSY" "$(cat "$T/up."* | grep -cvxE 'WROTE 1|BUSY( .*)?')/$(cat "$T/up."* | wc -l | tr -d ' ')" "0/20"
+check "the raced file ends at layout 2" "$(sql "$D/state.db" "PRAGMA user_version")" "2"
+check "the race leaves exactly one snapshot at layout 1 and no tmp file" \
+  "$(ls "$D" | grep -c '^state-before-v.*[.]db$') $(sql "$D/state-before-v2.db" "PRAGMA user_version") $(ls "$D" | grep -c 'tmp')" "1 1 0"
+
+# failed upgrade
+fresh; F="$D"; make_v1
+sqlw "$F/state.db" "CREATE TABLE facts_run (x)" >/dev/null
+expect NEEDS_SETUP "a failing upgrade step prints NEEDS_SETUP" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+failed="$STATUS"
+case $STATUS in *"step 2"*) ok "NEEDS_SETUP names the failing step" ;; *) no "needs setup step" "$STATUS" ;; esac
+check "the failed upgrade leaves layout 1 and the rows unchanged" "$(sql "$F/state.db" "PRAGMA user_version") $(rows "$F/state.db")" "1 2"
+check "the failed upgrade leaves no step 2 index" \
+  "$(sql "$F/state.db" "SELECT count(*) FROM sqlite_master WHERE name IN ('facts_plan_kind_key_repo', 'facts_session')")" "0"
+[ -f "$F/state-before-v2.db" ] && ok "the failed upgrade keeps the pre-upgrade snapshot" || no "failed upgrade snapshot" "missing"
+expect NEEDS_SETUP "upgrade on the failed file prints NEEDS_SETUP" upgrade
+check "upgrade gives the same reason as the write" "$STATUS" "$failed"
+
+# declined upgrade
+before="$(hashdir "$F")"
+st check-env >/dev/null
+run st where
+case $STATUS in *"upgrade pending") ok "where reports upgrade pending on the failed file" ;; *) no "where pending" "$STATUS" ;; esac
+check "check-env and where leave the state folder byte for byte" "$(hashdir "$F")" "$before"
+
+# set aside
+snap="$(sha "$F/state-before-v2.db")"
+python3 -I "$HERE/hold-lock.py" "$F/state.db" "$T/aside.ready" "$T/aside.release" &
+hold=$!
+if wait_for "$T/aside.ready" 100; then
+  expect BUSY "set-aside under a held write prints BUSY" set-aside --busy-ms 200
+  { [ -f "$F/state.db" ] && ! ls "$F" | grep -q '^state-broken-'; } && ok "a BUSY set-aside moves nothing" || no "busy set-aside" "$(ls "$F")"
+else
+  no "set-aside busy" "hold-lock.py never became ready"
+fi
+touch "$T/aside.release"; wait "$hold"
+expect SET_ASIDE "set-aside moves the file aside" set-aside
+kept="$(ls "$F" | grep -E '^state-broken-[0-9]{8}T[0-9]{6}Z[.]db$')"
+{ [ ! -e "$F/state.db" ] && [ "$(printf '%s\n' "$kept" | grep -c .)" = 1 ]; } && ok "set-aside leaves one state-broken file and no state.db" || no "set-aside files" "$(ls "$F")"
+check "the set-aside file keeps the old rows" "$(rows "$F/$kept")" "2"
+check "set-aside keeps the snapshot unchanged" "$(sha "$F/state-before-v2.db")" "$snap"
+expect WROTE "the next put after set-aside writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+check "the next put starts a fresh file at layout 2 with one row" "$(sql "$F/state.db" "PRAGMA user_version") $(rows "$F/state.db")" "2 1"
+STAMP=20260101T000000Z; : > "$F/state-broken-$STAMP.db"
+expect REFUSED_TARGET "set-aside refuses a kept name that exists" set-aside
+STAMP=""
+[ -f "$F/state.db" ] && ok "a refused set-aside leaves the file in place" || no "refused set-aside" "$(ls "$F")"
+fresh; mkdir -p "$D"
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"not a database " * 600)' "$D/state.db"
+expect NEEDS_SETUP "where on a file that is not a database prints NEEDS_SETUP" where
+expect NEEDS_SETUP "get on a file that is not a database prints NEEDS_SETUP" get --plan fixture-plan
+mkdir -p "$T/nad-backups"
+expect NEEDS_SETUP "backup of a file that is not a database prints NEEDS_SETUP" backup --to "$T/nad-backups"
+expect NEEDS_SETUP "a put on a file that is not a database prints NEEDS_SETUP" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+expect NEEDS_SETUP "upgrade on a file that is not a database prints NEEDS_SETUP" upgrade
+expect SET_ASIDE "set-aside moves a file that is not a database" set-aside
+[ ! -e "$D/state.db" ] && ok "the file that is not a database is gone from its place" || no "corrupt set-aside" "$(ls "$D")"
+expect WROTE "the next put after setting aside a file that is not a database writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+fresh; closed >/dev/null
+python3 -I -c 'import sys
+p = sys.argv[1]; b = open(p, "rb").read(); n = int.from_bytes(b[16:18], "big")
+open(p, "r+b").write(b[:n] + b"\xff" * (len(b) - n))' "$D/state.db"
+expect NEEDS_SETUP "where on a file whose header reads but whose later pages are corrupt prints NEEDS_SETUP" where
+fresh; closed >/dev/null; mkdir "$D/state.db-wal"
+expect ENV "set-aside on a file SQLite cannot open for a reason other than its content prints ENV" set-aside
+[ -f "$D/state.db" ] && ok "a set-aside that prints ENV leaves the file in place" || no "set-aside ENV" "$(ls "$D")"
+
+# downgrade
+fresh; closed >/dev/null
+expect REFUSED_TARGET "downgrade refuses a target that is not below the layout" downgrade --to 2
+expect DOWNGRADED "downgrade --to 1 drops a layout" downgrade --to 1
+closed >/dev/null
+snap="$(sha "$D/state-before-v2.db")"
+expect DOWNGRADED "downgrade --to 1 on the upgraded file" downgrade --to 1
+check "downgrade drops the indexes" "$(sql "$D/state.db" "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'facts%'")" "0"
+closed >/dev/null
+check "a later write migrates back to 2" "$(sql "$D/state.db" "PRAGMA user_version")" "2"
+check "a kept snapshot is never replaced" "$(sha "$D/state-before-v2.db")" "$snap"
+
+# location
+H="$T/vault-home"; V="$T/vault"; mkdir -p "$H/.claude" "$V"
+printf '{"vault_path":"%s"}\n' "$V" > "$H/.claude/toolkit-vault.json"
+D="$V/state"
+expect REFUSED_LOCATION "a state folder inside the vault prints REFUSED_LOCATION" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+expect REFUSED_LOCATION "where on a state folder inside the vault prints REFUSED_LOCATION" where
+fresh
+printf '{not json\n' > "$H/.claude/toolkit-vault.json"
+expect ENV "a vault config state.py cannot parse prints ENV" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+rm "$H/.claude/toolkit-vault.json"
+expect WROTE "with no vault config a put writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+fresh; mkdir -p "$T/no-lib/scripts"; cp "$STATE" "$TOOLKIT/scripts/validate-plan.py" "$T/no-lib/scripts/"
+STATE="$T/no-lib/scripts/state.py"
+expect ENV "a plugin copy with no vault config lib prints ENV" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+STATE="$TOOLKIT/scripts/state.py"
+[ ! -e "$D" ] && ok "a copy with no vault config lib writes nothing" || no "no vault lib" "created $D"
+H="$HOME"
+
+# backup
+fresh; closed >/dev/null; closed >/dev/null
+B="$T/backups"; mkdir -p "$B"
+expect BACKED_UP "backup writes a snapshot" backup --to "$B"
+bk="${STATUS#BACKED_UP }"
+printf '%s\n' "${bk##*/}" | grep -qE '^state-[0-9]{8}T[0-9]{6}Z[.]db$' && ok "the backup name holds the stamp" || no "backup name" "$bk"
+check "the backup passes integrity_check and holds every row" "$(sql "$bk" "PRAGMA integrity_check") $(rows "$bk")" "ok 2"
+check "the backup has header bytes 18 and 19 at 1" "$(header "$bk")" "1 1"
+expect REFUSED_TARGET "backup refuses a target inside the state folder" backup --to "$D"
+B2="$T/backups-2"; mkdir -p "$B2"; STAMP=20260101T000000Z
+st backup --to "$B2" >/dev/null
+expect REFUSED_TARGET "backup refuses a target that already holds the name" backup --to "$B2"
+STAMP=""
+
+# prune
+fresh
+closed closed-plan >/dev/null
+st put --plan closed-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-a","ceiling":"merge"}' --writer script --session s-1 >/dev/null
+st put --plan open-plan --kind merge-permission-recorded --value '{"worker":"worker-ship-b","ceiling":"merge"}' --writer script --session s-1 >/dev/null
+expect REFUSED_OPEN "prune refuses a plan with no plan-closed fact" prune --plan open-plan
+expect PRUNED "prune removes a closed plan" prune --plan closed-plan
+check "prune removes only the closed plan's rows" "$(st get --plan closed-plan --history | head -1)/$(st get --plan open-plan --history | head -1)" \
+  "READ 0 skipped-version 0/READ 1 skipped-version 0"
+case $(sqlw "$D/state.db" "DELETE FROM facts") in *append-only*) ok "DELETE on facts still raises after a prune" ;; *) no "delete trigger after prune" ;; esac
+
+# missing file and bad input
+fresh
+mkdir -p "$T/missing-backups"
+miss="$(st backup --to "$T/missing-backups")|$(st prune --plan fixture-plan)|$(st downgrade --to 1)|$(st set-aside)|$(st upgrade)"
+check "every maintenance command on a missing file prints its success code" "$miss" \
+  "BACKED_UP no state file|PRUNED no state file|DOWNGRADED no state file|SET_ASIDE no state file|UPGRADED none"
+[ ! -e "$D" ] && ok "no maintenance command creates the folder" || no "missing folder" "created $D"
+mkdir -p "$D"; : > "$D/state.db"
+run st get
+{ [ "$STATUS" = "READ 0 skipped-version 0" ] && [ ! -s "$D/state.db" ]; } && ok "get on a 0-byte file reads 0 and leaves it at 0 bytes" || no "zero-byte get" "$STATUS"
+fresh; mkdir -p "$D"
+sqlw "$D/state.db" "CREATE TABLE x (a)" >/dev/null; sqlw "$D/state.db" "DROP TABLE x" >/dev/null
+before="$(hashdir "$D")"
+run st get
+{ [ "$STATUS" = "READ 0 skipped-version 0" ] && [ "$(hashdir "$D")" = "$before" ]; } && ok "get on a header-only file reads 0 and leaves it unchanged" || no "header-only get" "$STATUS"
+expect REFUSED_VALUE "prune with a malformed slug prints REFUSED_VALUE" prune --plan "Bad_Slug"
+mkdir -p "$T/not-git"
+expect REFUSED_VALUE "--repo on a folder that is not a git checkout prints REFUSED_VALUE" get --repo "$T/not-git"
+expect USAGE "a bad flag prints USAGE" get --bogus
+check "USAGE exits 2" "$CODE" "2"
+
+# check-env
+expect ENV_OK "check-env passes on the running interpreter" check-env
+expect ENV_OLD "check-env refuses Python 3.8" check-env --versions 3.8.10 3.54.1
+expect ENV_OLD "check-env refuses SQLite 3.34.1" check-env --versions 3.12.0 3.34.1
+case $STATUS in *3.35.0*"install a Python linked against a newer SQLite"*) ok "ENV_OLD names the SQLite floor and the fix" ;; *) no "sqlite floor detail" "$STATUS" ;; esac
+
+# several repos
+fresh; mkdir -p "$T/sr"
+if several_repos_fixture "$T/sr"; then
+  w="$( (cd "$SR_PROJECTS" && st where) | head -1)"
+  { [ "$( (cd "$SR_WT1" && st where) | head -1)" = "$w" ] && [ "$( (cd "$SR_MAIN2" && st where) | head -1)" = "$w" ]; } \
+    && ok "several-repos where prints one path from the projects root and each repo" || no "several-repos where" "$w"
+  for cwd in "$SR_PROJECTS" "$SR_WT1" "$SR_WT2"; do (cd "$cwd" && closed "$SR_PLAN" >/dev/null); done
+  check "several-repos facts from each cwd come back on one get" "$(st get --plan "$SR_PLAN" --history | head -1)" "READ 3 skipped-version 0"
+  SID=fixture-session
+  st put --plan "$SR_PLAN" --kind reviewed-by-user --repo "$SR_MAIN1" --value "{\"shas\":[\"$SHA_A\"]}" --by-user >/dev/null
+  st put --plan "$SR_PLAN" --kind reviewed-by-user --repo "$SR_WT2" --value "{\"shas\":[\"$SHA_B\"]}" --by-user >/dev/null
+  run st get --kind reviewed-by-user --repo "$SR_MAIN1"
+  { [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_A" && ! records | grep -q "$SHA_B"; } \
+    && ok "several-repos reviewed-by-user for the first repo returns only its shas" || no "several-repos repo1" "$OUT"
+  run st get --kind reviewed-by-user --repo "$SR_MAIN2"
+  { [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_B" && ! records | grep -q "$SHA_A"; } \
+    && ok "several-repos reviewed-by-user written from a worktree resolves to its main checkout" || no "several-repos repo2" "$OUT"
+  expect WROTE "several-repos reviewed-by-user with no --repo is accepted" put --plan "$SR_PLAN" --kind reviewed-by-user --value "{\"shas\":[\"$SHA_A\"]}" --by-user
+  expect REFUSED_VALUE "several-repos validation-step-accepted refuses --repo" put --plan "$SR_PLAN" --kind validation-step-accepted --repo "$SR_MAIN1" --value '{"step":"1","reason":"x"}' --by-user
+  SID=""
+else
+  no "several-repos" "the fixture could not be built"
+fi
+fresh; SM="$T/submodules"; mkdir -p "$SM"
+for r in a b sup; do git init -q "$SM/$r" && git -C "$SM/$r" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m init; done
+for r in a b; do git -C "$SM/sup" -c protocol.file.allow=always submodule -q add "$SM/$r" "$r" >/dev/null 2>&1; done
+SID=fixture-session
+st put --plan fixture-plan --kind reviewed-by-user --repo "$SM/sup/a" --value "{\"shas\":[\"$SHA_A\"]}" --by-user >/dev/null
+st put --plan fixture-plan --kind reviewed-by-user --repo "$SM/sup/b" --value "{\"shas\":[\"$SHA_B\"]}" --by-user >/dev/null
+SID=""
+run st get --kind reviewed-by-user
+check "several-repos two submodules of one superproject key their facts by their own checkouts" "$STATUS $(records | cut -f4 | tr '\n' ' ')" \
+  "READ 2 skipped-version 0 $SM/sup/a $SM/sup/b "
+
+# run steps
+fresh; TK="$HERE/test-kinds.json"
+step() { st put --plan fixture-plan --kind test-run-step --value "{\"run_id\":\"$1\",\"started_at\":\"$3\",\"ended_at\":$4,\"step\":\"$2\",\"status\":\"done\"}" --writer script; }
+step run-1 s3 2026-01-01T00:02:00Z null >/dev/null
+step run-1 s1 2026-01-01T00:00:00Z '"2026-01-01T00:00:30Z"' >/dev/null
+step run-1 s2 2026-01-01T00:01:00Z '"2026-01-01T00:03:00Z"' >/dev/null
+step run-1 s4 2026-01-01T00:00:10Z '"2026-01-01T00:00:20Z"' >/dev/null
+st withdraw --plan fixture-plan --kind test-run-step --key run-1 --key s4 --reason "rerun" --writer script >/dev/null
+j="$(st get --run run-1 --history --format json)"
+check "run-steps come back in start order with durations, a null end with none, and no withdrawn step" \
+  "$(pyq '" ".join("%s:%s" % (json.loads(r["value"])["step"], r["duration"]) for r in d["records"])' "$j")" "s1:30 s2:120 s3:None"
+step run-1 s4 2026-01-01T00:00:10Z '"2026-01-01T00:00:40Z"' >/dev/null
+j="$(st get --run run-1 --history --format json)"
+check "run-steps keep a step written again after its withdraw" \
+  "$(pyq '" ".join("%s:%s" % (json.loads(r["value"])["step"], r["duration"]) for r in d["records"])' "$j")" "s1:30 s4:30 s2:120 s3:None"
+expect REFUSED_VALUE "run-steps refuse a timestamp with an unpadded field" put --plan fixture-plan --kind test-run-step \
+  --value '{"run_id":"run-1","started_at":"2026-01-01T00:05:00Z","ended_at":"2026-01-1T00:06:00Z","step":"s6","status":"done"}' --writer script
+expect WROTE "run-steps order a step that crosses into a two-digit day" put --plan fixture-plan --kind test-run-step \
+  --value '{"run_id":"run-1","started_at":"2026-01-09T10:00:00Z","ended_at":"2026-01-10T10:05:00Z","step":"s7","status":"done"}' --writer script
+expect REFUSED_VALUE "run-steps refuse a timed fact missing run_id" put --plan fixture-plan --kind test-run-step \
+  --value "{\"started_at\":\"$TS0\",\"ended_at\":null,\"step\":\"s5\",\"status\":\"done\"}" --writer script
+expect REFUSED_VALUE "run-steps refuse a timed fact that ends before it starts" put --plan fixture-plan --kind test-run-step \
+  --value '{"run_id":"run-1","started_at":"2026-01-01T00:05:00Z","ended_at":"2026-01-01T00:04:00Z","step":"s5","status":"done"}' --writer script
+st put --plan two-runs --kind test-run-step --value "{\"run_id\":\"run-a\",\"started_at\":\"$TS0\",\"ended_at\":null,\"step\":\"build\",\"status\":\"done\"}" --writer script >/dev/null
+st put --plan two-runs --kind test-run-step --value "{\"run_id\":\"run-b\",\"started_at\":\"$TS0\",\"ended_at\":null,\"step\":\"build\",\"status\":\"done\"}" --writer script >/dev/null
+run st get --plan two-runs --kind test-run-step
+check "run-steps of two runs on one step both come back from the latest view" "$STATUS $(records | cut -f5 | tr '\n' ' ')" "READ 2 skipped-version 0 run-a run-b "
+
+# kind versions
+fresh; TK="$HERE/test-kinds.json"
+st put --plan fixture-plan --kind test-versioned --value '{"note":"n","level":"high"}' --writer script >/dev/null
+run st get --plan fixture-plan --kind test-versioned --history
+check "kind-versions a fact written at version 2 stores kind_version 2" "$(records | cut -f7)" "2"
+expect REFUSED_VALUE "kind-versions a version 1 form is refused on write" put --plan fixture-plan --kind test-versioned --value '{"note":"n"}' --writer script
+run st get --plan fixture-plan --kind test-versioned --accept 1,2
+check "kind-versions get --accept 1,2 returns it" "$STATUS" "READ 1 skipped-version 0"
+run st get --plan fixture-plan --kind test-versioned
+check "kind-versions the default get returns it" "$STATUS" "READ 1 skipped-version 0"
+TK="$HERE/test-kinds-v1.json"
+run st get --plan fixture-plan --kind test-versioned
+check "kind-versions an older copy leaves it out and counts it skipped" "$STATUS" "READ 0 skipped-version 1"
+expect REFUSED_KIND "kind-versions an older copy refuses to withdraw it" withdraw --plan fixture-plan --kind test-versioned --reason "old copy" --writer script
+TK="$HERE/test-kinds.json"
+expect REFUSED_KIND "kind-versions get --kind test-unknown prints REFUSED_KIND" get --kind test-unknown
+TK=""
+
+# outcomes
+listed="$(python3 -I "$STATE" --outcomes)"
+# A line from an unknown subcommand, such as the USAGE case, is checked against the codes of every subcommand.
+missing="$(sort -u "$SEEN" | while read -r sub code; do
+  printf '%s\n' "$listed" | awk -v s="$sub" -v c="$code" '{ subs[$1] = 1; pair[$1 " " $2] = 1; any[$2] = 1 }
+    END { if (s in subs) exit !((s " " c) in pair); exit !(c in any) }' || echo "$sub:$code"
+done | tr '\n' ' ')"
+check "--outcomes lists every code a case observed" "$missing" ""
+
+suite_end

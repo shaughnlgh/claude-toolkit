@@ -14,6 +14,12 @@ CTX=""
 add() { [ -n "$CTX" ] && CTX="${CTX}
 $1" || CTX="$1"; }
 
+. "$(dirname "${BASH_SOURCE[0]}")/lib/plugin-root-line.sh" 2>/dev/null || PRL_LIB_MISSING=1
+if [ -n "${PRL_LIB_MISSING:-}" ]; then
+  [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && add "toolkit subagent-rules: hooks/lib/plugin-root-line.sh not found, so no plugin root line was injected and a skill pointer line falls through to the installed root."
+else
+  PRL=$(plugin_root_line 2>/dev/null) && add "$PRL"
+fi
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -d "${CLAUDE_PLUGIN_ROOT}/rules" ]; then
   # Body of $1: CRLF-normalized; frontmatter exists only when line 1 is exactly "---",
   # stripped through its closing "---"; unterminated frontmatter or empty/unreadable -> exit 1 (never leaks raw frontmatter).
@@ -73,7 +79,7 @@ if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -d "${CLAUDE_PLUGIN_ROOT}/rules" ]; the
   fi
 fi
 
-# Fail open: no plugin root / no rules dir means no context, and no output at all.
+# Fail open: no plugin root means no context, and no output at all.
 [ -z "$CTX" ] && exit 0
 
 # $CTX goes through a file (--rawfile), never argv: it can carry an unbounded-size rule

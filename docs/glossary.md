@@ -31,6 +31,10 @@ The lead's step after the user says a plan is merged or abandoned. Its stop item
 
 An MR or PR the ship flow opens as a draft when the plan asks for one, marks ready once the pipeline is green, and assigns to its reviewer once the bot threads are settled. See [ADR 0019](decisions/0019-draft-mr-opens-at-first-push.md).
 
+### Fact kind
+
+One named shape of [run fact](#run-fact) in the [state file](#state-file)'s checked list of kinds, with its value fields and the writer it allows: a script, a hook, or a person. The list lives in `scripts/state.py`, and each kind carries its own version number.
+
 ### Flow
 
 A skill whose name ends in `-flow`, driven by a Workflow script under `plugins/toolkit/workflows/`. A flow reads its run options, the ceiling first, from the plan note, else from the session cache when the cache names the same plan, and asks only for the keys neither has. The `## Flows` section of `doctrine/git-safety.md` defines what each ceiling permits. The toolkit ships three flows. `plan-flow` runs no git command that changes state, under any ceiling. `execute-flow` asks nothing after it reads the run options. It mutates git only to open a worktree on a held or dirty seat, or on a free, clean seat whose main checkout sits on its default branch on a run from approved or start-work, through `git fetch` and `git worktree add` for an existing branch and `git worktree add -b` for a branch that exists nowhere, run only under `mr` or `merge` and handed over as paste-ready commands under `none`, then enters it with EnterWorktree `path`, and for the seat run's switches, fix commit, and restore under `mr` or `merge`, and for the seat fix commit in the plan's worktree under `mr` or `merge`. Otherwise its agents run in the target repo only the read-only git commands that section lists. Apart from those commands, `ship-flow` is the only flow that mutates git, only under `mr` or `merge`, and its agents run each stage's commands under a rule that names only that stage's commands.
@@ -71,9 +75,21 @@ The `## Lead's notes` section of a brief note, below the user's words, with the 
 
 The strongest model any agent or worker session a lead starts may run on, Opus, unless the user named a higher model in a run option or in their own `~/.claude/toolkit-models.json`. See [ADR 0016](decisions/0016-opus-model-ceiling.md).
 
+### Outcome code
+
+The code a toolkit script prints first on its one status line, paired with a fixed exit code, which the calling instruction acts on. It is not the grill's [outcome line](#outcome-line). See [the status line pattern](context/context-script-status-lines.md).
+
 ### Outcome line
 
 The one-line statement of the outcome as the grill understands it, always shown for the user to correct, even when nothing else needs asking.
+
+### Pack
+
+The prepared material an agent receives so that it does not search for it.
+
+### Person kind
+
+A [fact kind](#fact-kind) that records something the user said, such as a review or a raised cap. The lead records it only on the user's own typed words, and it is never a permission source.
 
 ### Plan worktree
 
@@ -99,6 +115,10 @@ The once-per-slice step that routes the durable facts a slice surfaced. One `imp
 
 A `Reviewed by user: <sha>` plan note line naming a commit the user read, which the ship flow's merge check accepts as part of the shipping record. Only the user writes it, or the lead on the user's typed word.
 
+### Run fact
+
+One recorded fact about a run, such as a worker's state, a step's result or a seat's holder. The [state file](#state-file) holds it.
+
 ### Seat queue
 
 The order in which sessions wait for a repo's main checkout, kept by `scripts/seat-queue.sh` as one file per joined session in the git common dir. Each entry is named `<join epoch seconds>-<sessionId>`, and sessions outside the main checkout take turns sorted by entry name, so an earlier join second comes first, and joins in the same second go in session id order. A lock lets one session at a time take its turn. An entry is seated from its session's turn until the release, and a seated entry holds the seat. An entry drops out once two reads of the live session list, 5 seconds to 10 minutes apart, miss its session. A session in the main checkout with no entry holds every waiter until it ends or moves into a linked worktree. The waiting run's own lead holds no seat and never blocks it. The run waits for any other such session as for any other holder, up to the wait bound that [scripts.md](scripts.md#seat-queuesh) states. Only a live session can join, one whose agents row lists a pid, and only from a shell that can signal other sessions' pids, which a sandboxed shell cannot. The seat run waits in the queue through a background watcher.
@@ -114,6 +134,10 @@ The execute worker `worker-execute-<key>-seat` that the lead starts with `--seat
 ### Standing grant
 
 The user's own words, recorded in a brief note's Lead's notes, that let the lead approve the plans and merge the PRs of a named set of items. It ends when those items close or on his word, and it never covers a release, anything destructive, a ticket filing or an edit of his own files.
+
+### State file
+
+The one local file that holds the facts of a run, written only by scripts and hooks. It sits at `<Claude config dir>/toolkit/state.db`, one per machine, and `scripts/state.py` writes and reads it. See [scripts.md](scripts.md#statepy).
 
 ### Straight to execute
 

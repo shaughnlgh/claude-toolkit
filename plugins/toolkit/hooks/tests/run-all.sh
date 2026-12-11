@@ -221,6 +221,12 @@ declare -F run_merge_guard_checks >/dev/null || { echo "FATAL: run_merge_guard_c
 echo "== merge-guard (non-fixture) =="
 run_merge_guard_checks
 
+# Checks that need a plugin copy outside the plugin cache, a scratch git repo and a temp HOME, which JSON fixtures cannot express.
+source "$ROOT/tests/plugin-root-line-check.sh" || { echo "FATAL: cannot source plugin-root-line-check.sh" >&2; exit 2; }
+declare -F run_plugin_root_line_checks >/dev/null || { echo "FATAL: run_plugin_root_line_checks not defined" >&2; exit 2; }
+echo "== plugin root line (non-fixture) =="
+run_plugin_root_line_checks
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 if [[ $FAIL -gt 0 ]]; then

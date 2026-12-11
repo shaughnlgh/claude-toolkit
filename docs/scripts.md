@@ -30,6 +30,7 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `plan-index.py` | Indexes a plan note for the execute runner: its sha256, the line of every section heading, and each step's heading and start line | Read-only, stdlib only, prints one JSON object with no section text, exits 1 on a file that is not UTF-8 |
 | `run-checkpoint.py` | Prints an execute-runner Workflow run's checkpoint from its journal, and with `--replay` writes a runner copy that replays the recorded results | Reads only the run folders it is given and their run summaries, refuses a folder that is not a run folder under `~/.claude/projects`, stdlib only, writes only the `--replay` copy, and refuses a replay of a run that may still be live, died inside a stage that edits the tree, whose run summary lacks the args or the `const REPLAY = null` line, whose recorded `pluginRoot` is gone, or that another plan or checkout recorded, and with `--tree-hash` refuses a tree that changed since the run blocked |
 | `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
+| `state.py` | Writes and reads the run facts of the one local state file per machine, lists the fact kinds, reports the file's path and layout version, proves the Python and SQLite floors, and runs the backup, prune, upgrade, downgrade and set-aside the user asks for | Stdlib only. Writes only `toolkit/state.db` and its `-wal` and `-shm` files in the Claude config dir, the kept pre-upgrade snapshot and set-aside copy beside it, and a backup copy in the folder the user names. Refuses a state folder inside the vault, a value that does not match its kind, a writer the kind does not allow, a write to a newer layout and a backup target inside the state folder. Never updates or deletes a fact except in the prune of a closed plan. No subcommand answers whether anything is allowed |
 | `topic-recall.py` | Lexical topic search over the vault index, with a frontmatter fallback and an optional repo `docs/` source | Read-only against the vault and the repo, stdlib only, skips symlinks and non-regular files, INDEX.md included, reads at most 64 KiB of each scanned note or doc, stops at a 3-second deadline |
 | `vault-index.py` | Writes the topic index `INDEX.md` at the vault root from the `type: topic` notes, run through `vault-fs.sh topic-index` | Stdlib only, reuses the scan and row parser of `topic-recall.py`, writes only `INDEX.md` through a temporary file and a rename, refuses an `INDEX.md` that is not a regular file, and leaves an `INDEX.md` without its marker line untouched |
 | `toolkit-vault.json.template` | Vault config template `setup` instantiates to `~/.claude/toolkit-vault.json` | n/a — config, not an executable |
@@ -531,6 +532,82 @@ python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha
 Output: one JSON line with `diffPath`, `hash12` (the first 12 hex characters of the sha256 of the whole capture), `empty`, and `paths` (each changed and untracked path, relative to `--root`, read with `core.quotePath=false`). With `--repo`, it adds `parts`: one `{root, hash12, empty}` per repo for the bytes that repo added, so a change in one repo leaves the other parts' hashes unchanged. Exit `2` with one `slice-capture: <reason>` line on stderr for a bad argument, a failed git call, or a failed write. [context-git-tree-state-capture.md](context/context-git-tree-state-capture.md) lists the git quirks it handles.
 
 Tests: `bash plugins/toolkit/scripts/tests/slice-capture/run-tests.sh` (22 behavior cases over fixture repos: one root byte for byte as the single-repo capture, sibling and nested roots, per-repo bases, odd file names, part hashes, and bad arguments). `bash plugins/toolkit/scripts/tests/several-repos/run-tests.sh` (56 cases) runs the execute-flow section 2a, 2b and 11b command forms, the section 2a base warning read, the ship-flow cleanup commands and the ship-runner commit stage's staged-removal read, each checked verbatim against the skill or the runner that writes it, on fixture repos with no network, and ends with a five-root capture. `verify.sh` runs both. `scripts/tests/lib/several-repos-fixture.sh` is the shared several-repos layout that this suite, the worker-spawn suite and the merge guard suite source: a projects root that is no checkout, two repos with a bare origin and a plan worktree each, and a plan note that records both worktrees on `Seat: worktree` lines.
+
+## state.py
+
+Writes and reads run facts in the state file, one SQLite file per machine at `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. Each fact is one append-only row of a kind on the checked list in the script, with its plan, repo, key fields and a JSON value checked against the kind's fields. [context-state-file.md](context/context-state-file.md) holds the layout, the kinds, the concurrency rules, the upgrade path and the several-repos case. [context-script-status-lines.md](context/context-script-status-lines.md) holds the status-line pattern this script follows.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/state.py" put --plan <slug|-> --kind <kind> --value '<json>' [--repo <dir>] (--writer script|hook [--session <id>] | --by-user) [--busy-ms <n>] [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" put --stdin (--writer script|hook [--session <id>] | --by-user) [--busy-ms <n>] [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" withdraw --plan <slug|-> --kind <kind> [--key <value>]... [--repo <dir>] --reason '<line>' (--writer script|hook [--session <id>] | --by-user) [--busy-ms <n>] [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" get [--plan <slug|->] [--kind <kind> [--key <value>]...] [--repo <dir>] [--session <id>] [--run <id>] [--accept <n>[,<n>...]] [--history [--limit <n>]] [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" kinds [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" where
+python3 -I "$PLUGIN_ROOT/scripts/state.py" check-env [--versions <python> <sqlite>]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" backup --to <folder>
+python3 -I "$PLUGIN_ROOT/scripts/state.py" prune --plan <slug>
+python3 -I "$PLUGIN_ROOT/scripts/state.py" upgrade
+python3 -I "$PLUGIN_ROOT/scripts/state.py" downgrade --to <n>
+python3 -I "$PLUGIN_ROOT/scripts/state.py" set-aside [--busy-ms <n>]
+python3 -I "$PLUGIN_ROOT/scripts/state.py" --outcomes [<subcommand>]
+```
+
+- `put` writes one fact, or with `--stdin` one fact per line as `{"plan", "kind", "value", "repo"?, "session"?}`, all in one transaction. `--plan -`, or `"plan": "-"` on a stdin line, writes a fact with no plan. `--repo` resolves to the realpath of the repo's main checkout, which for a submodule is the folder its `core.worktree` names. A session id must be a token.
+- `--by-user` records a person kind on the user's own typed words. It stamps `CLAUDE_CODE_SESSION_ID` as the session and refuses a `--session` or a stdin `session` that differs from it. A worker never records a person kind.
+- `withdraw` writes a new row that marks the latest fact for one key as withdrawn, with one `--key` per key field of the kind, and refuses a key that has no latest fact. It checks the latest fact inside the same `BEGIN IMMEDIATE` transaction as the write, so of two withdraws of one key at once, one writes and the other is refused. On a file at an older layout it checks for the latest fact before the automatic upgrade as well, so a refused withdraw leaves the file at its layout and writes no snapshot.
+- `get` prints the latest value for each key, or every row with `--history`. `--accept` names the kind versions the caller reads, and defaults to the kind's current version. `--run` adds each record's duration in seconds and orders the records by start time, and with `--history` it leaves out every row of a key up to that key's newest withdraw. `--limit <n>` keeps the last `n` records of that order.
+- `kinds` lists each kind with its version, writers, plan scope, repo scope, key fields and expected value.
+- `where` prints the file's path and layout version and creates nothing. It reads every page through SQLite's quick check, so a file whose header reads but whose later pages do not prints `NEEDS_SETUP`, as a write on it would. Like every subcommand that touches the file, it refuses a state folder inside the vault.
+- `check-env` proves the floors, Python 3.9 and SQLite 3.35.0, and creates nothing. `--versions` checks the two given versions instead of the running ones.
+- `backup` writes a consistent copy through the SQLite backup API as `state-<stamp>.db` in the folder the user names, where the stamp is UTC with no colons.
+- `prune` deletes every fact of one plan whose latest `plan-closed` fact stands, then vacuums the file.
+- `upgrade` runs the pending layout steps in the foreground. The first write after a plugin update runs them on its own. Both first write the kept `state-before-v<N>.db` snapshot beside the file.
+- `downgrade` runs the down steps to layout `<n>`, for a user who rolls back to an older plugin copy.
+- `set-aside` moves the file and its `-wal` and `-shm` files aside as `state-broken-<stamp>.db`, so the next write starts a fresh file, also when the file is not a database SQLite can read. Setup runs it only on the user's separate yes, after asking the user to stop every other session that runs a toolkit flow, because a state command still open on the file as it moves can write into the moved file. Any other SQLite error on its lock probe prints `ENV` and moves nothing.
+- `--outcomes` prints one `<subcommand> <CODE> <exit>` line per code each subcommand can print.
+
+Output: one status line, an outcome code then detail. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail` and, for `get` and `kinds`, `records`. Each `get` record holds `id`, `at`, `plan`, `repo`, `run`, `kind`, `kind_version`, `key`, `value`, `writer`, `session`, `withdrawn` and `txn` in that order, plus `duration` with `--run`. In the text form each record follows the status line as one tab-separated line in the same order, with a tab, line feed or carriage return inside a field written as `\t`, `\n` or `\r`.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `WROTE <count>` | 0 | `put` or `withdraw` wrote that many rows in one transaction |
+| `READ <count> skipped-version <n>` | 0 | `get` found that many records, and skipped `n` rows whose kind version the caller does not accept or this copy does not know. No file reads as zero records |
+| `KINDS <count>` | 0 | `kinds` listed that many kinds |
+| `AT <path> layout <n>` | 0 | `where`: the file's path and layout version, `layout none` when no file exists, and ` upgrade pending` at the end when the layout is behind this copy, or ` newer than this copy` when a newer plugin copy wrote it |
+| `ENV_OK python <version> sqlite <version>` | 0 | `check-env`: both floors hold |
+| `BACKED_UP <path>` | 0 | `backup` wrote that copy, or `no state file` |
+| `PRUNED deleted <n>` | 0 | `prune` deleted that many rows, or `no state file`, or `deleted <n> vacuum skipped: <error>` after a delete whose vacuum failed |
+| `UPGRADED <detail>` | 0 | `upgrade`: `layout <a> to <b>`, `current`, or `none` when no file exists |
+| `DOWNGRADED layout <a> to <b>` | 0 | `downgrade` ran the down steps, or `no state file` |
+| `SET_ASIDE <path>` | 0 | `set-aside` moved the file to that kept name, or `no state file` |
+| `REFUSED_KIND <detail>` | 10 | the kind is not on the list, or a withdraw names a fact stored at a newer kind version than this copy knows |
+| `REFUSED_VALUE <detail>` | 11 | the value, plan, repo scope, key count, reason or stdin line does not match, and the detail names the expected form, or `--repo` is not inside a git checkout, or `prune --plan` is not a plan slug, or a session id is not a token, or `withdraw` names a key with no latest fact |
+| `REFUSED_WRITER <detail>` | 12 | the kind does not take that writer, or `--by-user` has no `CLAUDE_CODE_SESSION_ID` or a session that differs from it |
+| `BUSY <detail>` | 13 | another writer held the file past the busy bound, `--busy-ms` or 10,000 ms, and nothing was written or read |
+| `SCHEMA_NEWER file <n> this copy <m>` | 14 | a newer plugin copy wrote the file, so this copy reads it and refuses to write |
+| `REFUSED_LOCATION <detail>` | 15 | the state folder sits inside the vault |
+| `REFUSED_TARGET <detail>` | 16 | a backup target inside the state folder, not a folder or whose file name exists, a downgrade target not below the file's layout, or a set-aside name that exists |
+| `REFUSED_OPEN <detail>` | 17 | `prune` found no latest `plan-closed` fact for the plan |
+| `ENV_OLD <detail>` | 18 | Python is below 3.9 or SQLite below 3.35.0, and the detail names the floor and, for SQLite, says to install a Python linked against a newer SQLite |
+| `NEEDS_SETUP <detail>` | 19 | a layout step or the pre-upgrade snapshot failed, and the detail names the failing step and its error. The file stays as it was, at its old layout, and the user runs `/toolkit:setup`. `where`, `get`, `backup`, `upgrade` and every writing subcommand also print it when the file is not a database SQLite can read, and setup then offers `set-aside` |
+| `USAGE <detail>` | 2 | a bad subcommand, option or option value |
+| `ENV <detail>` | 3 | a Python with no `sqlite3` module, an unreadable vault config, a file system error, a journal mode that is not WAL, or an unreadable test kinds file |
+
+Guardrails:
+
+- The state folder is created with mode 0700 and the file with mode 0600. A read on a machine with no file creates nothing.
+- Every writer opens the file in WAL mode with a busy timeout and writes inside `BEGIN IMMEDIATE`. The switch of a new file to WAL retries on the busy bound, because SQLite skips its busy wait in that case, and a writer that runs out of time prints `BUSY` and drops no fact silently.
+- Two triggers refuse every update and delete of a fact. `prune` is the one delete, and only for a plan whose latest `plan-closed` fact stands.
+- A recorded merge permission or a person kind is never a permission source. No subcommand answers whether a merge or anything else is allowed, and `hooks/merge-guard.sh` and `hooks/lib/merge-grant.sh` never name the state file, which `verify.sh` checks.
+- A copy that finds a newer layout reads it and refuses to write. A failed upgrade leaves the file at its old layout.
+- `TOOLKIT_STATE_DIR` overrides the state folder for tests only.
+
+Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (174 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
 
 ## vault-index.py
 

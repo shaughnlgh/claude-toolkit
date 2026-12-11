@@ -790,6 +790,15 @@ STUB
   out="$(_mg_hook "$RW" "$MG_GH_LINE" "" "$bd/co")"
   _mg_deny_reason "real path deny: replacing the spawn cwd with a symlink to outside after the spawn does not widen the plain form's bound" "is outside" "$out"
 
+  # The state file may record a merge permission and is never its source, so the guard still wants the lead's spawn call.
+  local sth="$MG_TMP/sthome" stout
+  _mg_real 41 "$nm" ship --merge
+  stout=$(HOME="$sth" CLAUDE_CONFIG_DIR="$sth/.claude" TOOLKIT_STATE_DIR="$sth/.claude/toolkit" python3 "$ROOT/../scripts/state.py" put --plan mgpath --kind merge-permission-recorded \
+    --value '{"worker":"worker-ship-mgpath","ceiling":"merge"}' --writer script --session "$RLID" 2>/dev/null)
+  out="$(HOME="$sth" CLAUDE_CONFIG_DIR="$sth/.claude" TOOLKIT_STATE_DIR="$sth/.claude/toolkit" _mg_hook "$RW" "$MG_GH_LINE")"
+  [[ $stout == "WROTE "* ]] || out=""
+  _mg_deny_reason "state file records a merge permission with no spawn call" "$nogrant" "$out"
+
   mkdir -p "$MG_TMP/nolib/lib"; cp "$ROOT/merge-guard.sh" "$MG_TMP/nolib/"
   out="$(jq -nc --arg c "$MG_GH_LINE" '{session_id:"mg",tool_name:"Bash",tool_input:{command:$c}}' | PATH="$MG_TMP/bin:$PATH" bash "$MG_TMP/nolib/merge-guard.sh" 2>/dev/null)"
   _mg_deny_reason "a merge-guard copy with no lib/merge-grant.sh denies the merge" "merge-grant.sh could not be read" "$out"
