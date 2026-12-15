@@ -940,7 +940,7 @@ st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
 out="$(bash "$P/scripts/tests/ship-opening/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "ship-opening behavior suite" "$out" 293
+suite_ok "ship-opening behavior suite" "$out" 297
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1090,6 +1090,8 @@ so_report proc "only lib/observe.py read names subprocess, and neither opening f
 so_mg="$(grep -lF 'ship-opening' "$P/hooks/merge-guard.sh" "$P"/hooks/lib/* 2>/dev/null)"
 [ -z "$so_mg" ] && ok "hooks/merge-guard.sh and hooks/lib name no ship-opening" || no "ship-opening named in: $(printf '%s' "$so_mg" | tr '\n' ' ' | sed "s#$P/##g")"
 if grep -qF 'scripts/ship-opening.py *)' "$P/commands/setup.md" && ! grep -qF 'ship-opening.py open' "$P/commands/setup.md"; then ok "setup offers the ship opening allow rule and never names ship-opening.py open"; else no "setup lacks the ship opening allow rule or names ship-opening.py open"; fi
+# The ship opening is a script with no agent, so the public pages must not describe a verifier reading the host.
+if [ ! -f "$ROOT/docs/skills.md" ]; then no "docs/skills.md is missing"; elif [ ! -f "$ROOT/site/walkthrough-ship.html" ]; then no "site/walkthrough-ship.html is missing"; elif ! grep -qF 'through one verifier' "$ROOT/docs/skills.md" && ! grep -qF 'One verifier reads the host' "$ROOT/site/walkthrough-ship.html"; then ok "docs/skills.md and the ship walkthrough name no verifier for the ship opening reads"; else no "docs/skills.md or site/walkthrough-ship.html still says a verifier makes the ship opening reads"; fi
 
 echo "== script status lines and call sites =="
 # outcome_sites_bad: scripts dir, frozen legacy names (space-separated), scanned files. Prints one line per problem and nothing when the call sites hold.
