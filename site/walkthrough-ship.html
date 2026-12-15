@@ -72,7 +72,7 @@
 <ol class="steps">
 <li>
 <p class="types"><strong class="step-label">You type<span class="vh">:</span></strong> <code>run the ship flow</code>.</p>
-<p class="does"><strong class="step-label">The flow<span class="vh">:</span></strong> The flow reads the run options from the plan note. One verifier reads the host, the remote, the branch, the tree and any open pull request, and the flow derives where the run starts from that observed state, never from your input. It takes the staging list and the commit message from the execute flow's report or from the shipping record on the plan note.</p>
+<p class="does"><strong class="step-label">The flow<span class="vh">:</span></strong> The flow reads the run options from the plan note. The flow runs the <code>ship-opening.py</code> script, which reads the host, the remote, the branch, the tree and any open pull request, and no agent makes those reads. The flow derives where the run starts from that observed state, never from your input. It takes the staging list and the commit message from the execute flow's report or from the shipping record on the plan note.</p>
 </li>
 <li>
 <p class="types"><strong class="step-label">You type<span class="vh">:</span></strong> nothing. Read the preview.</p>

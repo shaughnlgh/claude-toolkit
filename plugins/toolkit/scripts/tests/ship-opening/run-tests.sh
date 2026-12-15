@@ -583,6 +583,20 @@ merged_fixture
 git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
 CWD="$M"
 ex NO_BRANCH "rule 5: a merged note whose worktree and local branch are gone and whose remote branch is kept stops at NO_BRANCH" ship
+merged_fixture
+git -C "$M" worktree remove --force "$W"
+CWD="$M"
+NS=completed
+writenote
+ex REFUSED_STATUS "rule 5: a completed one-repo note whose worktree is gone and whose remote branch is kept stops at REFUSED_STATUS before NO_WORKTREE" ship
+check "rule 5: that completed note with no worktree starts at push" "$(rec startAt)" push
+merged_fixture
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
+CWD="$M"
+NS=completed
+writenote
+ex REFUSED_STATUS "rule 5: a completed one-repo note whose worktree and local branch are gone stops at REFUSED_STATUS before NO_BRANCH" ship
+check "rule 5: that completed note with no worktree or local branch starts at push" "$(rec startAt)" push
 
 # handoff:
 mk
