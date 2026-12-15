@@ -1,0 +1,990 @@
+#!/usr/bin/env bash
+# Behavior suite for ship-opening.py. Every case runs the script for real on fixture repos under a temporary HOME, with recording
+# gh, glab and git stubs first on PATH and a state folder under the suite folder. No network.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
+OPEN="$TOOLKIT/scripts/ship-opening.py"
+STATE="$TOOLKIT/scripts/state.py"
+OBSERVE="$TOOLKIT/scripts/lib/observe.py"
+STUBS="$HERE/stubs"
+. "$TOOLKIT/scripts/tests/lib/suite.sh"
+. "$TOOLKIT/scripts/tests/lib/several-repos-fixture.sh"
+SUITE_SCRIPT="$OPEN"
+suite_tmp
+T="$(cd "$SUITE_TMP" && pwd -P)"
+REAL_GIT="$(command -v git)"
+unset CLAUDE_CONFIG_DIR GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_CONFIG_PARAMETERS GIT_CONFIG_GLOBAL TOOLKIT_OPENING_TEST_CALL
+export HOME="$T/home" TOOLKIT_STATE_DIR="$T/unused-state" SUITE_REAL_GIT="$REAL_GIT"
+mkdir -p "$HOME/.claude" "$T/vault"
+printf '{"vault_path": "%s"}\n' "$T/vault" > "$HOME/.claude/toolkit-vault.json"
+printf '[user]\n\temail = t@t.invalid\n\tname = t\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$HOME/.gitconfig"
+LOG="$T/calls.log"
+: > "$LOG"
+N=0
+
+# Fixture state: F folder, M main checkout, B bare origin, W plan worktree, BR plan branch, PLAN slug, NOTE, SD state folder,
+# LSR the bare repo the git stub serves ls-remote from, CWD where the opening runs.
+F="" M="" B="" W="" BR="" PLAN="" NOTE="" SD="" LSR="" CWD=""
+# Note fields: NS status, NR route, NB branch, NC ceiling, NX extra frontmatter lines, SESS sessions entries, SEATS body lines.
+NS="" NR="" NB="" NC="" NX="" SESS="" SEATS=""
+
+st() { env TOOLKIT_STATE_DIR="$SD" python3 -I "$STATE" "$@"; }
+entry() { printf '  - id: %s\n    name: %s\n    summary: %s\n' "$1" "$2" "$3"; }
+defaults() {
+  NS=in-progress NR=plan NB="$BR" NC=merge NX="" SEATS="Seat: worktree $W"
+  SESS="$(entry s-one worker-execute-a 'execute-flow finished: ok')"
+}
+writenote() {
+  {
+    printf -- '---\nplan: %s\nrepo: app\nstatus: %s\nroute: %s\nbranch: %s\nceiling: %s\n' "$PLAN" "$NS" "$NR" "$NB" "$NC"
+    [ -z "$NX" ] || printf '%s\n' "$NX"
+    printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$SESS" "$PLAN" "$SEATS"
+  } > "$NOTE"
+}
+# fo <code> [session]: the flow-outcome put that plan-guide's session rule makes.
+fo() { st put --writer script ${2:+--session "$2"} --plan "$PLAN" --kind flow-outcome --value "{\"code\":\"$1\"}" >/dev/null; }
+# sc <main> <name> <sha> and pms <main> <name> <sha> <state>: section 8's ship-commit and ship-post-merge-state lines.
+sc() { printf '{"plan":"%s","kind":"ship-commit","repo":"%s","value":{"name":"%s","sha":"%s"}}\n' "$PLAN" "$1" "$2" "$3" | st put --writer script --stdin >/dev/null; }
+pms() {
+  printf '{"plan":"%s","kind":"ship-post-merge-state","repo":"%s","value":{"sha":"%s","name":"%s","state":"%s"}}\n' "$PLAN" "$1" "$3" "$2" "$4" \
+    | st put --writer script --stdin >/dev/null
+}
+# pr open|merged [sha] [branch]: the PR or MR the host stubs report for a branch.
+pr() {
+  local f
+  f="$F/pr/$(printf '%s' "${3:-$BR}" | tr '/' '_')"
+  case $1 in
+    open) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"OPEN","mergeCommit":null}\n' > "$f" ;;
+    merged) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"MERGED","mergeCommit":{"oid":"%s"}}\n' "$2" > "$f" ;;
+  esac
+}
+# mr opened|merged <sha> <branch>: the MR list the glab stub reports for a branch.
+mr() { printf '[{"iid":3,"web_url":"https://gitlab.example/g/r/-/merge_requests/3","state":"%s","merge_commit_sha":"%s"}]\n' "$1" "$2" > "$F/pr/$(printf '%s' "$3" | tr '/' '_')"; }
+
+# mk [branch]: a single-repo fixture. Main checkout M (repo app) on main with a bare origin B, the plan worktree W on BR with one
+# pushed commit, origin then set to a github.com URL that the git stub serves from B, the note and a matching flow-outcome fact.
+mk() {
+  N=$((N + 1))
+  F="$T/f$N" PLAN="plan-$N" BR="${1:-feature/x}"
+  M="$F/app" B="$F/origin.git" SD="$F/state" NOTE="$F/vault/plan - plan-$N.md"
+  W="$M/.claude/worktrees/$PLAN" LSR="$F/origin.git" CWD="$M/.claude/worktrees/$PLAN"
+  mkdir -p "$F/pr" "$F/vault"
+  {
+    git init -q -b main "$M" && git init -q --bare -b main "$B" \
+      && printf 'Review statuses: ci/build\n' > "$M/CLAUDE.md" && git -C "$M" add CLAUDE.md && git -C "$M" commit -q --no-verify -m init \
+      && git -C "$M" remote add origin "$B" && git -C "$M" push -q origin main && git -C "$M" remote set-head origin main \
+      && git -C "$M" worktree add -q -b "$BR" "$W" main \
+      && printf 'one\n' > "$W/f.txt" && git -C "$W" add f.txt && git -C "$W" commit -q --no-verify -m one \
+      && git -C "$W" push -q origin "$BR" && git -C "$M" remote set-url origin https://github.com/o/app.git
+  } >/dev/null 2>&1 || { echo "FATAL: fixture $N failed" >&2; exit 3; }
+  defaults
+  writenote
+  fo execute-finished s-one
+}
+# merged_fixture: mk, then the PR merged at MS, the head of main, with the remote branch still at the worktree head.
+merged_fixture() { mk "$@"; MS="$(git -C "$M" rev-parse main)"; pr merged "$MS"; }
+
+# op <ask> [args]: runs the opening in CWD on NOTE, in JSON form unless FMT is text. Sets OUT, CODE and OC, the outcome code.
+# Every call logs its git, gh and glab calls to LOG.
+FMT=json
+op() {
+  local ask=$1
+  shift
+  OUT="$(cd "$CWD" && env PATH="$STUBS:$PATH" TOOLKIT_STATE_DIR="$SD" TEST_FX="$F" TEST_LSREMOTE_DIR="$LSR" TEST_LOG="$LOG" \
+    python3 -I "$OPEN" open --note "$NOTE" --ask "$ask" --format "$FMT" "$@" 2>"$T/err")"
+  CODE=$?
+  OC="$(jf 'd["outcome"]')"
+}
+# jf <expr>: evaluates a Python expression over the JSON in OUT, bound to d. Prints JSON for lists, dicts, booleans and None.
+jf() {
+  python3 -I -c 'import json,sys
+try:
+    d = json.loads(sys.argv[2])
+except ValueError:
+    print("<no json>")
+    sys.exit()
+try:
+    r = eval(sys.argv[1])
+except Exception as e:
+    r = "<%s>" % type(e).__name__
+print(json.dumps(r) if isinstance(r, (dict, list, bool)) or r is None else r)' "$1" "$OUT"
+}
+# ex <CODE> <name> <ask> [args]: passes when the opening prints the code with the exit --outcomes lists for it.
+ex() {
+  local want=$1 name=$2
+  shift 2
+  op "$@"
+  if [ "$OC" = "$want" ] && want_code "$want"; then ok "$name"; else no "$name" "$OC (exit $CODE) $(jf 'd.get("detail")')"; fi
+}
+check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "got [$2] want [$3]"; fi; }
+has() { case "$2" in *"$3"*) ok "$1" ;; *) no "$1" "[$2] lacks [$3]" ;; esac; }
+lacks() { case "$2" in *"$3"*) no "$1" "[$2] holds [$3]" ;; *) ok "$1" ;; esac; }
+detail() { jf 'd["detail"]'; }
+rec() { jf "d['records'][${2:-0}]['$1']"; }
+# record_cmd: runs the recordCommand of the last opening against the fixture state folder.
+record_cmd() {
+  local cmd
+  cmd="$(jf 'd["recordCommand"]')"
+  ( export TOOLKIT_STATE_DIR="$SD"; eval "$cmd" ) >/dev/null
+}
+# main_on_branch: removes the plan worktree and puts the main checkout on the plan branch.
+main_on_branch() { git -C "$M" worktree remove --force "$W" && git -C "$M" switch -q "$BR" && CWD="$M"; }
+# snap: a sha256 of every file under the fixture's git dirs and the note, then git status of each checkout.
+snap() {
+  python3 -I -c 'import hashlib,os,sys
+out = []
+for top in sys.argv[1:]:
+    paths = [top] if os.path.isfile(top) else sorted(os.path.join(d, n) for d, _, fs in os.walk(top) for n in fs)
+    out += ["%s %s" % (p, hashlib.sha256(open(p, "rb").read()).hexdigest()) for p in paths]
+print("\n".join(out))' "$M/.git" "$B" "$NOTE"
+  GIT_OPTIONAL_LOCKS=0 git -C "$M" status --porcelain
+  GIT_OPTIONAL_LOCKS=0 git -C "$W" status --porcelain
+}
+
+# gate:
+mk
+for s in planning approved review blocked abandoned; do
+  NS=$s
+  writenote
+  ex REFUSED_STATUS "gate: status $s refuses" ship
+done
+mk
+pr open
+NS=completed
+writenote
+ex REFUSED_STATUS "gate: a completed note with an open PR refuses" ship
+mk
+NB=""
+writenote
+ex NO_BRANCH "gate: a blank branch refuses" ship
+NB=feature/none
+writenote
+ex NO_BRANCH "gate: a branch that exists nowhere refuses with NO_BRANCH under a recorded worktree" ship
+SEATS="Seat: worktree $M/.claude/worktrees/gone"
+writenote
+ex NO_BRANCH "gate: a branch that exists nowhere refuses with NO_BRANCH under a gone recorded worktree" ship
+SEATS=""
+writenote
+ex NO_WORKTREE "gate: a branch that exists nowhere on a note with no Seat line refuses at the seat check first" ship
+SEATS="Seat: worktree $W"
+NB='a;b'
+writenote
+ex BAD_VALUE "gate: branch a;b refuses by the ref-name pattern" ship
+has "gate: the pattern refusal names the value" "$(detail)" 'a;b'
+NB='a..b'
+writenote
+ex BAD_VALUE "gate: branch a..b refuses by git check-ref-format" ship
+has "gate: the check-ref-format refusal names the value" "$(detail)" 'a..b'
+NB="$BR"
+for pair in 'execute-flow run started|execute-started' 'execute-flow blocked: tests fail|execute-blocked' \
+  'execute-flow adjudicating: 2 findings|execute-adjudicating' 'seat-run started|seat-started' 'seat-run blocked: seat busy|seat-blocked'; do
+  SESS="$(entry s-one worker-execute-a "${pair%%|*}")"
+  writenote
+  fo "${pair##*|}" s-one
+  ex EXECUTE_OWNS "gate: summary '${pair%%|*}' on a plan route belongs to the execute flow" ship
+done
+SESS="$(entry s-one worker-execute-a 'execute-flow stopped: two findings')"
+writenote
+fo execute-stopped s-one
+ex NOT_READY "gate: summary 'execute-flow stopped:' is not ready" ship
+SESS="$(entry s-one worker-execute-a 'built the slice by hand')"
+writenote
+ex SUMMARY_UNKNOWN "gate: a free summary on a plan route refuses" ship
+has "gate: the unknown summary refusal names the summary" "$(detail)" 'built the slice by hand'
+SESS="$(entry s-one worker-execute-a 'execute-flow finished: ok'; entry s-two worker-ship-b 'worker-ship-b: in progress')"
+writenote
+fo execute-finished s-one
+ex OPENED "gate: a placeholder-last note passes on the entry before it" ship
+P0=$PLAN
+PLAN=Bad_Slug
+writenote
+PLAN=$P0
+ex BAD_VALUE "gate: a bad plan slug refuses" ship
+has "gate: the slug refusal names the value" "$(detail)" 'Bad_Slug'
+printf -- '---\nplan: %s\nstatus: in-progress\n\tbranch: x\n---\n' "$PLAN" > "$NOTE"
+ex NOTE_UNREADABLE "gate: a malformed frontmatter refuses" ship
+NOTE="$F/vault/plan - missing.md"
+ex NOTE_UNREADABLE "gate: a missing note refuses" ship
+mk
+for pair in 'execute-flow finished: seat fix|execute-finished-seat-fix|OPENED' 'execute-flow finished:|execute-finished|OPENED' \
+  'seat-run finished:|seat-finished|OPENED' 'direct-route finished: seat fix|direct-finished-seat-fix|OPENED' \
+  'direct-route finished:|direct-finished|OPENED' 'ship-flow stopped:|ship-stopped|OPENED' \
+  'ship-flow finished: closing cleanup|ship-finished-cleanup|OPENED' 'ship-flow finished:|ship-finished|OPENED' \
+  'execute-flow run started|execute-started|EXECUTE_OWNS' 'execute-flow blocked:|execute-blocked|EXECUTE_OWNS' \
+  'execute-flow adjudicating:|execute-adjudicating|EXECUTE_OWNS' 'seat-run started|seat-started|EXECUTE_OWNS' \
+  'seat-run blocked:|seat-blocked|EXECUTE_OWNS' 'execute-flow stopped:|execute-stopped|NOT_READY'; do
+  code="${pair#*|}"
+  SESS="$(entry s-one worker-execute-a "${pair%%|*} x")"
+  writenote
+  fo "${code%|*}" s-one
+  ex "${pair##*|}" "gate: the flow outcome ${code%|*} gives ${pair##*|}" ship
+done
+
+# summary check:
+mk
+ex OPENED "summary check: a matching pair passes" ship
+check "summary check: flowOutcome is the fact's code" "$(jf 'd["flowOutcome"]')" execute-finished
+mk
+SD="$F/state-empty"
+ex FACT_MISSING "summary check: a missing fact refuses" ship
+has "summary check: FACT_MISSING names a skipped put" "$(detail)" 'skipped its put'
+has "summary check: FACT_MISSING names a summary from a toolkit version that records no flow-outcome fact" "$(detail)" 'records no flow-outcome fact'
+has "summary check: the record command carries the last entry id" "$(jf 'd["recordCommand"]')" "--session 's-one'"
+record_cmd
+ex OPENED "summary check: after FACT_MISSING with the summary true, the record command gives OPENED" ship
+mk
+SESS="$(entry s-one worker-execute-a 'execute-flow blocked: tests fail')"
+writenote
+ex FACT_MISMATCH "summary check: a stale execute-finished fact after a later blocked summary refuses" ship
+mk
+fo execute-blocked s-one
+ex FACT_MISMATCH "summary check: a stale execute-blocked fact under a finished summary refuses" ship
+record_cmd
+ex OPENED "summary check: after the stale fact with the summary true, the record command gives OPENED" ship
+mk
+fo ship-stopped s-ship
+ex FACT_MISMATCH "summary check: a ship-stopped fact newer than an execute-flow finished summary refuses" ship
+SESS="$(entry s-one worker-execute-a 'ship-flow stopped: the session died')"
+writenote
+op ship
+record_cmd
+ex OPENED "summary check: after the fact newer than the summary, the rewrite and the record command give OPENED" ship
+mk
+fo execute-finished s-other
+ex FACT_MISMATCH "summary check: a matching code from another session refuses" ship
+has "summary check: the session mismatch names the fact's session" "$(detail)" 's-other'
+has "summary check: the session mismatch names the entry's session" "$(detail)" 's-one'
+mk
+SESS="$(entry s-one worker-execute-a 'ship-flow stopped: resumed'; entry s-two worker-execute-b 'execute-flow finished: ok')"
+writenote
+fo execute-finished s-two
+fo ship-stopped s-one
+ex FACT_MISMATCH "summary check: a resumed session that updated its earlier entry in place refuses" ship
+SESS="$(entry s-one worker-execute-a 'ship-flow stopped: resumed'; entry s-two worker-execute-b 'ship-flow stopped: resumed')"
+writenote
+op ship
+record_cmd
+ex OPENED "summary check: after the resumed session, the rewrite of the last entry and the record command give OPENED" ship
+
+# closing owed:
+mk
+SESS="$(entry s-one worker-execute-a 'built the slice')"
+for r in execute direct-drive direct-chain; do
+  NR=$r
+  writenote
+  ex CLOSING_OWED "closing owed: a free summary on route $r" ship
+done
+NR=direct-drive
+SESS="$(entry s-one worker-execute-a 'seat-run blocked: seat busy')"
+writenote
+fo seat-blocked s-one
+ex CLOSING_OWED "closing owed: a seat-run blocked summary on a direct note" ship
+NR=plan
+SESS="$(entry s-one worker-execute-a 'built the slice')"
+writenote
+ex SUMMARY_UNKNOWN "closing owed: the same free summary on a plan route" ship
+mk
+fo ship-finished s-one
+NR=direct-chain
+SESS="$(entry s-one worker-execute-a 'built the slice')"
+writenote
+ex CLOSING_OWED "closing owed: an earlier ship-finished fact and a later build summary on a direct note" ship
+fo direct-finished s-one
+SESS="$(entry s-one worker-execute-a 'direct-route finished: built')"
+writenote
+ex OPENED "closing owed: after the direct-finished put and the closing summary" ship
+
+# worktree:
+mk
+ex OPENED "worktree: a recorded worktree git shows on the plan branch goes on" ship
+check "worktree: the root is the recorded worktree" "$(rec root)" "$W"
+check "worktree: the record's worktree is the recorded worktree" "$(rec worktree)" "$W"
+SEATS="Seat: worktree $W, holder worker-execute-z (running) kept the main checkout"
+writenote
+ex OPENED "worktree: the holder form of the line goes on" ship
+check "worktree: the holder form roots at its path" "$(rec root)" "$W"
+SEATS=""
+writenote
+ex SEAT_DIFFERS "worktree: a worktree on the branch with no Seat line refuses" ship
+mk
+git -C "$M" worktree add -q -b other "$M/.claude/worktrees/other" main
+SEATS="Seat: worktree $M/.claude/worktrees/other"
+writenote
+ex SEAT_DIFFERS "worktree: a line naming a worktree on another branch refuses" ship
+has "worktree: SEAT_DIFFERS names the recorded root" "$(detail)" "$M/.claude/worktrees/other"
+has "worktree: SEAT_DIFFERS names where git shows the branch" "$(detail)" "$W"
+mkdir -p "$M/.claude/worktrees/plain"
+SEATS="Seat: worktree $M/.claude/worktrees/plain"
+writenote
+ex SEAT_DIFFERS "worktree: a line naming a directory that is no listed worktree refuses" ship
+SEATS="Seat: worktree $F/elsewhere"
+writenote
+ex BAD_VALUE "worktree: a line path outside .claude/worktrees refuses" ship
+has "worktree: the seat path refusal names the path" "$(detail)" "$F/elsewhere"
+mk
+git -C "$M" worktree remove --force "$W"
+CWD="$M"
+ex NO_WORKTREE "worktree: a gone recorded worktree with the branch checked out nowhere refuses" ship
+has "worktree: NO_WORKTREE names the line state" "$(detail)" 'the recorded worktree is gone'
+has "worktree: NO_WORKTREE names the git state" "$(detail)" 'nowhere'
+has "worktree: NO_WORKTREE says to make a worktree by section 2a" "$(detail)" 'section 2a'
+git -C "$M" worktree add -q "$F/outside" "$BR"
+SEATS=""
+writenote
+ex SEAT_DIFFERS "worktree: a worktree git shows on the branch outside .claude/worktrees refuses" ship
+has "worktree: that refusal names the path" "$(detail)" "$F/outside"
+mk
+rm -rf "$M/.claude/worktrees/$PLAN"
+CWD="$M"
+ex NO_WORKTREE "worktree: a prunable entry counts as no worktree" ship
+mk
+main_on_branch
+SEATS=""
+writenote
+ex NO_WORKTREE "worktree: the main checkout on the branch with no Seat line refuses a ship" ship
+SEATS="Seat: worktree $W"
+writenote
+ex OPENED "worktree: the main checkout on the branch with a gone recorded worktree goes on" ship
+check "worktree: that run roots at the main checkout" "$(rec root)" "$M"
+check "worktree: that record carries no worktree" "$(rec worktree)" ""
+MS="$(git -C "$M" rev-parse main)"
+pr merged "$MS"
+pms "$M" app "$MS" red
+SEATS=""
+writenote
+ex NO_WORKTREE "worktree: the main checkout with no Seat line refuses a release-only ask" ship
+ex OPENED "worktree: the closing cleanup with no Seat line goes on from main" cleanup
+check "worktree: that cleanup roots at the main checkout" "$(rec root)" "$M"
+SEATS="Seat: worktree $W"
+writenote
+ex OPENED "worktree: a release-only ask whose line names a gone directory goes on" ship
+check "worktree: that release-only run roots at the main checkout" "$(rec root)/$(rec startAt)" "$M/release"
+mk
+git -C "$W" switch -q --detach
+ex NO_WORKTREE "worktree: a recorded worktree on a detached HEAD refuses a ship" ship
+MS="$(git -C "$M" rev-parse main)"
+pr merged "$MS"
+ex OPENED "worktree: a single-repo closing cleanup goes on from a detached recorded worktree" cleanup
+check "worktree: that cleanup roots at the line's path" "$(rec root)" "$W"
+check "worktree: that cleanup's worktree is the line's path" "$(rec worktree)" "$W"
+pms "$M" app "$MS" red
+ex OPENED "worktree: a release-only ask goes on from a detached recorded worktree" ship
+check "worktree: that release-only run roots at the line's path" "$(rec root)/$(rec startAt)" "$W/release"
+
+# start:
+mk
+printf 'two\n' > "$W/f.txt"
+printf 'f.txt\n' > "$F/paths"
+op ship --paths-file "$F/paths"
+check "start: rule 1, a dirty staging path starts at commit" "$(rec startAt)" commit
+ex USAGE "start: a paths file that does not exist refuses" ship --paths-file "$F/no-such-file"
+git -C "$W" checkout -q -- f.txt
+for name in 'q"x.txt' 'arrow -> x.txt' 'back\slash.txt' "$(printf 'tab\tx.txt')"; do
+  printf 'new\n' > "$W/$name"
+  printf '%s\n' "$name" > "$F/paths"
+  op ship --paths-file "$F/paths"
+  check "start: rule 1, a dirty staging path named [$name] starts at commit" "$(rec startAt)" commit
+  rm -f "$W/$name"
+done
+printf 'two\n' > "$W/f.txt"
+git -C "$W" commit -q -am two
+op ship
+check "start: rule 2, a head the remote does not hold starts at push" "$(rec startAt)" push
+check "start: the record carries head" "$(rec head)" "$(git -C "$W" rev-parse HEAD)"
+check "start: the record carries branch" "$(rec branch)" "$BR"
+mk
+op ship
+check "start: rule 3, no PR starts at mr" "$(rec startAt)" mr
+check "start: no ship-commit fact gives an empty recordedSha" "$(rec recordedSha)" ""
+check "start: neither a note key nor a Base branch line leaves baseBranch unset" "$(rec baseBranch)" null
+check "start: reviewStatuses come from the origin copy" "$(rec reviewStatuses)" '["ci/build"]'
+check "start: a repo with no CI path reads noCiConfig true" "$(rec noCiConfig)" true
+pr open
+op ship
+check "start: rule 4, an open PR starts at merge" "$(rec startAt)" merge
+sc "$M" app 0123456789abcdef0123456789abcdef01234567
+op ship
+check "start: a ship-commit fact sets recordedSha" "$(rec recordedSha)" 0123456789abcdef0123456789abcdef01234567
+NX="base_branch: develop"
+writenote
+op ship
+check "start: the note's base_branch with no Base branch line gives the note key" "$(rec baseBranch)" develop
+has "start: a base branch origin does not hold names the unread Review statuses in dropped" "$(rec dropped)" 'reviewStatuses unread, origin/develop'
+NX=""
+writenote
+printf 'Base branch: release-line\n' >> "$M/CLAUDE.md"
+op ship
+check "start: a Base branch line with no note key gives that line" "$(rec baseBranch)" release-line
+printf 'Review statuses: ci/build\n' > "$M/CLAUDE.md"
+printf 'Review statuses: ci/worktree-only\n' > "$W/CLAUDE.md"
+op ship
+check "start: a Review statuses line in the worktree copy only does not reach reviewStatuses" "$(rec reviewStatuses)" '["ci/build"]'
+: > "$W/.travis.yml"
+op ship
+check "start: a repo whose only CI file is .travis.yml reads noCiConfig false" "$(rec noCiConfig)" false
+check "start: a repo with no tag reads tagName v0.1.0" "$(rec tagName)" v0.1.0
+git -C "$M" tag v1.9.0 main && git -C "$M" tag v1.10.0 main && git -C "$M" push -q "$B" v1.9.0 v1.10.0 2>/dev/null
+op ship
+check "start: tagName raises the patch of the highest version, v1.10.0 above v1.9.0" "$(rec tagName)" v1.10.1
+mk
+mkdir -p "$W/.github/workflows" "$W/scripts" "$W/tools"
+: > "$W/scripts/a.sh"
+: > "$W/scripts/b.sh"
+: > "$W/tools/c.py"
+: > "$W/verify.sh"
+wf() { printf '%s\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: echo\n' "$1" > "$W/.github/workflows/ci.yml"; git -C "$W" add .github && git -C "$W" commit -q -m wf; }
+wf 'on: pull_request'
+op ship
+check "start: a slice workflow with no push trigger reads noPostMergeCi true" "$(rec noPostMergeCi)" true
+wf 'on: push'
+op ship
+check "start: a slice workflow on: push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf 'on: [push, pull_request]'
+op ship
+check "start: a slice workflow on a list holding push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  push:\n    branches: [main]')"
+op ship
+check "start: a slice workflow with a block push key reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n- push')"
+op ship
+check "start: a slice workflow with push in a list at the key's indent reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  "push":\n    branches: [main]')"
+op ship
+check "start: a slice workflow with a double-quoted block push key reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  'push':\n    branches: [main]")"
+op ship
+check "start: a slice workflow with a single-quoted block push key reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  - "push"')"
+op ship
+check "start: a slice workflow with a double-quoted push list item reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  - 'push'")"
+op ship
+check "start: a slice workflow with a single-quoted push list item reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf 'on: "push"'
+op ship
+check "start: a slice workflow on a double-quoted push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "on: ['push', pull_request]"
+op ship
+check "start: a slice workflow on a flow list holding a single-quoted push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on: [\n    pull_request,\n  ]')"
+op ship
+check "start: a slice workflow whose on value the reader cannot classify reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  \"pull_request\":\n  'workflow_dispatch':")"
+op ship
+check "start: a slice workflow with quoted block event keys and no push reads noPostMergeCi true" "$(rec noPostMergeCi)" true
+wf "$(printf 'on:\n  -\n    push')"
+op ship
+check "start: a slice workflow with a push list item whose dash stands alone reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  pull_request:\n    paths:\n      - src/**')"
+op ship
+check "start: a slice workflow with a nested filter list under a non-push event reads noPostMergeCi true" "$(rec noPostMergeCi)" true
+printf 'on:\n  push:\n    tags: [v*]\njobs:\n  t:\n    steps:\n      - run: |\n          ./scripts/a.sh && FOO=1 python3 tools/c.py\n          source scripts/b.sh\n' > "$W/.github/workflows/ci.yml"
+printf 'test:\n  script:\n  - bash -o pipefail ./verify.sh\n' > "$W/.gitlab-ci.yml"
+op ship
+check "start: ciScripts holds every repo file a CI step runs" "$(rec ciScripts)" '["scripts/a.sh", "tools/c.py", "scripts/b.sh", "verify.sh"]'
+check "start: tagTrigger names the first tags line" "$(rec tagTrigger)" '.github/workflows/ci.yml:3'
+mk
+printf 'Review statuses: ci/build\nMR review comment: @codex review\nMR review bot: bad bot!\n' > "$M/CLAUDE.md"
+op ship
+check "start: an MR review bot failing its pattern leaves reviewBot unset" "$(rec reviewBot)" null
+check "start: dropped names that bot value" "$(rec dropped)" '["reviewBot bad bot!"]'
+check "start: a valid MR review comment on GitHub sets reviewComment" "$(rec reviewComment)" '@codex review'
+printf 'Review statuses: ci/build\nMR review bot: review-app[bot]\n' > "$M/CLAUDE.md"
+op ship
+check "start: a valid MR review bot sets reviewBot" "$(rec reviewBot)" 'review-app[bot]'
+mkdir -p "$W/.github"
+printf 'Template body\n' > "$W/.github/pull_request_template.md"
+printf '.github/pull_request_template.md\n' > "$F/paths"
+op ship --paths-file "$F/paths"
+check "start: a template only in the staging list is the template" "$(rec template)" .github/pull_request_template.md
+check "start: that template's text is the working copy" "$(rec templateText)" 'Template body'
+
+# rule 5:
+merged_fixture
+pms "$M" app "$MS" green
+ex ALREADY_MERGED "rule 5: a green fact gives ALREADY_MERGED" ship
+pms "$M" app "$MS" red
+ex OPENED "rule 5: a red fact opens" ship
+check "rule 5: a red fact starts at release" "$(rec startAt)" release
+pms "$M" app "$MS" pending
+op ship
+check "rule 5: a pending fact starts at release" "$(rec startAt)" release
+pms "$M" app "$MS" unread
+op ship
+check "rule 5: an unread fact starts at release" "$(rec startAt)" release
+merged_fixture
+pms "$M" app "$MS" unread
+pms "$M" app "$MS" green
+ex ALREADY_MERGED "rule 5: a later green fact after an unread fact on the same sha gives ALREADY_MERGED" ship
+merged_fixture
+NX="tag_merge: false"
+writenote
+ex ALREADY_MERGED "rule 5: no fact gives ALREADY_MERGED" ship
+NX=""
+writenote
+ex ALREADY_MERGED "rule 5: tag_merge absent with no tag on the merge sha gives ALREADY_MERGED" ship
+NX="tag_merge: true"
+writenote
+op ship
+check "rule 5: no tag on the merge sha under tag_merge true starts at release" "$(rec startAt)" release
+git -C "$M" tag v1.2.0 "$MS" && git -C "$M" push -q "$B" v1.2.0 2>/dev/null
+echo fail > "$F/release"
+ex HOST_READ_FAILED "rule 5: a release view failure refuses" ship
+echo found > "$F/release"
+ex ALREADY_MERGED "rule 5: a tag with its release entry and no fact gives ALREADY_MERGED" ship
+check "rule 5: the merge sha's tag names the tag" "$(rec tagName)" v1.2.0
+rm -f "$F/release"
+op ship
+check "rule 5: a carried tag with no release entry starts at release" "$(rec startAt)" release
+echo found > "$F/release"
+NX=""
+writenote
+op cleanup
+check "rule 5: the cleanup ask on a merged note starts at release" "$(rec startAt)" release
+printf 'two\n' > "$W/f.txt"
+printf 'f.txt\n' > "$F/paths"
+op cleanup --paths-file "$F/paths"
+check "rule 5: a dirty tree never reroutes the cleanup" "$(rec startAt)" release
+NC=mr
+writenote
+pms "$M" app "$MS" red
+ex ALREADY_MERGED "rule 5: a merged note under ceiling mr gives ALREADY_MERGED" ship
+merged_fixture
+NX="tag_merge: true"
+writenote
+git -C "$M" tag -a v2.0.0 -m two "$MS" && git -C "$M" push -q "$B" v2.0.0 2>/dev/null
+echo found > "$F/release"
+ex ALREADY_MERGED "rule 5: an annotated tag that peels to the merge sha counts as carried" ship
+check "rule 5: the annotated tag names the tag" "$(rec tagName)" v2.0.0
+merged_fixture
+pms "$M" app "$MS" green
+NS=completed
+writenote
+ex ALREADY_MERGED "rule 5: a completed merged note with a green fact gives ALREADY_MERGED, not REFUSED_STATUS" ship
+mk
+pr open
+ex NOT_MERGED "rule 5: the cleanup ask on an open PR refuses" cleanup
+merged_fixture
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR" && git -C "$B" update-ref -d "refs/heads/$BR"
+CWD="$M"
+ex ALREADY_MERGED "rule 5: a merged note whose local branch and worktree are gone gives ALREADY_MERGED" ship
+op cleanup
+check "rule 5: a missing worktree never reroutes the cleanup" "$(rec startAt)" release
+merged_fixture
+git -C "$M" worktree remove --force "$W"
+CWD="$M"
+ex NO_WORKTREE "rule 5: a merged note whose worktree is gone and whose remote branch is kept stops at NO_WORKTREE" ship
+check "rule 5: that ship ask starts at push, because rule 2 compares the remote branch with the main checkout's HEAD" "$(rec startAt)" push
+op cleanup
+check "rule 5: the closing cleanup on that note starts at release" "$OC/$(rec startAt)" OPENED/release
+merged_fixture
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
+CWD="$M"
+ex NO_BRANCH "rule 5: a merged note whose worktree and local branch are gone and whose remote branch is kept stops at NO_BRANCH" ship
+
+# handoff:
+mk
+git -C "$M" symbolic-ref -d refs/remotes/origin/HEAD
+refs_before="$(git -C "$M" for-each-ref; git -C "$M" symbolic-ref -q refs/remotes/origin/HEAD)"
+ex HANDOFF_SET_HEAD "handoff: origin/HEAD unset refuses" ship
+check "handoff: the handoff line names the root" "$(jf 'd["handoff"]')" "! cd '$W' && git remote set-head origin --auto"
+check "handoff: refs stay unchanged" "$(git -C "$M" for-each-ref; git -C "$M" symbolic-ref -q refs/remotes/origin/HEAD)" "$refs_before"
+git -C "$M" symbolic-ref refs/remotes/origin/HEAD 'refs/remotes/origin/ma+in'
+ex BAD_VALUE "handoff: a default branch failing the pattern refuses" ship
+has "handoff: that refusal names the default branch" "$(detail)" 'ma+in'
+git -C "$M" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$BR"
+ex REFUSED_BRANCH "handoff: the branch equal to the default branch refuses" ship
+git -C "$M" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+NX="base_branch: ba+se"
+writenote
+ex BAD_VALUE "handoff: a base branch failing the pattern refuses" ship
+has "handoff: that refusal names the base branch" "$(detail)" 'ba+se'
+NX="base_branch: $BR"
+writenote
+ex REFUSED_BRANCH "handoff: the branch equal to baseBranch refuses" ship
+mk
+NB=main
+SEATS="Seat: worktree $M/.claude/worktrees/gone"
+writenote
+CWD="$M"
+ex REFUSED_BRANCH "handoff: the branch main refuses" ship
+mk master
+ex REFUSED_BRANCH "handoff: the branch master refuses" ship
+has "handoff: REFUSED_BRANCH names the branch" "$(detail)" master
+
+# read-only:
+mk
+before="$(snap)"
+ex OPENED "read-only: an opening run before the hash check" ship
+check "read-only: git dirs, the note and git status are identical after an OPENED run" "$(snap)" "$before"
+SEATS=""
+writenote
+before="$(snap)"
+ex SEAT_DIFFERS "read-only: a refusing run before the hash check" ship
+check "read-only: git dirs, the note and git status are identical after a refusal" "$(snap)" "$before"
+SEATS="Seat: worktree $W"
+writenote
+op ship
+plain="$OUT"
+N=$((N + 1))
+git init -q "$T/other-$N"
+export GIT_DIR="$T/other-$N/.git"
+op ship
+unset GIT_DIR
+check "read-only: GIT_DIR set to another repo gives the same output" "$OUT" "$plain"
+export TOOLKIT_OPENING_TEST_CALL='git push origin x'
+ex CALL_REFUSED "read-only: a call outside the read list prints CALL_REFUSED" ship
+unset TOOLKIT_OPENING_TEST_CALL
+if git -C "$B" rev-parse -q --verify refs/heads/x >/dev/null || grep -q "	push	" "$LOG"; then no "read-only: the refused push never runs"; else ok "read-only: the refused push never runs"; fi
+OUT="$(cd "$CWD" && env -u TOOLKIT_STATE_DIR PATH="$STUBS:$PATH" TEST_FX="$F" TEST_LSREMOTE_DIR="$LSR" TEST_LOG="$LOG" \
+  TOOLKIT_OPENING_TEST_CALL='git push origin x' python3 -I "$OPEN" open --note "$NOTE" --ask ship --format json 2>"$T/err")"
+lacks "read-only: with TOOLKIT_STATE_DIR unset the test call seam stays off" "$(jf 'd["outcome"]')" CALL_REFUSED
+mk
+git -C "$M" remote set-url origin ssh://example.invalid/o/app.git
+export GIT_SSH_COMMAND="touch $F/ssh-ran; false"
+op ship
+unset GIT_SSH_COMMAND
+if [ -e "$F/ssh-ran" ]; then ok "read-only: an inherited GIT_SSH_COMMAND reaches the opening's ls-remote"; else no "read-only: an inherited GIT_SSH_COMMAND reaches the opening's ls-remote" "$OC $(detail)"; fi
+# allowed <table> <tool> <args...>: prints True when observe.py's matcher takes the call, against READS or STATE_GIT_READS.
+allowed() {
+  python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("observe", sys.argv[1])
+m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+print(m.allowed(sys.argv[3], tuple(sys.argv[4:]), None if sys.argv[2] == "READS" else m.STATE_GIT_READS))' "$OBSERVE" "$@"
+}
+check "read-only: the matcher refuses git push against READS" "$(allowed READS git push origin x)" False
+check "read-only: the matcher refuses git push against STATE_GIT_READS" "$(allowed STATE git push origin x)" False
+check "read-only: the matcher refuses git config core.worktree x against STATE_GIT_READS" "$(allowed STATE git config core.worktree x)" False
+check "read-only: the matcher refuses gh pr merge against READS" "$(allowed READS gh pr merge 1)" False
+check "read-only: the matcher refuses a branch slot value that begins with a dash" "$(allowed READS git check-ref-format --branch -x)" False
+check "read-only: the matcher takes a listed read" "$(allowed READS git check-ref-format --branch feature/x)" True
+
+# token:
+mk
+git -C "$M" remote set-url origin 'https://u:SECRET@github.com/o/r.git'
+op ship
+check "token: a token origin still opens" "$OC" OPENED
+lacks "token: no token in JSON stdout or stderr" "$OUT$(cat "$T/err")" SECRET
+check "token: the repo header drops the user and token part" "$(rec repoHeader)" github.com/o/r
+FMT=text
+op ship
+FMT=json
+lacks "token: no token in text stdout or stderr" "$OUT$(cat "$T/err")" SECRET
+git -C "$M" remote set-url origin 'https://u:SECRET@127.0.0.1:9/x.git'
+ex HOST_READ_FAILED "token: an unreachable token origin refuses" ship
+lacks "token: no token in that refusal" "$OUT$(cat "$T/err")" SECRET
+mk
+mkdir -p "$W/.github"
+printf 'Contact a@b.c: before review\n' > "$W/.github/pull_request_template.md"
+git -C "$W" add .github && git -C "$W" commit -q -m template
+op ship
+check "token: a PR template holding a@b.c: comes back byte-identical" \
+  "$(jf "d['records'][0]['templateText'] == open('$W/.github/pull_request_template.md', encoding='utf-8').read()")" true
+
+# several repos:
+# srx: a several-repos fixture from several-repos-fixture.sh, shop on a github.com origin served from its bare repo, payments on a
+# local path origin that reads as gitlab, each main checkout with its own Base branch line, and a note with the gate fields.
+srx() {
+  N=$((N + 1))
+  F="$T/f$N"
+  mkdir -p "$F/pr"
+  several_repos_fixture "$F" || { echo "FATAL: several-repos fixture failed" >&2; exit 3; }
+  PLAN=$SR_PLAN SD="$F/state" NOTE="$SR_NOTE" CWD="$SR_PROJECTS" LSR="$F/origins/$SR_REPO1.git"
+  {
+    git -C "$SR_WT1" push -q origin "$SR_BRANCH1" && git -C "$SR_MAIN1" remote set-url origin "https://github.com/o/$SR_REPO1.git"
+  } >/dev/null 2>&1 || { echo "FATAL: several-repos fixture push failed" >&2; exit 3; }
+  printf 'Base branch: main\n' > "$SR_MAIN1/CLAUDE.md"
+  printf 'Base branch: develop\n' > "$SR_MAIN2/CLAUDE.md"
+  SR_MODS="" SR_SEATS="$(printf 'Seat: worktree %s\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
+  srnote
+  fo execute-finished s-one
+}
+srnote() {
+  {
+    printf -- '---\nplan: %s\nrepo: %s\nstatus: %s\nroute: plan\nceiling: merge\nbranch: %s\n' "$SR_PLAN" "$SR_REPO1" "${SR_STATUS:-in-progress}" "${SR_TOP_BRANCH:-}"
+    if [ -n "$SR_MODS" ]; then
+      printf 'repos:\nmodules:\n%s\n' "$SR_MODS"
+    else
+      printf 'repos:\n  - repo: %s\n    branch: %s\n    mr:\n  - repo: %s\n    branch: %s\n    mr:\n' "$SR_REPO1" "$SR_BRANCH1" "$SR_REPO2" "$SR_BRANCH2"
+    fi
+    printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$(entry s-one worker-execute-a 'execute-flow finished: ok')" \
+      "$SR_PLAN" "$SR_SEATS"
+  } > "$SR_NOTE"
+}
+SR_TOP_BRANCH=""
+srx
+ex OPENED "several repos: a run from the projects root opens" ship
+check "several repos: two blocks in ship order" "$(jf '[r["name"] for r in d["records"]]')" '["shop", "payments"]'
+check "several repos: each block has its own root" "$(jf '[r["root"] for r in d["records"]]')" "[\"$SR_WT1\", \"$SR_WT2\"]"
+check "several repos: each block reads its own host" "$(jf '[r["host"] for r in d["records"]]')" '["github", "gitlab"]'
+check "several repos: each block reads its own default branch" "$(jf '[r["defaultBranch"] for r in d["records"]]')" '["main", "main"]'
+check "several repos: each block reads its own Base branch line" "$(jf '[r["baseBranch"] for r in d["records"]]')" '["main", "develop"]'
+check "several repos: each block has its own startAt" "$(jf '[r["startAt"] for r in d["records"]]')" '["mr", "push"]'
+check "several repos: repoRoot is the projects root" "$(jf 'd["repoRoot"]')" "$SR_PROJECTS"
+check "several repos: several is true" "$(jf 'd["several"]')" true
+CWD="$SR_MAIN1"
+ex WRONG_PLACE "several repos: a run from inside a checkout refuses" ship
+CWD="$SR_PROJECTS"
+mv "$SR_MAIN2" "$SR_MAIN2.away"
+ex WRONG_PLACE "several repos: a missing repo directory refuses" ship
+mv "$SR_MAIN2.away" "$SR_MAIN2"
+MS1="$(git -C "$SR_MAIN1" rev-parse main)"
+pr merged "$MS1" "$SR_BRANCH1"
+ex OPENED "several repos: a merged repo does not stop the other" ship
+check "several repos: a merged repo gets merged true" "$(rec merged 0)" true
+git -C "$SR_MAIN1" worktree remove --force "$SR_WT1" && git -C "$SR_MAIN1" branch -q -D "$SR_BRANCH1" \
+  && git -C "$F/origins/$SR_REPO1.git" update-ref -d "refs/heads/$SR_BRANCH1"
+git -C "$SR_WT2" push -q origin "$SR_BRANCH2" 2>/dev/null
+mr opened "$(git -C "$SR_WT2" rev-parse HEAD)" "$SR_BRANCH2"
+ex OPENED "several repos: after pass 2 merged the first repo and removed its worktree and branch, the call opens" ship
+check "several repos: the first repo's result is merged" "$(rec result 0)/$(rec merged 0)" merged/true
+check "several repos: the second repo starts at merge" "$(rec startAt 1)" merge
+printf 'more\n' > "$SR_WT2/g.txt"
+git -C "$SR_WT2" add g.txt && git -C "$SR_WT2" commit -q -m more
+ex OPENED "several repos: a later ask after a partial pass 2 opens" ship
+check "several repos: after the partial pass 2 the first repo stays merged" "$(rec result 0)" merged
+check "several repos: after the partial pass 2 the second repo resumes at push" "$(rec startAt 1)" push
+SR_STATUS=completed
+srnote
+ex REFUSED_STATUS "several repos: a completed note with a repo at push refuses" ship
+git -C "$SR_MAIN2" symbolic-ref -d refs/remotes/origin/HEAD
+ex HANDOFF_SET_HEAD "several repos: a completed note keeps a repo's own refusal" ship
+git -C "$SR_MAIN2" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$SR_WT2" push -q origin "$SR_BRANCH2" 2>/dev/null
+MS2="$(git -C "$SR_WT2" rev-parse HEAD)"
+mr merged "$MS2" "$SR_BRANCH2"
+pms "$SR_MAIN2" "$SR_REPO2" "$MS2" red
+ex OPENED "several repos: a completed note with one repo merged and one at release opens" ship
+check "several repos: that ask holds the merged repo and the release" "$(rec result 0)/$(rec startAt 1)" merged/release
+SR_STATUS=""
+srx
+printf 'Base branch: main\n' > "$SR_MAIN2/CLAUDE.md"
+op ship
+check "several repos: a GitLab repo with no CI path reads noCiConfig true" "$(rec noCiConfig 1)" true
+printf '{"id":1,"ci_config_path":"ci/pipeline.yml"}\n' > "$F/glproject"
+op ship
+check "several repos: a GitLab ci_config_path reads noCiConfig and noPostMergeCi false" "$(rec noCiConfig 1)/$(rec noPostMergeCi 1)" false/false
+printf 'MR review comment: @codex review\n' >> "$SR_MAIN2/CLAUDE.md"
+op ship
+check "several repos: an MR review comment on GitLab is dropped" "$(rec reviewComment 1)/$(rec dropped 1)" 'null/["reviewComment @codex review"]'
+
+# modules:
+# mdx [nested|external]: a several-repos fixture whose note ships shop with one module acme/pay. A nested module is a checkout at
+# <shop worktree>/vendor/acme/pay on MB. An external module is the checkout <projects>/pay with a plan worktree, named by the
+# Module checkout path line and shop's composer.lock.
+mdx() {
+  srx
+  P="$SR_MAIN1" PW="$SR_WT1" MP="$SR_WT1/vendor/acme/pay" MB="feature/mod" SR_TOP_BRANCH="$SR_BRANCH1" SR_SEATS="Seat: worktree $SR_WT1"
+  if [ "$1" = nested ]; then
+    {
+      git init -q -b main "$MP" && git init -q --bare -b main "$F/origins/pay.git" && git -C "$MP" commit -q --allow-empty -m init \
+        && git -C "$MP" remote add origin "$F/origins/pay.git" && git -C "$MP" push -q origin main && git -C "$MP" remote set-head origin main \
+        && git -C "$MP" switch -q -c "$MB"
+    } >/dev/null 2>&1 || { echo "FATAL: nested module fixture failed" >&2; exit 3; }
+  else
+    several_repos_module pay || { echo "FATAL: external module fixture failed" >&2; exit 3; }
+    MB="$SR_MOD_BRANCH" MW="$SR_MOD_WT" C="$SR_MOD_MAIN"
+    printf 'Module checkout path: <repo>\n' > "$P/CLAUDE.md"
+    lock "$F/origins/pay.git" > "$P/composer.lock"
+  fi
+  modnote acme/pay vendor/acme/pay
+}
+lock() { printf '{"packages":[{"name":"acme/pay","source":{"type":"git","url":"%s"}}]}\n' "$1"; }
+modnote() {
+  SR_MODS="$(printf '  - name: %s\n    path: %s\n    branch: %s' "$1" "$2" "$MB")"
+  srnote
+}
+mdx nested
+SR_SEATS="Seat: worktree $SR_MAIN1/elsewhere"
+srnote
+ex BAD_VALUE "modules: a project seat path failing the seat path rule refuses with its own reason" ship
+has "modules: that refusal names the seat path" "$(detail)" "$SR_MAIN1/elsewhere"
+SR_SEATS="Seat: worktree $SR_WT1"
+srnote
+printf 'Base branch: mod-base\n' > "$MP/CLAUDE.md"
+ex OPENED "modules: a nested module on its branch opens" ship
+check "modules: the nested module's root is the worktree plus its path" "$(rec root 0)" "$MP"
+check "modules: the nested module's baseBranch comes from its own CLAUDE.md" "$(rec baseBranch 0)" mod-base
+check "modules: the project block stops at mr" "$(rec stopsAtMr 1)" true
+check "modules: a project with only nested modules has the project worktree as repoRoot" "$(jf 'd["repoRoot"]')" "$PW"
+printf 'new\n' > "$MP/new.txt"
+printf 'vendor/acme/pay/new.txt\n' > "$F/paths"
+op ship --paths-file "$F/paths"
+check "modules: a dirty staging path under a nested module starts that module at commit" "$(rec startAt 0)" commit
+check "modules: that path does not start the project at commit" "$(rec startAt 1)" mr
+git -C "$MP" switch -q main
+ex REFUSED_MODULE "modules: a nested module on the wrong branch refuses" ship
+git -C "$MP" switch -q "$MB"
+mv "$MP" "$F/pay-away"
+ex REFUSED_MODULE "modules: a nested module with no checkout refuses" ship
+ln -s "$F/pay-away" "$MP"
+ex REFUSED_MODULE "modules: a symlinked module path leaving the worktree refuses" ship
+rm "$MP"
+mv "$F/pay-away" "$MP"
+modnote acme/pay vendor/../vendor/acme/pay
+ex BAD_VALUE "modules: a .. module path refuses" ship
+has "modules: that refusal names the path" "$(detail)" 'vendor/../vendor/acme/pay'
+modnote Acme/Pay vendor/Acme/Pay
+ex BAD_VALUE "modules: a module name failing the section 2b pattern refuses" ship
+has "modules: that refusal names the module" "$(detail)" 'Acme/Pay'
+modnote acme/pay vendor/acme/pay
+printf 'Module checkout path: modules/fixed\n' > "$P/CLAUDE.md"
+ex BAD_VALUE "modules: a Module checkout path template with no <repo> token refuses" ship
+has "modules: that refusal names the template" "$(detail)" 'modules/fixed'
+rm "$P/CLAUDE.md"
+sc "$P" acme/pay 0123456789abcdef0123456789abcdef01234567
+git -C "$P" worktree remove --force "$PW" >/dev/null 2>&1 || rm -rf "$SR_WT1"
+git -C "$P" worktree prune
+op ship
+has "modules: a nested module's ship-commit fact reads back after the project worktree is gone" \
+  "$(st get --plan "$PLAN" --kind ship-commit --key acme/pay --repo "$P")" 0123456789abcdef0123456789abcdef01234567
+check "modules: the opening after the project worktree is gone refuses for the missing checkout" "$OC" REFUSED_MODULE
+has "modules: that refusal names the missing checkout" "$(detail)" 'acme/pay'
+mdx external
+ex OPENED "modules: an external module whose origin equals the lock url opens" ship
+check "modules: the external module's root is its worktree" "$(rec root 0)" "$MW"
+lock "https://example.invalid/other/pay.git" > "$PW/composer.lock"
+op ship
+check "modules: a worktree composer.lock naming another url is ignored" "$OC/$(rec root 0)" "OPENED/$MW"
+lock "https://u:SECRET@github.com/o/pay.git" > "$P/composer.lock"
+ex REFUSED_MODULE "modules: an origin differing from the lock url refuses" ship
+lacks "token: a lock url with a token leaves no token" "$OUT$(cat "$T/err")" SECRET
+rm "$P/composer.lock"
+ex LOCK_UNREADABLE "modules: a missing lock refuses" ship
+printf '{not json\n' > "$P/composer.lock"
+ex LOCK_UNREADABLE "modules: a malformed lock refuses" ship
+lock "$F/origins/pay.git" > "$P/composer.lock"
+git -C "$C" worktree remove --force "$MW"
+ex REFUSED_MODULE "modules: an external module with no worktree on its branch refuses" ship
+has "modules: that refusal names the module checkout" "$(detail)" "$C"
+has "modules: that refusal names the module branch" "$(detail)" "$MB"
+mr merged "$(git -C "$C" rev-parse main)" "$MB"
+ex OPENED "several repos: an external module merged with its worktree removed does not stop the project" ship
+check "several repos: that module gets merged true" "$(rec result 0)/$(rec merged 0)" merged/true
+check "several repos: that module's host is read from its checkout" "$(rec repoHeader 0)" "$F/origins/pay"
+
+# fresh machine:
+mk
+SD="$F/never-made"
+ex FACT_MISSING "fresh machine: a state folder that does not exist gives FACT_MISSING" ship
+if [ -e "$SD" ]; then no "fresh machine: the opening creates no state folder"; else ok "fresh machine: the opening creates no state folder"; fi
+fo execute-finished s-one
+ex OPENED "fresh machine: after the plan-guide put of the matching code the opening opens" ship
+
+# copy:
+mk
+C1="$T/tree1" C2="$T/tree2"
+mkdir -p "$C1" "$C2"
+cp -R "$TOOLKIT/scripts" "$TOOLKIT/hooks" "$TOOLKIT/skills" "$C1/"
+COPY_LIST="$(python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("opening", sys.argv[1])
+m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+print("\n".join(m.COPY_SET))' "$C1/scripts/ship-opening.py")"
+bad=""
+while IFS= read -r rel; do
+  mkdir -p "$(dirname "$C2/$rel")" && cp "$C1/$rel" "$C2/$rel"
+  [ "$(shasum -a 256 "$C1/$rel" | cut -c1-12)" = "$(shasum -a 256 "$C2/$rel" | cut -c1-12)" ] || bad="$bad $rel"
+done <<EOF
+$COPY_LIST
+EOF
+check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/6"
+rm -rf "$T/tree1"
+OPEN0="$OPEN" OPEN="$C2/scripts/ship-opening.py"
+op ship
+OPEN="$OPEN0" copy_out="$OUT"
+check "copy: open through the copy prints OPENED after the source tree is gone" "$OC" OPENED
+op ship
+check "copy: open through the copy prints what the plugin-root run prints" "$copy_out" "$OUT"
+CST="$C2/scripts/state.py"
+put_out="$(printf '{"plan":"%s","kind":"ship-commit","repo":"%s","value":{"name":"app","sha":"%s"}}\n{"plan":"%s","kind":"ship-post-merge-state","repo":"%s","value":{"sha":"%s","name":"app","state":"green"}}\n' \
+  "$PLAN" "$M" 0123456789abcdef0123456789abcdef01234567 "$PLAN" "$M" 0123456789abcdef0123456789abcdef01234567 \
+  | env TOOLKIT_STATE_DIR="$SD" python3 -I "$CST" put --writer script --stdin)"
+check "copy: section 8's ship-commit and ship-post-merge-state lines put through the copy" "${put_out%% *}" WROTE
+lacks "copy: with the vault config present the put through the copy prints no ENV" "$put_out" ENV
+put_out="$(env TOOLKIT_STATE_DIR="$SD" python3 -I "$CST" put --writer script --session s-one --plan "$PLAN" --kind flow-outcome --value '{"code":"ship-finished"}')"
+check "copy: the flow-outcome put through the copy" "${put_out%% *}" WROTE
+got="$(env TOOLKIT_STATE_DIR="$SD" python3 -I "$CST" get --plan "$PLAN" --kind ship-commit --key app --repo "$M" --format json)"
+has "copy: a get with --repo through the copy reads the value back" "$got" '"outcome":"READ"'
+has "copy: that get holds the sha" "$got" 0123456789abcdef0123456789abcdef01234567
+python3 -I "$C2/scripts/validate-plan.py" "$TOOLKIT/scripts/tests/validate-plan/fixtures/2026-01-01-example-feature/plan - example-feature.md" >/dev/null 2>&1
+check "copy: validate-plan.py through the copy passes a fixture note" "$?" 0
+check "copy: ship-opening.py --outcomes through the copy prints its lines" \
+  "$(python3 -I "$C2/scripts/ship-opening.py" --outcomes | head -1)" "open OPENED 0"
+check "copy: the plan-guide table in the copy equals FLOW_OUTCOMES in the copied state.py" "$(python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("state", sys.argv[1])
+m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+rows, inside = [], False
+for line in open(sys.argv[2], encoding="utf-8"):
+    cells = [c.strip().strip("`").strip() for c in line.strip().strip("|").split("|")]
+    if cells == ["Summary prefix", "Code"]:
+        inside = True
+        continue
+    if inside and not line.startswith("|"):
+        break
+    if inside and not set(cells[0]) <= set("-: "):
+        rows.append(tuple(cells))
+print(rows == list(m.FLOW_OUTCOMES) and len(rows) > 0)' "$CST" "$C2/skills/plan-guide/SKILL.md")" True
+
+# form:
+mk
+op ship --bogus
+check "form: an unknown flag gives USAGE" "$OC/$CODE" USAGE/2
+op ship
+check "form: the JSON record holds every field" "$(jf 'sorted(set(["name", "result", "root", "main", "worktree", "branch", "head", "host", "repoHeader", "remotePath", "defaultBranch", "baseBranch", "reviewer", "reviewComment", "reviewBot", "reviewStatuses", "noCiConfig", "noPostMergeCi", "ciScripts", "template", "templateText", "tagTrigger", "startAt", "mr", "mergedSha", "tagName", "recordedSha", "merged", "stopsAtMr", "paths", "dropped"]) - set(d["records"][0]))')" '[]'
+check "form: the JSON top level holds every field" "$(jf 'sorted(set(["outcome", "exit", "detail", "records", "planName", "several", "repoName", "repoRoot", "flowOutcome"]) - set(d))')" '[]'
+check "form: the record's head is a full sha" "$(jf 'len(d["records"][0]["head"]) == 40')" true
+FMT=text
+op ship
+FMT=json
+check "form: the text form prints the status line and one tab-separated line per record" \
+  "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 31 2"
+outcomes="$(python3 -I "$OPEN" --outcomes)"
+check "form: every --outcomes line reads open <CODE> <exit>" "$(printf '%s\n' "$outcomes" | grep -cvE '^open [A-Z_]+ [0-9]+$')" 0
+check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 26
+echo '[]' > "$F/pr/$(printf '%s' "$BR" | tr '/' '_')"
+ex ENV "form: a gh stub printing a JSON list gives ENV" ship
+lacks "form: that ENV prints no traceback" "$(cat "$T/err")" Traceback
+if command -v python3.8 >/dev/null 2>&1; then
+  check "form: --outcomes runs on python3.8" "$(python3.8 -I "$OPEN" --outcomes | head -1)" "open OPENED 0"
+  check "form: open on python3.8 prints ENV_OLD" "$(python3.8 -I "$OPEN" open --note "$NOTE" --ask ship | cut -d' ' -f1)" ENV_OLD
+else
+  skip "form: --outcomes on python3.8" "no python3.8"
+  skip "form: open on python3.8" "no python3.8"
+fi
+
+# read-only: the log of every opening call in this suite, held to the read lists.
+counts="$(python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("observe", sys.argv[1])
+m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+n = {"marked": 0, "marked_bad": 0, "state_git": 0, "state_git_bad": 0, "host_unmarked": 0}
+for line in open(sys.argv[2], encoding="utf-8"):
+    marker, tool, *args = line.rstrip("\n").split("\t")
+    args = tuple(args)
+    if marker == "opening":
+        n["marked"] += 1
+        if tool == "git":
+            if args[:1] != ("-C",) or args[2:2 + len(m.GIT_OPTS)] != m.GIT_OPTS:
+                n["marked_bad"] += 1
+                continue
+            args = args[2 + len(m.GIT_OPTS):]
+        n["marked_bad"] += not m.allowed(tool, args)
+    elif tool == "git":
+        n["state_git"] += 1
+        n["state_git_bad"] += not m.allowed("git", args, m.STATE_GIT_READS)
+    else:
+        n["host_unmarked"] += 1
+print(" ".join("%s=%d" % kv for kv in n.items()))' "$OBSERVE" "$LOG")"
+lacks "read-only: the log holds marked opening calls" "$counts" "marked=0 "
+has "read-only: every marked git, gh and glab call matches READS" "$counts" "marked_bad=0"
+lacks "read-only: the log holds the state child's git calls" "$counts" "state_git=0 "
+has "read-only: every unmarked git call matches STATE_GIT_READS" "$counts" "state_git_bad=0"
+has "read-only: no gh or glab call is unmarked" "$counts" "host_unmarked=0"
+
+suite_end
+

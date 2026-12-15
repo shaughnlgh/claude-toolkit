@@ -62,6 +62,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0031`](decisions/0031-run-state-in-one-local-state-file.md): Run state in one local state file.
 - [`0032`](decisions/0032-one-release-and-no-reader-for-old-run-state.md): One release and no reader for old run state.
 - [`0033`](decisions/0033-run-facts-append-only-with-checked-kinds.md): Run facts append-only with checked kinds.
+- [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md): Ship opening reads facts and checks worktrees.
 
 ## Context notes
 

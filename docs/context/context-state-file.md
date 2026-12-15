@@ -4,12 +4,13 @@ summary: Where the toolkit's one local state file lives, its append-only fact la
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-12
 source_refs:
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/tests/state/run-tests.sh
   - plugins/toolkit/scripts/tests/state/test-kinds.json
   - plugins/toolkit/commands/setup.md
+  - plugins/toolkit/scripts/ship-opening.py
 ---
 <!-- managed-by: toolkit -->
 
@@ -60,8 +61,15 @@ A value with an unknown field, a missing field, a wrong type, or a plan or repo 
 | `resume-from-journal` | person | required | empty | `run_id` | `run_id`: token, `from_stage`: token, optional |
 | `merge-permission-recorded` | script | required | empty | `worker` | `worker`: worker name, `ceiling`: text |
 | `plan-closed` | script | required | empty | none | the empty object |
+| `flow-outcome` | script | required | empty | none | `code`: one of the flow outcome codes, `run_id`: token, optional |
+| `ship-commit` | script | required | required | `name` | `name`: text, `sha`: commit sha |
+| `ship-post-merge-state` | script | required | required | `sha`, `name` | `sha`: commit sha, `name`: text, `state`: one of `green`, `red`, `pending`, `unread`, `none` or `skipped` |
 
 Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id.
+
+The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins. The plan-guide flow outcome rule holds the same table, and `verify.sh` holds the two equal both ways. A `flow-outcome` fact carries the run id when the flow has one.
+
+Both repo kinds, `ship-commit` and `ship-post-merge-state`, always carry the ship block's main checkout as the repo and the block's name as `name`, on a one-repo note too, and a reader always passes `--repo <main>` with the name as a key. For a top-level repo that is its main checkout and its name, for an external module its own checkout and the module name, and for a nested module the project's main checkout and the module name, because a nested module has no checkout outside the project worktree. Both survive the removal of the project worktree.
 
 ## Value types and timestamps
 
@@ -69,6 +77,8 @@ Each `reviewed-by-user` fact adds shas, so its reader takes the union of the sha
 - `text`: a non-empty string on one line.
 - `timestamp`: the one UTC form `YYYY-MM-DDTHH:MM:SSZ`. `state.py` writes and parses it with the same `strptime` pattern, because Python 3.9's `datetime.fromisoformat` rejects a trailing `Z`. The `at` column uses the same form.
 - sha40 list: a JSON array of at least one string of 40 hexadecimal characters.
+- commit sha: 7 to 40 lowercase hexadecimal characters.
+- one of: a string from the fixed list the kind names for that field.
 - worker name: `worker-<type>-<key>`, the name `worker-spawn.sh` gives.
 
 A field marked optional may be left out. No field takes `null` except a timed kind's `ended_at`. A time inside a file name, in a backup or a set-aside name, uses the colon-free form `YYYYMMDDTHHMMSSZ`, because some file systems and sync services refuse a colon in a file name.
@@ -146,10 +156,25 @@ Tests and checks always set `TOOLKIT_STATE_DIR` or a temporary HOME with `CLAUDE
 - `scripts/tests/state/run-tests.sh` runs `state.py` through its `st` helper, which passes `HOME`, `TOOLKIT_STATE_DIR`, `CLAUDE_CONFIG_DIR`, both test seams and `CLAUDE_CODE_SESSION_ID` as environment variables on every call. `state.py` treats an empty value as unset, so a case clears a setting by leaving it empty.
 - `st` also records each subcommand and outcome code pair a case sees, and the last case fails when `--outcomes` does not list a pair a case observed.
 - Cases count through `expect` and `run` outside any subshell, because the `suite.sh` counters do not survive a pipeline or a command substitution.
+- The kinds case that runs with `TOOLKIT_STATE_DIR` unset pins the number of registered kinds in its expected `KINDS <n>` status, so each new kind changes that number.
+- A text-form record is tab-separated. Field 1 of a `kinds` record is the kind name. In a `get` record field 4 is the repo, field 9 the value JSON, and fields 10 and 11 the writer and the session.
 
 ## Several repos
 
 Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo kind. `--repo` resolves to the realpath of the repo's main checkout, so a worktree and its main checkout record the same repo. No fact keys by the session's cwd or by a git common dir path. One file serves every session on the machine, so two leads on two plans, or one plan across several repos, write the same file and read their own facts by plan and repo.
+
+## Dual-write sites
+
+A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table. The two `ship-opening.py` rows write nothing. One is the one read of both copies, as a check and never as a fallback. The other is the read of the `Seat: worktree` line, whose `seat-worktree` marker names no kind in `KINDS`, because no script records the worktree yet.
+
+| File | Sentence | Kind | Removed when |
+|---|---|---|---|
+| `plugins/toolkit/skills/plan-guide/SKILL.md` | the `sessions` entry summary, through the flow outcome rule | `flow-outcome` | the summary readers read the fact |
+| `plugins/toolkit/skills/plan-guide/SKILL.md` | the Closing step item 3 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
+| `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 commit sha line | `ship-commit` | section 7 knownShas and recordedSha read the fact |
+| `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
+| `plugins/toolkit/scripts/ship-opening.py` | the summary check read of the last summary | `flow-outcome` | the summary readers read the fact |
+| `plugins/toolkit/scripts/ship-opening.py` | the read of the last `Seat: worktree` line as the source of the root | `seat-worktree` | a script records the worktree |
 
 ## Parent categories
 
@@ -184,6 +209,10 @@ Later tasks move these categories of run facts into the state file. The test kin
 - `where` and `check-env` on a file in WAL mode leave the state folder byte-identical.
 - `resume-from-journal` is keyed by its own `run_id` field but is not a timed kind, so its `run` column stays empty.
 - The kind-name ban in `verify.sh` finds the libs that `hooks/merge-guard.sh` sources with `grep -oE 'lib/[a-z-]+[.]sh'`, so a lib the guard starts to source joins the ban with no edit to the check.
+- `REFUSED_VALUE` shows a one-of field in the expected form as `<one of: a|b|...>`.
+- `verify.sh` reads the Dual-write sites table as every line that starts with `|` after the header and separator lines, with cell 1 as the repo-relative file and cell 3 as the kind. A second table, or a prose line that starts with `|`, in that section breaks the check.
+- The plan-guide flow outcome rule paragraph holds the only backticked copy in plan-guide of each `state.py put` code, because the call-site check allows each code on exactly one line, and the Closing step put defers to it. The rule takes `run_id` from the first line of the `.runid` file, because the token pattern refuses the file's multi-line content.
+- Every summary write line in `execute-flow`, `execution-guide` and `ship-flow` names the plan-guide flow outcome rule, `ship-flow` under `<copy-root>` and the others under `<plugin-root>`. `verify.sh` matches those lines with its summary write phrase list and fails below a floor on their count, so a new summary write line carries the clause.
 
 ## Related docs
 

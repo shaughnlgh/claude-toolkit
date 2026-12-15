@@ -105,6 +105,32 @@ MIGRATIONS: list = [
     ]),
 ]
 
+COMMIT_SHA_RE = re.compile(r"[0-9a-f]{7,40}")
+# The one table from session summary prefix to flow outcome code. plan-guide holds the same table and verify.sh holds the two equal.
+FLOW_OUTCOMES = (
+    ("execute-flow run started", "execute-started"),
+    ("execute-flow finished: seat fix", "execute-finished-seat-fix"),
+    ("execute-flow finished:", "execute-finished"),
+    ("execute-flow blocked:", "execute-blocked"),
+    ("execute-flow adjudicating:", "execute-adjudicating"),
+    ("execute-flow stopped:", "execute-stopped"),
+    ("seat-run started", "seat-started"),
+    ("seat-run finished:", "seat-finished"),
+    ("seat-run blocked:", "seat-blocked"),
+    ("direct-route finished: seat fix", "direct-finished-seat-fix"),
+    ("direct-route finished:", "direct-finished"),
+    ("ship-flow stopped:", "ship-stopped"),
+    ("ship-flow finished: closing cleanup", "ship-finished-cleanup"),
+    ("ship-flow finished:", "ship-finished"),
+)
+POST_MERGE_STATES = ("green", "red", "pending", "unread", "none", "skipped")
+
+
+def flow_outcome_code(summary: str) -> str | None:
+    hits = [(len(p), c) for p, c in FLOW_OUTCOMES if summary.startswith(p)]
+    return max(hits)[1] if hits else None
+
+
 # The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, forms. A recorded permission is never a grant.
 KINDS: dict = {
     "reviewed-by-user": {"writers": ["person"], "plan": "required", "repo": "optional", "key": [], "timed": False, "version": 1,
@@ -119,6 +145,13 @@ KINDS: dict = {
                                   "session": "required", "forms": {1: {"worker": {"type": "worker name"}, "ceiling": {"type": "text"}}}},
     "plan-closed": {"writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
                     "forms": {1: {}}},
+    "flow-outcome": {"writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
+                     "forms": {1: {"code": {"type": "one of", "values": [c for _, c in FLOW_OUTCOMES]}, "run_id": {"type": "token", "optional": True}}}},
+    "ship-commit": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["name"], "timed": False, "version": 1,
+                    "forms": {1: {"name": {"type": "text"}, "sha": {"type": "commit sha"}}}},
+    "ship-post-merge-state": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["sha", "name"], "timed": False, "version": 1,
+                              "forms": {1: {"sha": {"type": "commit sha"}, "name": {"type": "text"},
+                                            "state": {"type": "one of", "values": list(POST_MERGE_STATES)}}}},
 }
 
 
@@ -366,7 +399,11 @@ def downgrade(conn, target):
     return have
 
 
-def type_ok(kind_type, v):
+def type_ok(kind_type, v, values=()):
+    if kind_type == "commit sha":
+        return isinstance(v, str) and bool(COMMIT_SHA_RE.fullmatch(v))
+    if kind_type == "one of":
+        return isinstance(v, str) and v in values
     if kind_type == "token":
         return isinstance(v, str) and bool(TOKEN_RE.match(v))
     if kind_type == "text":
@@ -393,7 +430,8 @@ def kind_form(spec):
 
 def expected(kind, spec):
     form = kind_form(spec)
-    shown = ", ".join('"%s": "<%s>"%s' % (f, d["type"], " optional" if d.get("optional") else "") for f, d in form.items())
+    shown = ", ".join('"%s": "<%s>"%s' % (f, "one of: " + "|".join(d["values"]) if d["type"] == "one of" else d["type"],
+                                          " optional" if d.get("optional") else "") for f, d in form.items())
     return '%s expects {%s} plan %s repo %s' % (kind, shown, spec["plan"], spec["repo"])
 
 
@@ -424,7 +462,7 @@ def check_fact(kind, plan, repo, value):
             continue
         if spec.get("timed") and f == "ended_at" and value[f] is None:
             continue
-        if not type_ok(d["type"], value[f]):
+        if not type_ok(d["type"], value[f], d.get("values", ())):
             raise refuse
     if spec.get("timed") and value["ended_at"] is not None and value["ended_at"] < value["started_at"]:
         raise refuse

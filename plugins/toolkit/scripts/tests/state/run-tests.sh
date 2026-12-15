@@ -155,6 +155,41 @@ print(" ".join(sorted(c for a in m.build_parser()._actions if isinstance(a, argp
 check "the subcommands are exactly the reviewed set" "$choices" "backup check-env downgrade get kinds prune put set-aside upgrade where withdraw"
 expect USAGE "an unknown subcommand such as allowed prints USAGE" allowed --plan fixture-plan
 
+# ship opening kinds
+fresh; SR="$T/ship-repo"; git init -q "$SR"
+expect WROTE "flow-outcome accepts its form" put --plan fixture-plan --kind flow-outcome --value '{"code":"execute-finished","run_id":"run-1"}' --writer script
+run st get --plan fixture-plan --kind flow-outcome
+check "flow-outcome reads back its code" "$(records | cut -f9)" '{"code":"execute-finished","run_id":"run-1"}'
+expect REFUSED_VALUE "flow-outcome refuses a code outside the list" put --plan fixture-plan --kind flow-outcome --value '{"code":"start-work"}' --writer script
+expect REFUSED_VALUE "flow-outcome refuses a repo" put --plan fixture-plan --kind flow-outcome --repo "$SR" --value '{"code":"execute-finished"}' --writer script
+expect WROTE "ship-commit accepts its form" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --writer script
+expect WROTE "a second ship-commit under the same repo with another name writes" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"mod-a\",\"sha\":\"$SHA_B\"}" --writer script
+run st get --plan fixture-plan --kind ship-commit --key main
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_A"; } && ok "ship-commit --key main reads back its own sha" || no "ship-commit key main" "$OUT"
+run st get --plan fixture-plan --kind ship-commit --key mod-a
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_B"; } && ok "ship-commit --key mod-a reads back its own sha" || no "ship-commit key mod-a" "$OUT"
+expect REFUSED_VALUE "ship-commit refuses no repo" put --plan fixture-plan --kind ship-commit --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --writer script
+expect REFUSED_VALUE "ship-commit refuses the sha xyz" put --plan fixture-plan --kind ship-commit --repo "$SR" --value '{"name":"main","sha":"xyz"}' --writer script
+expect REFUSED_VALUE "ship-commit refuses no name" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"sha\":\"$SHA_A\"}" --writer script
+expect WROTE "ship-post-merge-state accepts its form" put --plan fixture-plan --kind ship-post-merge-state --repo "$SR" --value "{\"sha\":\"$SHA_A\",\"name\":\"main\",\"state\":\"pending\"}" --writer script
+st put --plan fixture-plan --kind ship-post-merge-state --repo "$SR" --value "{\"sha\":\"$SHA_A\",\"name\":\"main\",\"state\":\"green\"}" --writer script >/dev/null
+st put --plan fixture-plan --kind ship-post-merge-state --repo "$SR" --value "{\"sha\":\"$SHA_B\",\"name\":\"main\",\"state\":\"red\"}" --writer script >/dev/null
+run st get --plan fixture-plan --kind ship-post-merge-state
+check "ship-post-merge-state keeps one latest row per sha and name" "$STATUS $(records | cut -f9 | sed 's/.*"state":"\([a-z]*\)".*/\1/' | sort | tr '\n' ' ')" "READ 2 skipped-version 0 green red "
+expect REFUSED_VALUE "ship-post-merge-state refuses no repo" put --plan fixture-plan --kind ship-post-merge-state --value "{\"sha\":\"$SHA_A\",\"name\":\"main\",\"state\":\"green\"}" --writer script
+expect REFUSED_VALUE "ship-post-merge-state refuses no name" put --plan fixture-plan --kind ship-post-merge-state --repo "$SR" --value "{\"sha\":\"$SHA_A\",\"state\":\"green\"}" --writer script
+SID=fixture-session
+expect REFUSED_WRITER "flow-outcome refuses --by-user" put --plan fixture-plan --kind flow-outcome --value '{"code":"execute-finished"}' --by-user
+expect REFUSED_WRITER "ship-commit refuses --by-user" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --by-user
+expect REFUSED_WRITER "ship-post-merge-state refuses --by-user" put --plan fixture-plan --kind ship-post-merge-state --repo "$SR" --value "{\"sha\":\"$SHA_A\",\"name\":\"main\",\"state\":\"green\"}" --by-user
+SID=""
+run st kinds
+check "kinds lists the three ship opening kinds" "$(records | cut -f1 | grep -xE 'flow-outcome|ship-commit|ship-post-merge-state' | tr '\n' ' ')" "flow-outcome ship-commit ship-post-merge-state "
+codes="$(python3 -I -c 'import importlib.util,sys
+spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(m.flow_outcome_code("execute-flow finished: seat fix for x"), m.flow_outcome_code("start-work: x"))' "$STATE")"
+check "flow_outcome_code maps a seat fix finish and leaves start-work out" "$codes" "execute-finished-seat-fix None"
+
 # append-only and withdraw
 fresh; closed withdraw-plan >/dev/null
 case $(sqlw "$D/state.db" "UPDATE facts SET value = 'x'") in *append-only*) ok "UPDATE on facts raises through the trigger" ;; *) no "update trigger" ;; esac
@@ -222,7 +257,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 6" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 9" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
