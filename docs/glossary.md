@@ -31,6 +31,10 @@ The lead's step after the user says a plan is merged or abandoned. Its stop item
 
 An MR or PR the ship flow opens as a draft when the plan asks for one, marks ready once the pipeline is green, and assigns to its reviewer once the bot threads are settled. See [ADR 0019](decisions/0019-draft-mr-opens-at-first-push.md).
 
+### Dual-write site
+
+A step that writes a note sentence and the matching [run fact](#run-fact) for one event, kept until every other reader of the sentence reads the fact, when the sentence goes. Each site carries a `dual write: <kind>` marker, and [the state file context](context/context-state-file.md) lists them.
+
 ### Fact kind
 
 One named shape of [run fact](#run-fact) in the [state file](#state-file)'s checked list of kinds, with its value fields and the writer it allows: a script, a hook, or a person. The list lives in `scripts/state.py`, and each kind carries its own version number.
@@ -38,6 +42,10 @@ One named shape of [run fact](#run-fact) in the [state file](#state-file)'s chec
 ### Flow
 
 A skill whose name ends in `-flow`, driven by a Workflow script under `plugins/toolkit/workflows/`. A flow reads its run options, the ceiling first, from the plan note, else from the session cache when the cache names the same plan, and asks only for the keys neither has. The `## Flows` section of `doctrine/git-safety.md` defines what each ceiling permits. The toolkit ships three flows. `plan-flow` runs no git command that changes state, under any ceiling. `execute-flow` asks nothing after it reads the run options. It mutates git only to open a worktree on a held or dirty seat, or on a free, clean seat whose main checkout sits on its default branch on a run from approved or start-work, through `git fetch` and `git worktree add` for an existing branch and `git worktree add -b` for a branch that exists nowhere, run only under `mr` or `merge` and handed over as paste-ready commands under `none`, then enters it with EnterWorktree `path`, and for the seat run's switches, fix commit, and restore under `mr` or `merge`, and for the seat fix commit in the plan's worktree under `mr` or `merge`. Otherwise its agents run in the target repo only the read-only git commands that section lists. Apart from those commands, `ship-flow` is the only flow that mutates git, only under `mr` or `merge`, and its agents run each stage's commands under a rule that names only that stage's commands.
+
+### Flow outcome
+
+The fixed code a flow records in the [state file](#state-file) when it writes its session summary, taken from one list held with the `flow-outcome` kind in `scripts/state.py`. The ship flow's opening decides from it.
 
 ### flow-run-options
 

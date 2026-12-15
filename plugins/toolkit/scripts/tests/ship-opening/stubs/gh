@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Recording gh stub for the ship-opening suite. Logs the read marker and argv, answers from the fixture folder TEST_FX.
+if [ -n "${TEST_LOG:-}" ]; then
+  { printf '%s' "${TOOLKIT_READ_CALLER:--}"; printf '\t%s' gh "$@"; printf '\n'; } >> "$TEST_LOG"
+fi
+case "${1:-} ${2:-}" in
+  "pr view")
+    f="$TEST_FX/pr/$(printf '%s' "${3:-}" | tr '/' '_')"
+    if [ -f "$f" ]; then cat "$f"; exit 0; fi
+    printf 'no pull requests found for branch "%s"\n' "${3:-}" >&2
+    exit 1 ;;
+  "release view")
+    case "$(cat "$TEST_FX/release" 2>/dev/null)" in
+      found) printf 'title:\t%s\n' "${3:-}"; exit 0 ;;
+      fail) echo 'HTTP 502: Bad Gateway' >&2; exit 1 ;;
+      *) echo 'release not found' >&2; exit 1 ;;
+    esac ;;
+esac
+echo "gh stub: unexpected call: $*" >&2
+exit 64

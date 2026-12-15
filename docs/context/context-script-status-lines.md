@@ -14,7 +14,7 @@ source_refs:
 
 # Script status lines
 
-Every toolkit script added from `state.py` on follows this pattern, and so does the skill, template, doctrine or command text that calls it. The script prints what happened as a code, and the calling text keeps one short instruction per code, so a model acts on a code and never on its reading of a sentence. `state.py` is the first script on the pattern, and [scripts.md](../scripts.md) holds its table.
+Every toolkit script added from `state.py` on follows this pattern, and so does the skill, template, doctrine or command text that calls it. The script prints what happened as a code, and the calling text keeps one short instruction per code, so a model acts on a code and never on its reading of a sentence. `state.py` and `ship-opening.py` follow the pattern, and [scripts.md](../scripts.md) holds their tables.
 
 ## The status line
 

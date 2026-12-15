@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Recording git stub for the ship-opening suite. Logs the read marker and argv, then runs the real git named by SUITE_REAL_GIT.
+# When TEST_LSREMOTE_DIR is set and the checkout's origin is a github.com URL, ls-remote reads that bare repo, so no call reaches the network.
+if [ -n "${TEST_LOG:-}" ]; then
+  { printf '%s' "${TOOLKIT_READ_CALLER:--}"; printf '\t%s' git "$@"; printf '\n'; } >> "$TEST_LOG"
+fi
+args=("$@")
+if [ -n "${TEST_LSREMOTE_DIR:-}" ]; then
+  cwd=. i=0 seen=""
+  while [ "$i" -lt "${#args[@]}" ]; do
+    a="${args[$i]}"
+    if [ "$a" = -C ] && [ -z "$seen" ]; then cwd="${args[$((i + 1))]}"; fi
+    if [ "$a" = ls-remote ]; then seen=1; fi
+    if [ -n "$seen" ] && [ "$a" = origin ]; then
+      case "$("$SUITE_REAL_GIT" -C "$cwd" remote get-url origin 2>/dev/null)" in
+        *github.com*) args[$i]="$TEST_LSREMOTE_DIR" ;;
+      esac
+      break
+    fi
+    i=$((i + 1))
+  done
+fi
+exec "$SUITE_REAL_GIT" "${args[@]}"

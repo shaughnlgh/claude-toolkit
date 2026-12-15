@@ -10,6 +10,7 @@ source_refs:
   - plugins/toolkit/scripts/tests/worker-spawn/run-tests.sh
   - plugins/toolkit/skills/execute-flow/SKILL.md
   - plugins/toolkit/skills/ship-flow/SKILL.md
+  - plugins/toolkit/scripts/ship-opening.py
 ---
 <!-- managed-by: toolkit -->
 
@@ -21,7 +22,7 @@ A lead starts each worker through `scripts/worker-spawn.sh`, and the worker is n
 
 - The entry carries today's date, the summary `<name>: in progress`, the worker's name, and a blank `id`. The worker fills only `id` and `name` on it, and the summary stays until a flow records its own. When `claude --bg` exits non-zero or prints no 8-hex id, the script removes the entry it wrote, and only while the entry is still as it wrote it. A failed removal prints one warning and changes no exit code.
 - A spawn placeholder is an entry whose `name` begins `worker-` and whose summary is exactly `<name>: in progress`. A worker that died after it started leaves its placeholder behind.
-- Every flow gate that reads the last `sessions` entry skips spawn placeholders. Execute-flow section 1 defines the skip, and ship-flow section 1 and the seat-run routing read the last entry the same way, so a new gate that reads the last entry must skip placeholders too, or a freshly spawned worker hides the real last summary and the gate refuses the run.
+- Every flow gate that reads the last `sessions` entry skips spawn placeholders. Execute-flow section 1 defines the skip, and the ship flow's opening, `ship-opening.py`, and the seat-run routing read the last entry the same way, so a new gate that reads the last entry must skip placeholders too, or a freshly spawned worker hides the real last summary and the gate refuses the run.
 
 ## Dedupe
 

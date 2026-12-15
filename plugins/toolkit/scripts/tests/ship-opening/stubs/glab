@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Recording glab stub for the ship-opening suite. Logs the read marker and argv, answers from the fixture folder TEST_FX.
+if [ -n "${TEST_LOG:-}" ]; then
+  { printf '%s' "${TOOLKIT_READ_CALLER:--}"; printf '\t%s' glab "$@"; printf '\n'; } >> "$TEST_LOG"
+fi
+case "${1:-} ${2:-}" in
+  "mr list")
+    f="$TEST_FX/pr/$(printf '%s' "${4:-}" | tr '/' '_')"
+    if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi
+    exit 0 ;;
+  "api projects/:id")
+    if [ -f "$TEST_FX/glproject" ]; then cat "$TEST_FX/glproject"; else echo '{"id":1,"ci_config_path":null}'; fi
+    exit 0 ;;
+  "release view")
+    case "$(cat "$TEST_FX/release" 2>/dev/null)" in
+      found) printf 'name:\t%s\n' "${3:-}"; exit 0 ;;
+      fail) echo 'HTTP 502: Bad Gateway' >&2; exit 1 ;;
+      *) echo '404 Not Found' >&2; exit 1 ;;
+    esac ;;
+esac
+echo "glab stub: unexpected call: $*" >&2
+exit 64

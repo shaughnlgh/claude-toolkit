@@ -31,6 +31,7 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `run-checkpoint.py` | Prints an execute-runner Workflow run's checkpoint from its journal, and with `--replay` writes a runner copy that replays the recorded results | Reads only the run folders it is given and their run summaries, refuses a folder that is not a run folder under `~/.claude/projects`, stdlib only, writes only the `--replay` copy, and refuses a replay of a run that may still be live, died inside a stage that edits the tree, whose run summary lacks the args or the `const REPLAY = null` line, whose recorded `pluginRoot` is gone, or that another plan or checkout recorded, and with `--tree-hash` refuses a tree that changed since the run blocked |
 | `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
 | `state.py` | Writes and reads the run facts of the one local state file per machine, lists the fact kinds, reports the file's path and layout version, proves the Python and SQLite floors, and runs the backup, prune, upgrade, downgrade and set-aside the user asks for | Stdlib only. Writes only `toolkit/state.db` and its `-wal` and `-shm` files in the Claude config dir, the kept pre-upgrade snapshot and set-aside copy beside it, and a backup copy in the folder the user names. Refuses a state folder inside the vault, a value that does not match its kind, a writer the kind does not allow, a write to a newer layout and a backup target inside the state folder. Never updates or deletes a fact except in the prune of a closed plan. No subcommand answers whether anything is allowed |
+| `ship-opening.py` | The ship flow's opening: reads where a ship resumes for every repo of a plan note and prints one status line with one record per repo in ship order | Stdlib only, changes no git state, no host state and no note. Runs git, `gh`, `glab` and `state.py get` only through the read lists in `lib/observe.py`, checks every value from the note, the remote or a `CLAUDE.md` line before a command names it, and strips any user or token part of a URL before anything prints |
 | `topic-recall.py` | Lexical topic search over the vault index, with a frontmatter fallback and an optional repo `docs/` source | Read-only against the vault and the repo, stdlib only, skips symlinks and non-regular files, INDEX.md included, reads at most 64 KiB of each scanned note or doc, stops at a 3-second deadline |
 | `vault-index.py` | Writes the topic index `INDEX.md` at the vault root from the `type: topic` notes, run through `vault-fs.sh topic-index` | Stdlib only, reuses the scan and row parser of `topic-recall.py`, writes only `INDEX.md` through a temporary file and a rename, refuses an `INDEX.md` that is not a regular file, and leaves an `INDEX.md` without its marker line untouched |
 | `toolkit-vault.json.template` | Vault config template `setup` instantiates to `~/.claude/toolkit-vault.json` | n/a — config, not an executable |
@@ -607,7 +608,71 @@ Guardrails:
 - A copy that finds a newer layout reads it and refuses to write. A failed upgrade leaves the file at its old layout.
 - `TOOLKIT_STATE_DIR` overrides the state folder for tests only.
 
-Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (174 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (194 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
+
+## ship-opening.py
+
+The ship flow's opening, which `ship-flow` section 3 runs with the Bash tool in place of reading the host and the tree itself. It reads plan keys from the note frontmatter through `validate-plan.py`'s `parse_frontmatter`, run facts only from the state file through `state.py get`, each top-level repo's root from the last `Seat: worktree` line under the note's Plan Changes During Execution section, checked against git, module roots by execute-flow section 2b's derivation, and the host per repo. It decides where each repo's ship resumes and prints that with every value later sections of the flow use. [context-ship-flow-constraints.md](context/context-ship-flow-constraints.md) holds the invariants it keeps, and [context-state-file.md](context/context-state-file.md) the fact kinds it reads.
+
+Invoke from the session's working directory, the repo for a one-repo note and the projects root for a several-repos note:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/ship-opening.py" open --note '<plan note path>' --ask ship|cleanup [--paths-file '<file>'] [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/ship-opening.py" --outcomes [open]
+```
+
+- `open` reads one plan note. `--ask ship` is a ship ask and `--ask cleanup` the closing cleanup. `--paths-file` names a file with the staging list, one path per line, which the script splits per repo root by the longest prefix. A named file that does not exist prints `USAGE`, because ship-flow section 3 always writes it, empty when no staging list exists.
+- `--outcomes` prints one `open <CODE> <exit>` line per code. The one subcommand keeps a file that names only the script's path, such as the setup allow rule, out of the call-site check.
+
+Order of the checks. The note must parse, its `plan` must pass the slug rule, and its `status` must be `in-progress` or `completed`. On a ship ask the gate reads the last `sessions` entry, skipping spawn placeholder entries, maps its summary to a flow outcome code by the table in `state.py`, and compares it with the latest `flow-outcome` fact. The closing cleanup skips the gate. Then, per repo in ship order, the script finds the root and the HEAD, reads the `ship-commit` fact as `recordedSha`, reads the host and the tree, and derives `startAt` by rules 1 to 5. A merged slice that rule 5 does not reopen prints `ALREADY_MERGED` before the status, worktree and branch checks run. One merged slice never reaches rule 5 on a ship ask: rule 2 compares the remote branch with the root's `HEAD`, so when the recorded worktree is gone, the root falls back to `<main>` and the host kept the remote branch, the start point is `push`. With the local branch present the worktree check then prints `NO_WORKTREE`. With the local branch also deleted, which is what a normal ship's cleanup leaves, the branch check prints `NO_BRANCH` first. The closing cleanup on that note starts at `release` in both cases. A start point other than `release` then takes the branch check, the worktree check and the protected branch check. On a top-level repo whose note has no `Seat: worktree` line the worktree check runs first, so a plan branch that exists nowhere prints `NO_BRANCH` under a `Seat: worktree` line and `NO_WORKTREE` without one.
+
+Output: one status line, an outcome code then detail. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail`, `planName`, `several`, `repoName`, `repoRoot`, `flowOutcome` and `records`, plus `recordCommand` on `FACT_MISSING` and `FACT_MISMATCH` and `handoff` on `HANDOFF_SET_HEAD`. Each record holds `name`, `result`, `root`, `main`, `worktree`, `branch`, `head`, `host`, `repoHeader`, `remotePath`, `defaultBranch`, `baseBranch`, `reviewer`, `reviewComment`, `reviewBot`, `reviewStatuses`, `noCiConfig`, `noPostMergeCi`, `ciScripts`, `template`, `templateText`, `tagTrigger`, `startAt`, `mr`, `mergedSha`, `tagName`, `recordedSha`, `merged`, `stopsAtMr`, `paths` and `dropped`, in that order. `result` is `opened`, `merged` on a several-repos note, or the refusal code of that repo. In the text form each record follows the status line as one tab-separated line in that order. On a several-repos note a repo whose `result` is `merged` never blocks another repo, and the top-level code is the first refusal in ship order.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `OPENED <detail>` | 0 | every repo opened or counts as merged, and the detail counts the repos |
+| `NOTE_UNREADABLE <detail>` | 10 | the note cannot be read or its frontmatter does not parse |
+| `BAD_VALUE <detail>` | 11 | a value from the note, the remote, a `CLAUDE.md` line or git fails its check before any command names it, such as a seat path outside `<main>/.claude/worktrees/`, or git shows the plan branch in more than one worktree |
+| `WRONG_PLACE <detail>` | 12 | the working directory is not inside a checkout on a one-repo note, or sits inside a checkout or lacks a repo on a several-repos note |
+| `REFUSED_STATUS <detail>` | 13 | the status is not `in-progress` or `completed`, or a `completed` note does not start at `release` |
+| `SUMMARY_UNKNOWN <detail>` | 14 | the last summary begins with no flow outcome prefix |
+| `FACT_MISSING <detail>` | 15 | no `flow-outcome` fact exists for the plan, because a write site skipped its put, or a toolkit version that records no flow-outcome fact wrote the summary and that run finishes on that version |
+| `FACT_MISMATCH <detail>` | 16 | the latest `flow-outcome` fact differs from the last summary in its code or its session |
+| `EXECUTE_OWNS <detail>` | 17 | the flow outcome belongs to the execute flow |
+| `ENV_OLD <detail>` | 18 | Python is below 3.9 |
+| `NOT_READY <detail>` | 19 | the flow outcome means the slice is not ready to ship |
+| `CLOSING_OWED <detail>` | 20 | an `execute`, `direct-drive` or `direct-chain` note whose last summary begins with none of the five accepted prefixes, so the closing record of `execution-guide` § Straight to execute is owed first. It is never a pass |
+| `HANDOFF_SET_HEAD <detail>` | 21 | origin names no default branch, and `handoff` holds the command that sets it |
+| `NO_BRANCH <detail>` | 22 | the branch is blank or does not exist |
+| `NO_WORKTREE <detail>` | 23 | git shows the plan branch in no worktree, or the note has no `Seat: worktree` line on an ask other than the closing cleanup |
+| `REFUSED_BRANCH <detail>` | 24 | the branch is `main`, `master`, the default branch or the base branch |
+| `REFUSED_MODULE <detail>` | 25 | a module checkout is missing, sits on another branch, leaves the project worktree or has an origin that differs from its lock url |
+| `LOCK_UNREADABLE <detail>` | 26 | the project's `composer.lock` is missing or malformed, or names no source url for a module |
+| `ALREADY_MERGED <detail>` | 27 | the slice is merged and rule 5 does not reopen it |
+| `NOT_MERGED <detail>` | 28 | on the closing cleanup, the PR or MR is not merged or the ceiling is below merge |
+| `HOST_READ_FAILED <detail>` | 29 | a remote or host read failed or ran past its 60 second timeout |
+| `STATE_UNREADABLE <detail>` | 30 | `state.py get` printed no status line or a code other than `READ` |
+| `CALL_REFUSED <detail>` | 31 | a call matched no shape of the read lists |
+| `SEAT_DIFFERS <detail>` | 32 | the root is not the worktree git shows on the plan branch, and the detail names both |
+| `USAGE <detail>` | 2 | a bad subcommand, option or option value |
+| `ENV <detail>` | 3 | a file beside the script cannot load, a git read the script needs failed, or an unexpected error |
+
+The read lists. `lib/observe.py` holds `READS`, one tuple of argument shapes per tool (`git`, `gh`, `glab` and `state`), and `read()`, the one function that starts a process. A call runs only when its arguments match a shape, with each placeholder slot such as `<branch>`, `<sha>` or `<abs>` checked against its pattern, and no slot admits a leading `-`. Every other call raises `CALL_REFUSED` before it starts. git runs as `git -C <dir>` with `--no-pager`, `core.quotePath=false`, `core.fsmonitor=false` and an empty `diff.external`, with every inherited variable that points git at another repository or index dropped (`LOCATION_VARS`, such as `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`) and `GIT_OPTIONAL_LOCKS=0` set, and every call has a 60 second timeout. Transport and sign-in variables such as `GIT_SSH_COMMAND` and `GIT_ASKPASS` stay, so git reaches origin as it does in the user's shell. `STATE_GIT_READS` is the second list: the three git calls `state.py` makes on its own to resolve `--repo`. `read()` does not check them at run time, and a suite case holds the child's logged git calls to that list. `read()` marks the opening's own git, `gh` and `glab` calls with `TOOLKIT_READ_CALLER=opening` and clears it for the `state.py` child, so the suite holds each caller to its own list. The marker grants nothing.
+
+`lib/observe.py` also holds `CI_PATHS`, the seat path rule, the worktree observation from `git worktree list --porcelain` and execute-flow section 2b's module derivation, so the execute side can call the same functions.
+
+`COPY_SET` in the script names the six files that must work after the ship runner's cleanup removes the plan's worktree: `scripts/state.py`, `scripts/validate-plan.py`, `scripts/ship-opening.py`, `scripts/lib/observe.py`, `hooks/lib/vault-config.sh` and `skills/plan-guide/SKILL.md`. When the conductor follows a ship-flow skill file read by path from inside the plan's worktree, section 1 copies them under their relative paths to `<scratchpad>/toolkit-copy-<planName>/`. From that copy the conductor calls `ship-opening.py`, `state.py` and `validate-plan.py`, which load `lib/observe.py` and run `hooks/lib/vault-config.sh`, and section 8 follows the copied plan-guide. Every other script runs from the plugin root. `verify.sh` fails when one of the three scripts names a `.py`, `.sh` or `SKILL.md` file that `COPY_SET` lacks.
+
+Guardrails:
+
+- No git, host or note write. The state file read can checkpoint its write-ahead log, which changes no fact.
+- A missing `ship-commit` fact reads as an empty `recordedSha`, and a missing `ship-post-merge-state` fact as no re-read. Only a missing `flow-outcome` fact refuses.
+- The script hands over and never runs the command that sets origin's default branch.
+- `TOOLKIT_OPENING_TEST_CALL` makes one extra call through `read()` for the suite's refusal case, and works only when `state.py`'s `test_seams_on()` holds, which needs `TOOLKIT_STATE_DIR` set. `verify.sh` fails when another shipped file names it or a line of `ship-opening.py` names it without that gate.
+
+Tests: `bash plugins/toolkit/scripts/tests/ship-opening/run-tests.sh` (285 behavior cases that run the script for real on fixture repos under a temporary HOME, with recording `git`, `gh` and `glab` stubs first on `PATH` and the several-repos fixture. Its two Python 3.8 cases skip with their reason when no Python 3.8 is installed, and the `verify.sh` floor leaves them out).
 
 ## vault-index.py
 

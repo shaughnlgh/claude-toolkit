@@ -4,7 +4,7 @@ summary: Constraints on writing and testing the toolkit's Workflow scripts, and 
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-12
+last_reviewed: 2026-12-12
 source_refs:
   - plugins/toolkit/workflows/
   - plugins/toolkit/workflows/tests/plan-builder/
@@ -12,6 +12,7 @@ source_refs:
   - plugins/toolkit/workflows/tests/review-mr/
   - verify.sh
   - plugins/toolkit/hooks/tests/fixtures/session-start/
+  - plugins/toolkit/commands/setup.md
 ---
 <!-- managed-by: toolkit -->
 
@@ -117,6 +118,9 @@ The scripts under `plugins/toolkit/workflows/` run through the Workflow tool. Wh
 - Every doctrine index line in `plugins/toolkit/CLAUDE.md` opens with a bold file name followed by an em dash. Any edit to such a line puts that existing em dash on an added line of the diff. A check for "no em dash on added lines" must compare each added line with the line it replaced.
 - To exercise a run without `node` on a machine that has it, build a scratch directory of symlinks to every PATH tool except `node`, and run `verify.sh` with that directory as PATH. Build the directory under `/bin/bash -c`, because zsh does not word-split an unquoted `$PATH` expansion, so a loop written for bash sees one word.
 - The `REVIEW.md` check strips backticks and quotes with `tr -d '\140\042\047'`, octal escapes, because a literal backtick inside the `$(...)` substitution breaks it.
+- A backtick inside a quoted heredoc that sits inside a `$(...)` command substitution can make `/bin/bash` 3.2 reject the whole of `verify.sh` with an "unexpected EOF while looking for matching" error, while bash 5 accepts it. Put such a heredoc in a shell function and call the function inside the substitution, as `outcome_sites_bad` and `so_checks` do. The first Structure check runs `/bin/bash -n` on `verify.sh` when `/bin/bash` exists, so a run under bash 5 fails on a file that bash 3.2 cannot parse.
+- `py_const` reads a top-level literal constant, such as `CI_PATHS`, `COPY_SET` or `FLOW_OUTCOMES`, through `ast` without running the file, so it writes no `__pycache__`. A constant that a check reads this way stays a top-level literal.
+- `commands/setup.md` lists the script allow rules and the named single-rule offers, and [commands.md](../commands.md) repeats that list. The offer check covers a fixed set of names only, so a new rule or offer, such as the ship opening rule or the state script rule, can drift between the two files with no failing check. Add each new name to both files.
 - A check greps `review-mr.js` for the literal `toolkit:coupling-reviewer`, so the `REVIEWERS` array must keep that full string. A refactor that builds the agent names from short keys fails the check.
 - The orchestration invariants check runs a Python heredoc over `agents/*.md` that prints `BAD <list> NONE <list> PIN <list>`, and the shell compares that output with `BAD  NONE  PIN ` exactly. A glob match passes even when `PIN` lists a file, so the comparison must stay exact. A separate check fails when `scripts/toolkit-models.json.template` routes any agent to Haiku.
 - No check compares the `verify.sh` suite floors with the counts in `VERIFY.md`, so the two drift apart silently. The hook suite count in `VERIFY.md` is the JSON fixtures plus the non-fixture checks, and its floor is the `suite_pass` call after the hook suite run, not a `suite_ok` line.
