@@ -322,11 +322,23 @@ def has_push(text: str) -> bool:
             continue
         rest = m.group(2).split('#', 1)[0].strip()
         if rest:
+            if rest[0] in '*&!|>' or (rest[0] in '[{' and rest[0] + rest[-1] not in ('[]', '{}')):
+                return True
             return re.search(r'\bpush\b', rest) is not None
+        indent = None
         for sub in lines[i + 1:]:
-            if sub.strip() and not sub[0].isspace() and sub[0] not in '#-':
+            body = re.sub(r'(^|\s)#.*', '', sub).rstrip()
+            if not body.strip():
+                continue
+            if not body[0].isspace() and body[0] != '-':
                 break
-            if re.match(r'^(\s+(-\s*)?|-\s*)push\s*(:|$)', sub):
+            depth = len(body) - len(body.lstrip())
+            indent = depth if indent is None else indent
+            if depth > indent:
+                continue
+            key = re.match(r'''^(-\s+)?(\w[\w-]*|"[^"]*"|'[^']*')\s*(:(\s|$)|$)''', body.strip())
+            # A child the reader cannot classify counts as push, so the post-merge CI is checked.
+            if not key or key.group(2) in ('push', '"push"', "'push'"):
                 return True
         return False
     return False

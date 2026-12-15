@@ -450,6 +450,36 @@ check "start: a slice workflow with a block push key reads noPostMergeCi false" 
 wf "$(printf 'on:\n- push')"
 op ship
 check "start: a slice workflow with push in a list at the key's indent reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  "push":\n    branches: [main]')"
+op ship
+check "start: a slice workflow with a double-quoted block push key reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  'push':\n    branches: [main]")"
+op ship
+check "start: a slice workflow with a single-quoted block push key reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  - "push"')"
+op ship
+check "start: a slice workflow with a double-quoted push list item reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  - 'push'")"
+op ship
+check "start: a slice workflow with a single-quoted push list item reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf 'on: "push"'
+op ship
+check "start: a slice workflow on a double-quoted push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "on: ['push', pull_request]"
+op ship
+check "start: a slice workflow on a flow list holding a single-quoted push reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on: [\n    pull_request,\n  ]')"
+op ship
+check "start: a slice workflow whose on value the reader cannot classify reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf "on:\n  \"pull_request\":\n  'workflow_dispatch':")"
+op ship
+check "start: a slice workflow with quoted block event keys and no push reads noPostMergeCi true" "$(rec noPostMergeCi)" true
+wf "$(printf 'on:\n  -\n    push')"
+op ship
+check "start: a slice workflow with a push list item whose dash stands alone reads noPostMergeCi false" "$(rec noPostMergeCi)" false
+wf "$(printf 'on:\n  pull_request:\n    paths:\n      - src/**')"
+op ship
+check "start: a slice workflow with a nested filter list under a non-push event reads noPostMergeCi true" "$(rec noPostMergeCi)" true
 printf 'on:\n  push:\n    tags: [v*]\njobs:\n  t:\n    steps:\n      - run: |\n          ./scripts/a.sh && FOO=1 python3 tools/c.py\n          source scripts/b.sh\n' > "$W/.github/workflows/ci.yml"
 printf 'test:\n  script:\n  - bash -o pipefail ./verify.sh\n' > "$W/.gitlab-ci.yml"
 op ship
