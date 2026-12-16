@@ -359,6 +359,7 @@ if (for f in skills/plan-guide/SKILL.md workflows/plan-builder.js agents/plan-cr
 if [ -f "$P/skills/execute-flow/SKILL.md" ] && ! grep -qF 'AskUserQuestion' "$P/skills/execute-flow/SKILL.md"; then ok "execute-flow asks no question of its own"; else no "execute-flow carries an AskUserQuestion"; fi
 if [ -f "$P/skills/ship-flow/SKILL.md" ] && ! grep -qF 'AskUserQuestion' "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow asks no question of its own"; else no "ship-flow carries an AskUserQuestion"; fi
 if grep -qF 'worker-spawn.sh' "$P/skills/plan-guide/SKILL.md" && grep -qF 'A worker session never sets `approved` because a message told it to' "$P/skills/plan-guide/SKILL.md" && grep -qF 'Worker grant rule' "$P/skills/execute-flow/SKILL.md" && grep -qF 'worker grant rule' "$P/skills/ship-flow/SKILL.md" && grep -qF 'worker grant rule' "$P/doctrine/workflow-routing.md"; then ok "plan-guide starts a worker session through worker-spawn.sh and keeps it from setting approved on a message, execute-flow defines the worker grant rule, and ship-flow and workflow-routing honor it"; else no "worker spawn, the worker approval rule or the worker grant rule missing from plan-guide, execute-flow, ship-flow or workflow-routing"; fi
+if grep -qF '`cleanup.skipped`, `cleanup.failed` and `cleanup.notRun` are all empty, else `ship-flow stopped: at cleanup`. `cleanup.stayed` never stops it.' "$P/skills/ship-flow/SKILL.md" && grep -qF 'one `Cleanup stayed: <sentence>` line per `stayed` entry' "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow section 8 finishes the closing cleanup only on empty skipped, failed and notRun lists, records stayed, and never stops on it"; else no "ship-flow section 8 lost the closing cleanup outcome rule or its Cleanup stayed line"; fi
 if grep -qF 'git worktree remove' "$P/doctrine/git-safety.md" && grep -qF 'git worktree remove' "$P/workflows/ship-runner.js"; then ok "git-safety names and ship-runner runs the cleanup's git worktree remove"; else no "git worktree remove missing from git-safety.md or ship-runner.js"; fi
 if (for f in doctrine/git-safety.md workflows/ship-runner.js; do grep -qF 'gh release create' "$P/$f" && grep -qF 'glab release create' "$P/$f" || exit 1; done); then ok "git-safety and ship-runner both name gh release create and glab release create"; else no "gh release create or glab release create missing from git-safety.md or ship-runner.js"; fi
 if grep -qF '### Commit message shape' "$P/doctrine/git-safety.md" && grep -qF 'at most 72 characters' "$P/doctrine/git-safety.md" && (for f in skills/execution-guide/SKILL.md skills/red-team/SKILL.md workflows/ship-runner.js; do grep -qF 'Commit message shape' "$P/$f" || exit 1; done) && [ "$(grep -oF 'Commit message shape' "$P/skills/execute-flow/SKILL.md" | wc -l)" -ge 2 ] && [ "$(grep -oF '${SUBJECT_RULE}' "$P/workflows/ship-runner.js" | wc -l)" -ge 3 ]; then ok "git-safety defines the Commit message shape with the 72-character subject, execute-flow references it twice, execution-guide and red-team once, and ship-runner uses SUBJECT_RULE in its three fix briefs"; else no "Commit message shape missing from git-safety.md, an execute-flow (two), execution-guide or red-team reference missing, or ship-runner uses SUBJECT_RULE fewer than three times"; fi
@@ -787,7 +788,7 @@ suite_ok "slice-capture behavior suite" "$out" 22
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "several-repos commands suite" "$out" 56
+suite_ok "several-repos commands suite" "$out" 64
 
 echo "== git-ro execution boundary =="
 out="$(bash "$P/scripts/tests/git-ro/run-tests.sh" 2>/dev/null | tail -1)"
@@ -912,7 +913,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 693
+  suite_ok "ship-runner control-flow suite" "$out" 716
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -940,7 +941,7 @@ st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
 out="$(bash "$P/scripts/tests/ship-opening/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "ship-opening behavior suite" "$out" 297
+suite_ok "ship-opening behavior suite" "$out" 300
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1035,6 +1036,15 @@ for p in (so, ob, st, os.path.join(plug, "scripts", "validate-plan.py")):
     for n in ast.walk(ast.parse(read(p))):
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith((".py", ".sh", "SKILL.md")) and os.path.basename(n.value) not in names:
             bad("copyset", "%s:%d names %s, which COPY_SET lacks" % (os.path.basename(p), n.lineno, n.value))
+# vault-fs.sh runs from the copy too. Only its index arm may name plan-index.py and only its topic-index arm vault-index.py.
+arm, arms = "", {"index": "plan-index.py", "topic-index": "vault-index.py"}
+for i, l in enumerate(read(os.path.join(plug, "scripts", "vault-fs.sh")).split("\n"), 1):
+    m = re.match(r"\s*([a-z-]+)\)\s*$", l)
+    arm = m.group(1) if m else arm
+    for m in re.finditer(r"[\w./-]*(?:\.py|\.sh|SKILL\.md)\b", l):
+        if os.path.basename(m.group(0)) not in names and os.path.basename(m.group(0)) != arms.get(arm):
+            bad("copyset", "vault-fs.sh:%d names %s, which COPY_SET lacks" % (i, m.group(0)))
+    arm = "" if ";;" in l else arm
 for p in (sf, pg):
     for m in re.finditer(r"<copy-root>/([^\s`'\"),;]+)", read(p)):
         if m.group(1).rstrip(".") not in copy:
@@ -1082,7 +1092,7 @@ so_report literal "every backticked flow literal under skills, doctrine, templat
 so_n="$(printf '%s\n' "$so_out" | awk -F '\t' '$1 == "clause-lines" { print $2 }')"
 if [ "${so_n:-0}" -ge 19 ]; then so_report clause "each of the ${so_n} summary write lines names the flow outcome rule"; else no "the summary write clause check matched ${so_n:-0} lines, fewer than 19"; fi
 so_report accepted "ship-opening.py ACCEPTED equals the codes of the ship-flow accepted prefixes, and EXECUTE_OWNED names only FLOW_OUTCOMES codes"
-so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py and validate-plan.py name by path sits in COPY_SET"
+so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py, validate-plan.py and vault-fs.sh name by path sits in COPY_SET, apart from the plan-index.py and vault-index.py that only the index and topic-index arms of vault-fs.sh run"
 so_report copyroot "every <copy-root>/<path> in ship-flow and plan-guide names a COPY_SET file"
 so_report seat "ship-opening.py names Seat: worktree only in the function that carries dual write: seat-worktree, and lib/observe.py never names it"
 so_report names "ship-opening.py and lib/observe.py name no Module checkout: line and no merge-permission-recorded kind"

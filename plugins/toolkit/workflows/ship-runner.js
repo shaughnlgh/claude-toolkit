@@ -1230,6 +1230,16 @@ const CLEANUP_STATE = stage({ mainBranch: str, mainPorcelain: strList, worktrees
 const CLEANUP_RUN = stage({ results: list(obj({ command: str, exitCode: num, output: str })) })
 const PUSH_DELETE = `git push origin --delete '${a.branch}'`
 const REMOTE_GONE = 'remote ref does not exist'
+const DEL_CONFIG = `git config --remove-section 'branch.${a.branch}'`
+const NO_SECTION = 'no such section'
+// git refuses update-ref -d with "is at <sha> but expected <sha>" when the ref moved off the old value.
+const REF_MOVED = 'but expected'
+const GUARD_LIST = 'cleanup guard: the worktree list or the rebase state could not be read'
+const GUARD_OUT = `cleanup guard: ${a.branch} is still checked out`
+const GUARD_REBASE = `cleanup guard: ${a.branch} is being rebased`
+const REMOTE_WAITS = `origin/${a.branch} stays while the local branch stays, so the remote branch goes only after the local one.`
+// update-ref -d skips git's checked-out and rebase refusals, so one line rechecks every worktree and rebase at run time and fails closed.
+const delRef = () => `if ! wt=$(git worktree list --porcelain) || ! gd=$(git rev-parse --git-common-dir) || ! rb=$(find "$gd" -maxdepth 4 -path '*/rebase-*/head-name' -exec cat {} +); then echo '${GUARD_LIST}'; false; elif grep -qxF 'branch refs/heads/${a.branch}' <<<"$wt"; then echo '${GUARD_OUT}'; false; elif grep -qxF 'refs/heads/${a.branch}' <<<"$rb"; then echo '${GUARD_REBASE}'; false; else git update-ref --no-deref -d 'refs/heads/${a.branch}' ${headSha}; fi`
 let cleanup = null
 // The lock reason Claude Code writes on a worktree it created: a name, then the pid of the session process.
 const CLAUDE_LOCK = /^claude (?:agent|session) .{1,255} \(pid (\d{1,10})(?: start .{1,255})?\)$/
@@ -1267,33 +1277,47 @@ const cleanupCommands = (s) => {
   else if (s.mainBranch === a.branch && seat) cleanup.skipped.push(`The main checkout stays on ${a.branch} and is not pulled, because ${seat}.`)
   else if (s.mainBranch === a.branch) { cmds.push(`git switch '${TARGET}'`); onDefault = true }
   if (clean && onDefault) cmds.push(`git pull --ff-only origin '${TARGET}'`)
-  else if (clean && s.mainBranch !== a.branch) cleanup.skipped.push(`The main checkout is on ${where}, so it stays there and is not pulled.`)
+  else if (clean && s.mainBranch !== a.branch) cleanup.stayed.push(`The main checkout is on ${where}, so it stays there and is not pulled.`)
   let localGone = !s.localSha
   if (s.localSha && !headSha) cleanup.skipped.push(`The local branch ${a.branch} stays, because this run did not read the merged head.`)
   else if (s.localSha && s.localSha !== headSha) cleanup.skipped.push(`The local branch ${a.branch} is at ${s.localSha}, not the merged head ${headSha}, so it stays.`)
   else if (s.localSha && elsewhere) cleanup.skipped.push(`The branch ${a.branch} is checked out in another worktree, so it stays.`)
   else if (s.localSha && s.mainBranch === a.branch && !onDefault) cleanup.skipped.push(`The branch ${a.branch} is checked out in the main checkout, so it stays.`)
-  else if (s.localSha) { cmds.push(`git branch -d '${a.branch}'`); localGone = true }
+  else if (s.localSha) { cmds.push(delRef(), DEL_CONFIG); localGone = true }
   if (s.remoteSha && !headSha) cleanup.skipped.push(`origin/${a.branch} stays, because this run did not read the merged head.`)
   else if (s.remoteSha && s.remoteSha !== headSha) cleanup.skipped.push(`origin/${a.branch} is at ${s.remoteSha}, not the merged head ${headSha}, so it stays.`)
-  else if (s.remoteSha && !localGone) cleanup.skipped.push(`origin/${a.branch} stays while the local branch stays, so the remote branch goes only after the local one.`)
+  else if (s.remoteSha && !localGone) cleanup.skipped.push(REMOTE_WAITS)
   else if (s.remoteSha) cmds.push(PUSH_DELETE)
   return cmds
 }
 const settleCleanup = (cmds, results) => {
   let stopped = false
+  // A local branch the ref delete kept on purpose keeps its config and its remote branch, so neither is owed.
+  let kept = false
   cmds.forEach((cmd, i) => {
     const r = results[i]
+    if (kept && cmd === DEL_CONFIG) { cleanup.skipped.push(`The config section branch.${a.branch} stays, because the local branch stays.`); return }
+    if (kept && cmd === PUSH_DELETE) { cleanup.skipped.push(REMOTE_WAITS); return }
     if (stopped || !r || r.command !== cmd) { stopped = true; cleanup.notRun.push(cmd); return }
     // A host that deletes the head branch at merge can win the race with the cleanup:state read.
     const gone = cmd === PUSH_DELETE && r.exitCode !== 0 && (r.output || '').includes(REMOTE_GONE)
-    if (r.exitCode === 0 || gone) {
+    const noSection = cmd === DEL_CONFIG && r.exitCode !== 0 && (r.output || '').includes(NO_SECTION)
+    if (r.exitCode === 0 || gone || noSection) {
       cleanup.ran.push(cmd)
       if (cmd === PUSH_DELETE) cleanup.remote = gone ? 'host' : 'cleanup'
       return
     }
     stopped = true
-    cleanup.failed.push(`${cmd}: ${(r.output || '').split('\n')[0]}`)
+    const out = r.output || ''
+    const first = out.split('\n')[0]
+    const own = cmd === delRef()
+    const why = !own ? ''
+      : out.includes(GUARD_LIST) ? `The local branch ${a.branch} stays, because the worktree list or the rebase state could not be read: ${first}`
+      : out.includes(GUARD_OUT) ? `The local branch ${a.branch} is still checked out in a worktree or the main checkout, so it stays.`
+      : out.includes(GUARD_REBASE) ? `The local branch ${a.branch} is being rebased in a worktree or the main checkout, so it stays.`
+      : out.includes(REF_MOVED) ? `The local branch ${a.branch} moved off the merged head ${headSha} before the delete, so it stays: ${first}` : ''
+    kept = Boolean(why)
+    cleanup.failed.push(why || `${cmd}: ${first}`)
   })
 }
 if (a.ceiling === 'merge' && a.mainRoot && merged && open()) {
@@ -1310,7 +1334,7 @@ if (a.ceiling === 'merge' && a.mainRoot && merged && open()) {
   const ALLOWED = OCCUPANT_CHECK ? `${BASE_READS}, ${OCCUPANT_CHECK}, ${WT_STATUS}, and ${PID_CHECK} with the lockPid digits in place of <digits>` : BASE_READS
   const s = await run('verifier', 'cleanup:state', 'Cleanup', CLEANUP_STATE, `${CONTEXT}\n\nIn ${a.mainRoot}, run each of these commands once: ${READS}. Change no file. Return mainBranch as the branch output or empty on a detached HEAD, mainPorcelain as the status lines, worktrees as one {path, branch, locked, lockReason} per worktree list entry with branch as the name after refs/heads/ or empty when detached, locked as whether the entry has a locked line, and lockReason as the text after "locked " on that line or empty when it has none, localSha as the rev-parse output or empty when it failed, remoteSha as the sha on the ${REMOTE_REF} line or empty, seatExit as the seat check's exit code, seatLine as the seat check's first stdout line exactly as printed or empty when it printed none, and holders as one "<name> (<sessionId>)" per holder: line, where name is the text between "holder: " and the first tab and sessionId is the fourth tab-separated field.${OCCUPANT_RETURN} A failed rev-parse and a seat check, worktree check or worktree status read that exits non-zero are results, not blockers. ${gitRule(ALLOWED, a.mainRoot)} ${BLOCKER_RULE} ${DENIAL_RULE} Return ${RETURN_STOP}`)
   if (!halted('verifier', 'cleanup:state', 'cleanup', s)) {
-    cleanup = { ran: [], skipped: [], failed: [], notRun: [], holders: s.holders || [], remote: s.remoteSha ? 'kept' : 'host' }
+    cleanup = { ran: [], skipped: [], stayed: [], failed: [], notRun: [], holders: s.holders || [], remote: s.remoteSha ? 'kept' : 'host' }
     const cmds = cleanupCommands(s)
     const CMDS = cmds.join(', ')
     if (cmds.length) {

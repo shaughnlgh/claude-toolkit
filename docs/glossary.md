@@ -21,7 +21,7 @@ The worker session `worker-build-<key>` that runs straight to execute in a workt
 
 ### Ceiling
 
-The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also reads the post-merge runs before the tag stage and runs the ship runner's cleanup after the merge, which removes the plan's worktree, returns the main checkout to the default branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
+The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also reads the post-merge runs before the tag stage and runs the ship runner's cleanup after the merge, which removes the plan's worktree, switches a main checkout on the plan branch to the target branch, the base branch when one is named and else the default branch, fast-forwards a main checkout on the target branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
 
 ### Closing step
 
