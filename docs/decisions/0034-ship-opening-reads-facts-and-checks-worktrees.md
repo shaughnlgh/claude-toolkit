@@ -40,5 +40,5 @@ The opening is built to its final design before the writers of the note lines it
 
 - A run built before this change has no flow outcome fact, so a ship ask on it prints `FACT_MISSING`, and it finishes on the old version.
 - The `Seat: worktree` line stays the root source until a script records the worktree, and its read carries the `dual write: seat-worktree` marker in the opening.
-- When the conductor follows a ship-flow skill read by path from inside the plan's worktree, it copies the six `COPY_SET` files the opening, the state command, the validator and plan-guide need, because the ship runner's cleanup removes that worktree before the flow records its result.
+- When the conductor follows a ship-flow skill read by path from inside the plan's worktree, it copies the seven `COPY_SET` files the opening, the state command, the validator, the vault file command and plan-guide need, because the ship runner's cleanup removes that worktree before the flow records its result.
 - The merge guard and its grant library are unchanged.

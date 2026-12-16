@@ -905,8 +905,18 @@ while IFS= read -r rel; do
 done <<EOF
 $COPY_LIST
 EOF
-check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/6"
+check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/7"
 rm -rf "$T/tree1"
+# Section 8's note write runs vault-fs.sh from the copy, under a vault config with a root folder.
+VH="$T/vfs-home" VV="$T/vfs-vault"
+mkdir -p "$VH/.claude" "$VV/AI/Projects/app"
+printf '{"vault_path": "%s", "root_folder": "AI"}\n' "$VV" > "$VH/.claude/toolkit-vault.json"
+printf 'note\n' > "$VV/AI/Projects/app/n.md"
+vfs() { env HOME="$VH" bash "$C2/scripts/vault-fs.sh" "$@" >/dev/null 2>&1; echo $?; }
+check "copy: vault-fs.sh cp through the copy copies a note after the source tree is gone" "$(vfs cp Projects/app/n.md Projects/app/n.tmp.md)/$(cat "$VV/AI/Projects/app/n.tmp.md" 2>/dev/null)" 0/note
+printf 'changed\n' > "$VV/AI/Projects/app/n.tmp.md"
+check "copy: vault-fs.sh mv through the copy moves the changed copy over the note" "$(vfs mv Projects/app/n.tmp.md Projects/app/n.md)/$(cat "$VV/AI/Projects/app/n.md")/$([ -e "$VV/AI/Projects/app/n.tmp.md" ] && echo left)" 0/changed/
+check "copy: vault-fs.sh rm through the copy removes a note" "$(vfs rm Projects/app/n.md)/$([ -e "$VV/AI/Projects/app/n.md" ] && echo left)" 0/
 OPEN0="$OPEN" OPEN="$C2/scripts/ship-opening.py"
 op ship
 OPEN="$OPEN0" copy_out="$OUT"

@@ -7,6 +7,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL="$HERE/../../../skills/execute-flow/SKILL.md"
 SHIP="$HERE/../../../skills/ship-flow/SKILL.md"
+GUIDE="$HERE/../../../skills/plan-guide/SKILL.md"
 CAP="$HERE/../../slice-capture.py"
 RUNNER="$HERE/../../../workflows/ship-runner.js"
 PASS=0; FAIL=0
@@ -42,7 +43,14 @@ T_ADD="cd '<main>' && git worktree add --no-track -b '<branch>' '<main>/.claude/
 T_FETCH1="cd '<main>' && git fetch origin '<branch>'"
 T_ADD1="cd '<main>' && git worktree add '<main>/.claude/worktrees/<name>' '<branch>'"
 T_WRM="git worktree remove '<worktree>'"
-T_BRD="git branch -d '<branch>'"
+IFS= read -r T_BRD <<'EOF'
+if ! wt=$(git worktree list --porcelain) || ! gd=$(git rev-parse --git-common-dir) || ! rb=$(find "$gd" -maxdepth 4 -path '*/rebase-*/head-name' -exec cat {} +); then echo 'cleanup guard: the worktree list or the rebase state could not be read'; false; elif grep -qxF 'branch refs/heads/<branch>' <<<"$wt"; then echo 'cleanup guard: <branch> is still checked out'; false; elif grep -qxF 'refs/heads/<branch>' <<<"$rb"; then echo 'cleanup guard: <branch> is being rebased'; false; else git update-ref --no-deref -d 'refs/heads/<branch>' <head sha>; fi
+EOF
+T_ORDER="runs them in this order, one at a time"
+T_BRSHA="git rev-parse 'refs/heads/<branch>'"
+T_ANC="git merge-base --is-ancestor <branch sha> <merged sha>"
+T_BRC="git config --remove-section 'branch.<branch>'"
+T_NOHEAD="hand no local branch delete and no config remove"
 T_LIST='git worktree list --porcelain'
 T_PROBE="cd '<project wt>' && printf '%s\n' '<payload>' | CLAUDE_PROJECT_DIR='<main>' sh -c '<hook command>'"
 T_PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"<m>/composer.json"}}'
@@ -62,8 +70,11 @@ for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_H
   "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE" "$T_BASEWARN"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
-for t in "$T_WRM" "$T_BRD"; do  # ship-flow section 9 cleanup commands
+for t in "$T_WRM" "$T_BRD" "$T_BRC" "$T_NOHEAD" "$T_ORDER"; do  # ship-flow section 9 cleanup commands
   grep -qF -- "$t" "$SHIP" || missing="$missing [$t]"
+done
+for t in "$T_BRSHA" "$T_ANC"; do  # plan-guide Closing step item 3 head read on a note with no PR or MR
+  grep -qF -- "$t" "$GUIDE" || missing="$missing [$t]"
 done
 grep -qF -- "$T_REMOVED first," "$RUNNER" || missing="$missing [$T_REMOVED]"
 [ -z "$missing" ] && ok "every template the suite runs appears verbatim in execute-flow and ship-flow SKILL.md and ship-runner.js" || no "templates missing from their source:$missing"
@@ -366,10 +377,38 @@ runin "$SOLO" "$(fill "$T_ADD1" "<main>=$SOLO" "<branch>=main" "<name>=twice")"
 
 printf 'cut work\n' > "$SW/cut/cut.txt"; git -C "$SW/cut" add -A; git -C "$SW/cut" commit -qm cut --no-verify
 git -C "$SOLO" merge -q --ff-only worktree-cut
+CUT_HEAD="$(git -C "$SOLO" rev-parse worktree-cut)"
+# A branch pushed with -u carries a config section, which the handed config remove deletes.
+git -C "$SOLO" config branch.worktree-cut.remote origin && git -C "$SOLO" config branch.worktree-cut.merge refs/heads/worktree-cut
+runin "$SOLO" "$(fill "$T_ANC" "<branch sha>=$CUT_HEAD" "<merged sha>=$(git -C "$SOLO" rev-parse main)")"
+[ "$RC" -eq 0 ] && ok "the ancestry check exits 0 for a branch whose tip the merged commit holds" || no "ancestry of a merged branch (rc=$RC)"
+runin "$SOLO" "$(fill "$T_ANC" "<branch sha>=$(git -C "$SOLO" rev-parse feat/only-origin)" "<merged sha>=$(git -C "$SOLO" rev-parse main)")"
+[ "$RC" -eq 1 ] && ok "the ancestry check exits 1 for a branch whose tip the merged commit does not hold" || no "ancestry of an unmerged branch (rc=$RC)"
+AHEAD="$(git -C "$SOLO" commit-tree -p main -m ahead "main^{tree}")"
+runin "$SOLO" "$(fill "$T_ANC" "<branch sha>=$AHEAD" "<merged sha>=$(git -C "$SOLO" rev-parse main)")"
+[ "$RC" -eq 1 ] && ok "the ancestry check exits 1 for a branch tip one commit ahead of the merged commit" || no "ancestry of a branch ahead of the merge (rc=$RC)"
+runin "$SOLO" "$(fill "$T_BRD" "<branch>=feat/only-origin" "<head sha>=$(git -C "$SOLO" rev-parse feat/only-origin)")"
+{ [ "$RC" -ne 0 ] && [ "$OUT" = "cleanup guard: feat/only-origin is still checked out" ] && [ -n "$(git -C "$SOLO" branch --list feat/only-origin)" ]; } \
+  && ok "the guarded ref delete refuses a branch checked out in a worktree and keeps it" || no "guard on a checked-out branch (rc=$RC): $OUT"
+mkdir -p "$T/norepo"
+runin "$T/norepo" "$(fill "$T_BRD" "<branch>=worktree-cut" "<head sha>=$CUT_HEAD")"
+{ [ "$RC" -ne 0 ] && [ "$OUT" = "cleanup guard: the worktree list or the rebase state could not be read" ] && [ -n "$(git -C "$SOLO" branch --list worktree-cut)" ]; } \
+  && ok "the guarded ref delete refuses when the worktree list or the rebase state cannot be read" || no "guard on a failed worktree list (rc=$RC): $OUT"
 runin "$SOLO" "$(fill "$T_WRM" "<worktree>=$SW/cut")"; RM1=$RC
-runin "$SOLO" "$(fill "$T_BRD" "<branch>=worktree-cut")"; RM2=$RC
-{ [ "$RM1" -eq 0 ] && [ "$RM2" -eq 0 ] && [ ! -e "$SW/cut" ] && [ -z "$(git -C "$SOLO" branch --list worktree-cut)" ]; } \
-  && ok "the cleanup commands from the main checkout exit 0 and leave no worktree and no branch once the commit is merged" || no "cleanup (rc=$RM1, $RM2)"
+runin "$SOLO" "$(fill "$T_BRD" "<branch>=worktree-cut" "<head sha>=$(git -C "$SOLO" rev-parse main~1)")"
+{ [ "$RC" -ne 0 ] && grep -qF "but expected $(git -C "$SOLO" rev-parse main~1)" "$T/err" && [ -n "$(git -C "$SOLO" branch --list worktree-cut)" ]; } \
+  && ok "the handed ref delete with a sha the branch is not at exits non-zero, names the expected sha, and keeps the branch" || no "ref delete at a wrong sha (rc=$RC): $(cat "$T/err")"
+runin "$SOLO" "$(fill "$T_BRD" "<branch>=worktree-cut" "<head sha>=$CUT_HEAD")"; RM2=$RC
+runin "$SOLO" "$(fill "$T_BRC" "<branch>=worktree-cut")"; RM3=$RC
+{ [ "$RM1" -eq 0 ] && [ "$RM2" -eq 0 ] && [ "$RM3" -eq 0 ] && [ ! -e "$SW/cut" ] && [ -z "$(git -C "$SOLO" branch --list worktree-cut)" ] && ! git -C "$SOLO" config --get-regexp '^branch\.worktree-cut\.' >/dev/null; } \
+  && ok "the cleanup commands from the main checkout exit 0 and leave no worktree, no branch and no branch config once the commit is merged" || no "cleanup (rc=$RM1, $RM2, $RM3)"
+git -C "$SOLO" branch sym-target main && git -C "$SOLO" symbolic-ref refs/heads/alias refs/heads/sym-target
+runin "$SOLO" "$(fill "$T_BRD" "<branch>=alias" "<head sha>=$(git -C "$SOLO" rev-parse sym-target)")"
+{ [ "$RC" -eq 0 ] && [ -n "$(git -C "$SOLO" branch --list sym-target)" ] && [ -z "$(git -C "$SOLO" for-each-ref refs/heads/alias)" ]; } \
+  && ok "the guarded ref delete on a symbolic ref removes the symbolic ref and keeps the branch it points at" || no "symbolic ref delete (rc=$RC): $(cat "$T/err")"
+runin "$SOLO" "$(fill "$T_BRC" "<branch>=worktree-cut")"
+{ [ "$RC" -eq 128 ] && grep -qF "no such section" "$T/err"; } \
+  && ok "the handed config remove on a branch with no config section exits 128 with no such section" || no "config remove with no section (rc=$RC): $(cat "$T/err")"
 
 printf 'unsaved\n' > "$SW/first/unsaved.txt"
 runin "$SOLO" "$(fill "$T_WRM" "<worktree>=$SW/first")"
