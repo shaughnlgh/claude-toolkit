@@ -334,12 +334,6 @@ case_
 expect NONE "succession: no transcript prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
 case_; : > "$P/$SN.jsonl"
 expect NONE "succession: an empty transcript prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
-case_; first_prompt "$SN" worker-plan-a "$L"
-expect NONE "succession: a worker transcript by its template line prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
-check "succession: a worker transcript by its template line creates no state folder" "$(exists "$TOOLKIT_STATE_DIR")" none
-case_; urecs "$SN" 1; printf '{"type":"custom-title","customTitle":"worker-plan-a","sessionId":"%s"}\n' "$SN" >> "$P/$SN.jsonl"
-expect NONE "succession: a worker transcript by its customTitle prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
-check "succession: a worker transcript by its customTitle creates no state folder" "$(exists "$TOOLKIT_STATE_DIR")" none
 case_; seed_succ "$SN" "$PA"; seed_entry "$W1" worker-plan-a "$PB"; urecs "$PB" 1 2; urecs "$SN" 1 2 3
 expect NONE "succession: a session already linked prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
 check "succession: an already linked session gets no second fact" "$(nf lead-succession)" 1
@@ -1024,5 +1018,15 @@ check "no git: every case leaves the git stub log empty" "$(wc -c < "$GITLOG" | 
 fi
 
 # Review cases
+
+# A worker transcript gets no link even when it holds the newest message uuid of a predecessor that owns a worker.
+if suite_case succession-worker; then
+case_; seed_entry "$W1" worker-plan-a "$PA"; urecs "$PA" 1 2; first_prompt "$SN" worker-plan-b "$L" none "$(ux 1)"; urecs "$SN" 2
+expect NONE "succession-worker: a worker transcript by its template line prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
+check "succession-worker: a worker transcript by its template line writes no lead-succession fact" "$(nf lead-succession)" 0
+case_; seed_entry "$W1" worker-plan-a "$PA"; urecs "$PA" 1 2; urecs "$SN" 1 2; printf '{"type":"custom-title","customTitle":"worker-plan-b","sessionId":"%s"}\n' "$SN" >> "$P/$SN.jsonl"
+expect NONE "succession-worker: a worker transcript by its customTitle prints NONE" succession --session "$SN" --transcript "$P/$SN.jsonl"
+check "succession-worker: a worker transcript by its customTitle writes no lead-succession fact" "$(nf lead-succession)" 0
+fi
 
 suite_end

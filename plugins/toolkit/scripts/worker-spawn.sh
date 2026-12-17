@@ -80,6 +80,8 @@ if [ "$wake" -eq 1 ]; then
   done
   [[ $wid =~ $UUID_RE ]] || die "bad --wake: $wid is not a worker's full session id"
   lead_of "$scratchpad"
+  # --wake runs only in the session of the lead that --scratchpad names, so it needs that session's own id in CLAUDE_CODE_SESSION_ID.
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "$CLAUDE_CODE_SESSION_ID" = "$self" ] || finish 17 NOTLEAD
   task_ok "$task_file"
   command -v jq >/dev/null 2>&1 || die "jq not found"
   command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records are unavailable on this machine"

@@ -2,7 +2,7 @@
 
 [![verify](https://github.com/shaughnlgh/claude-toolkit/actions/workflows/verify.yml/badge.svg)](https://github.com/shaughnlgh/claude-toolkit/actions/workflows/verify.yml)
 
-A Claude Code plugin that runs a plan-first workflow: a brief becomes a plan note that you approve, worker agents build it step by step, a review panel checks the result, and a ship flow opens and merges the pull request under the git permissions the plan note records. It ships 14 worker agents, 20 skills, 9 slash commands, 14 hooks, 4 workflows, write-time rules and the doctrine that ties them together. It is for any Claude Code user who wants planned, reviewed changes instead of one long unplanned session. Shaughn owns and maintains it under the MIT license, and the third-party components it vendors or adapts are attributed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+A Claude Code plugin that runs a plan-first workflow: a brief becomes a plan note that you approve, worker agents build it step by step, a review panel checks the result, and a ship flow opens and merges the pull request under the git permissions the plan note records. It ships 14 worker agents, 20 skills, 9 slash commands, 16 hooks, 4 workflows, write-time rules and the doctrine that ties them together. It is for any Claude Code user who wants planned, reviewed changes instead of one long unplanned session. Shaughn owns and maintains it under the MIT license, and the third-party components it vendors or adapts are attributed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
 
 ## What switches on at install
 

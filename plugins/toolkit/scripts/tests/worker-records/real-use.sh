@@ -15,7 +15,7 @@ transcript_ok() {  # $1 transcript of one background session, $2 the expected pl
 }
 spawn_argv() {  # $1 temporary root, $2 lead id, $3 plugin root, $4 the worker's cwd
   local sp="$1/$2/scratchpad"
-  mkdir -p "$sp" && printf '%s\n' 'Wait for one message from the lead, then stop.' > "$1/$2/task.md" || return 1
+  mkdir -p "$sp" && printf '%s\n' 'Wait for one message from the lead, then stop.' 'Skip any question form that the session start asks for, and show the user none.' > "$1/$2/task.md" || return 1
   printf 'permission_mode: default\n' > "$sp/worker-spawn-mode" || return 1  # after the task file, so worker-spawn.sh reads the record as fresh
   printf '%s\n' bash "$3/scripts/worker-spawn.sh" --scratchpad "$sp" --type investigate --key t3a-proof --plan - --note - \
     --lead-name t3a-proof-lead --model sonnet --effort low --task-file "$1/$2/task.md" --cwd "$4"
@@ -30,7 +30,7 @@ if [ "${TOOLKIT_REAL_USE:-}" != 1 ]; then
   echo "usage: TOOLKIT_REAL_USE=1 bash real-use.sh | real-use.sh --check-init <file> <root> | --check-transcript <file> <root> | --spawn-argv <tmp> <lead id> <plugin root> <cwd>" >&2
   exit 2
 fi
-echo "Cost bound: about 1.5 to 5 USD on Sonnet (budgets 0.50, 2 and 1 USD on three print calls, one background probe, one low-effort worker), about 5 to 9 minutes, stopped at 540 s."
+echo "Cost: about 0.48 to 0.63 USD on Sonnet in measured runs, for three print calls capped at 0.50, 2 and 1 USD, one background probe and one low-effort worker. The run stops at 540 s."
 START=$(date +%s)
 LIMIT=540
 unset CLAUDE_CODE_SESSION_ID TOOLKIT_LEAD_FLOWS
@@ -121,9 +121,13 @@ has_fact() {
     jq -r --arg b "$B" --arg c "$C" --arg d "$D" --arg w "$W" "[.records[]? | . + {v: (.value | fromjson)} | select($2)] | length" 2>/dev/null)
   [ "${n:-0}" -ge 1 ] 2>/dev/null
 }
-real_count() {
-  env -u TOOLKIT_STATE_DIR python3 -I "$P/scripts/state.py" get --kind worker-entry --history --format json 2>/dev/null |
-    jq -r 'if .records then (.records | length) else .outcome end' 2>/dev/null
+# Prints the highest fact id of the run's state file, or 0 when it holds none.
+top_id() { python3 -I "$P/scripts/state.py" get --history --format json 2>/dev/null | jq -r '[.records[]?.id] | max // 0' 2>/dev/null; }
+# Reads the real state file only, and prints how many of its facts name session B, C or D or worker W, or the read's outcome.
+real_named() {
+  env -u TOOLKIT_STATE_DIR python3 -I "$P/scripts/state.py" get --history --format json 2>/dev/null |
+    jq -r --arg b "$B" --arg c "$C" --arg d "$D" --arg w "$W" 'if .records then [.records[] | [.key, .value, .session] | map(strings) | join(" ")
+      | select(contains($b) or contains($c) or contains($d) or contains($w))] | length else .outcome end' 2>/dev/null
 }
 
 # Preflight
@@ -149,7 +153,6 @@ PT=$(hook_transcript "$PSID")
 end_row "$PROBE"
 PROBE=""
 [ -n "$PT" ] && transcript_ok "$PT" "$P" || finish 7 "PLUGINS background probe: no single toolkit session-start hook names $P/CLAUDE.md in ${PT:-a missing transcript}"
-REAL0=$(real_count)
 
 # Setup
 CPAD="$TMP/$C/scratchpad"
@@ -190,8 +193,13 @@ if [ "$FORK" = 1 ]; then
   WATCH_PAD=$CPAD WATCH_SELF=$C
 fi
 tick
-bounded "$TMP/watch.out" "$TMP/watch.err" bash "$P/scripts/worker-watch.sh" wait --scratchpad "$WATCH_PAD" --self "$WATCH_SELF" --bound 1 --interval 5
-echo "watch exit $RC: $(head -1 "$TMP/watch.out")"
+WATCH0=$(top_id)
+# A start grace of 0 makes the first round store the worker's state, so the watch leaves a fact that names the worker.
+bounded "$TMP/watch.out" "$TMP/watch.err" bash "$P/scripts/worker-watch.sh" wait --scratchpad "$WATCH_PAD" --self "$WATCH_SELF" --bound 1 --interval 5 --start-grace 0
+echo "watch exit $RC: $(grep -F "$WS" "$TMP/watch.out" | head -1)"
+python3 -I "$P/scripts/state.py" get --kind worker-watch-state --history --format json 2>/dev/null |
+  jq -e --arg w "$W" --arg l "$WATCH_SELF" --argjson n "${WATCH0:-0}" 'any(.records[]?; .id > $n and (.value | fromjson | .worker_session == $w and .lead_session == $l))' >/dev/null 2>&1 ||
+  fail "the watch wrote a worker-watch-state fact for the worker under the watching lead"
 has_fact message-receipt '.v.worker_session == $w' || fail "message-receipt fact"
 
 # Fresh D
@@ -211,5 +219,6 @@ has_fact worker-entry '.v.worker_session == $w and .v.event == "removed"' || fai
 agents_json --all | jq -e --arg b "$B" --arg c "$C" --arg w "$W" --arg p "$PSID" \
   '[.[]? | select((.sessionId == $b or .sessionId == $c or .sessionId == $w or .sessionId == $p) and .pid != null)] | length == 0' >/dev/null 2>&1 ||
   fail "no session or worker this run started is still listed with a pid"
-[ "$(real_count)" = "$REAL0" ] || fail "the real state file's worker-entry count changed from $REAL0"
+RN=$(real_named)
+[ "$RN" = 0 ] || fail "the real state file holds no fact that names session B, C or D or worker W, got ${RN:-no reading}"
 finish 0 "OK real use passed with the worker's lead read as lead $LEADSTATE"

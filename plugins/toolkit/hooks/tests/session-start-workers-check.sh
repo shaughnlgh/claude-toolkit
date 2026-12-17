@@ -146,11 +146,13 @@ run_session_start_workers_checks() {
   ok=0; [[ "$(_ssw_succ)" -eq "$n" && "$ctx" == *"$SSW_LINE"* ]] && ok=1
   _ssw_report "a session whose own id already has a succession fact writes none and still lists its worker" "$ok"
 
+  local SSW_WK=34343434-3434-4434-8434-343434343434
   n=$(_ssw_succ)
-  printf '{"type":"user","uuid":"%s","message":{"content":"You are the worker session worker-plan-b. Your lead is the session \\"lead-x\\"."}}\n' "$(_ssw_uu 1)" > "$proj/$SSW_X.jsonl"
-  ctx="$(_ssw_hook resume "$SSW_X" "$agents" "$work" "$proj/$SSW_X.jsonl")"
-  ok=0; [[ "$(_ssw_succ)" -eq "$n" && "$ctx" != *"Worker sessions"* ]] && ok=1
-  _ssw_report "a worker transcript writes nothing and injects no worker line" "$ok"
+  printf '{"type":"user","uuid":"%s","message":{"content":"You are the worker session worker-plan-b. Your lead is the session \\"lead-x\\"."}}\n' "$(_ssw_uu 1)" > "$proj/$SSW_WK.jsonl"
+  printf '{"type":"user","uuid":"%s","message":{"content":"hi"}}\n' "$(_ssw_uu 2)" >> "$proj/$SSW_WK.jsonl"
+  ctx="$(_ssw_hook resume "$SSW_WK" "$agents" "$work" "$proj/$SSW_WK.jsonl")"
+  ok=0; [[ "$(_ssw_succ)" -eq "$n" && "$(_ssw_succ "$SSW_WK")" -eq 0 && "$ctx" != *"Worker sessions"* ]] && ok=1
+  _ssw_report "a worker transcript that holds the newest message of a predecessor owning a worker writes nothing and injects no worker line" "$ok"
 
   printf 'not json\n' > "$SSW_BASE/bad-agents.json"
   ctx="$(_ssw_hook resume "$SSW_SN" "$SSW_BASE/bad-agents.json" "$work" "$proj/$SSW_SN.jsonl")"

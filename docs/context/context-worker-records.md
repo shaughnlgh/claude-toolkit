@@ -141,6 +141,37 @@ Later readers of these records read these, all at version 1, and a change to any
 
 A lead finds its workers by its chain, never by cwd or repo, so a lead in a projects root with two repos lists, watches and removes workers in either repo, and each status line shows the worker's cwd. The watch's `UNOWNED` event stays scoped to the cwd of the lead's own agents row and skips every recorded entry of any lead. The outside count on status's last line is counted machine-wide: live entries outside this lead's chain plus live background rows with no entry whose name follows the worker name pattern or whose first user record carries the worker template's lead line.
 
+## Gotchas
+
+- `worker-records.py` maps the `REFUSED_VALUE` of `state.py` per subcommand through `REFUSED_VALUE_AS`: `USAGE` for `record` and `removed`, `UNREADABLE` for `adopt`, `SHAPE` for `succession`, `session-start` and `sent`, `PARTIAL` for `watch-read`, `BAD_LINE` for `watch-write`, and `ENV` for any other subcommand. `NEEDS_SETUP`, `REFUSED_LOCATION` and `SCHEMA_NEWER` from `state.py` all print `NEEDS_SETUP`. A base `sqlite3.DatabaseError`, which a file that is no database raises, prints `NEEDS_SETUP`, another busy SQLite error prints `BUSY`, and an `OSError` prints `ENV`.
+- The version gate runs before the script loads `state.py`, so an interpreter below the floors prints the plain-words `ENV_OLD` line, and the `pending:` notice of `worker-spawn.sh` passes that line on.
+- A flag given twice prints `USAGE` through the `Once` argparse action.
+- In the succession rule, candidates are sorted newest file first and then by id, so a full tie on shared offset and file time keeps the lower id.
+- `orchestration.md` backticks the `worker-records.py` codes only on its Worker status bullet. Its other bullets write ENV_OLD without backticks, because the call-site check allows each code on exactly one line of a file. plan-guide points at that bullet and never names the status call itself.
+- `verify.sh` allows only `scripts/state.py` and `scripts/worker-records.py` among the shipped `.sh`, `.py` and `.js` files outside `tests/` to name a worker kind. A file named after a kind, such as `hooks/message-sent.sh`, must not spell the kind name in its comments or its output. The six names sit once in `WORKER_KINDS` in `verify.sh`, which the merge guard lib ban shares.
+- `verify.sh` requires that `worker-records.py`, `worker-watch.sh` and `worker-remove.sh` hold no git invocation, and that `worker-spawn.sh` runs git only for `rev-parse` and `config --get`, so the scripts a lead calls stay outside its git limit.
+- `worker-spawn.sh` matches only the `Scratchpad moved:` prefix of the carry-over line from `hooks/lib/session-scratchpad.sh`, so a change to the rest of that line keeps spawn's fixed stderr text.
+- Decisions 0015, 0020, 0021, 0022 and 0023 keep the earlier scratchpad record wording in their bodies under their `Amended by [0035]` lines, so a grep for the old terms hits those bodies by design.
+
+## Suites
+
+- The worker-records suite exports a temporary `HOME`, `CLAUDE_CONFIG_DIR` and `TOOLKIT_STATE_DIR`, and `case_` moves `CLAUDE_CONFIG_DIR` and `TOOLKIT_STATE_DIR` to a folder of the case's own. Transcripts sit under `$CLAUDE_CONFIG_DIR/projects/-work`, and the suite never sets `TOOLKIT_PROJECTS_DIR`.
+- The suite leaves `TOOLKIT_AGENTS_FILE` unset, so its stub `claude` answers through the perl path of `agents-list.sh`. The stub's call count therefore counts real agents reads, and a stub sleep of 10 s is cut by the process group kill at the time left before `--total-ms`.
+- `BUSY` cases hold the write lock with `scripts/tests/state/hold-lock.py`.
+- Every case sits under one `if suite_case main` gate, so `--only main` gives the full count. The `real-use.sh` check-mode cases sit under that gate too, so they run in a full run and never under `--only real-use`.
+- The `run-all.sh` seam cases call `hooks/tests/run-all.sh` under the suite's stub git. `--only` still sources every hook check file, so a check file that runs git when it is sourced fails their no-git case.
+- A session-start fixture that expects nothing injected uses an empty agents list. The brief counts an unrecorded live row with a worker name as outside, so a lead with no workers still gets a worker line.
+- The worker-spawn suite shares one state folder, `$T/state`, and isolates its cases by the newest fact id, which `case_` takes as `TOP`, not by deleting the file, so every write of the run stays readable. Its record and wake cases use distinct worker ids for the same reason.
+- The worker-remove suite sets `TOOLKIT_STATE_DIR` per case with a plain assignment, which reaches child processes only through the export at its top. Its held-lock case takes the state file's write lock from inside the stub `claude rm`, after resolve and before `removed`, through `$HOLD_PY` with a 30 s cap, because `removed` waits up to the default `--busy-ms` of 10000.
+
+## Real-use check
+
+- `scripts/tests/worker-records/real-use.sh` exits 0 `OK`, 1 `FAIL <assert>`, 2 when not enabled, 3 on a failed spawn argv, 4 `NESTED`, 5 `DENIED`, 6 `BUDGET`, 7 `PLUGINS`, 8 `TIMEOUT` and 9 `NOSEND`.
+- `bounded()` runs each `claude` call in the background, polls it with `kill -0` once a second and kills its own child past the 540 s deadline, because macOS ships no `timeout` binary.
+- `has_fact` asserts a fact with a jq condition over `state.py get --history --format json`, with `.v` as the parsed value, so a case checks the writer and session columns of the adopted fact directly.
+- The fork's model-output assert matches the JSON-escaped tab of stream-json with `grep -F`.
+- `state.py get` on a missing state file prints `READ` with no records and creates no file, so the first read is safe on a fresh machine.
+
 ## Related docs
 
 - [context-state-file.md](context-state-file.md) for the facts table, kinds, writers and permission sources.

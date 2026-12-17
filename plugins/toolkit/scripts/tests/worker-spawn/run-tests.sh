@@ -19,7 +19,7 @@ no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 T="$(cd "$(mktemp -d -t wspawn.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/bin" "$T/repo" "$T/notes"
-unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR TOOLKIT_PROJECTS_DIR
+unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR TOOLKIT_PROJECTS_DIR CLAUDE_CODE_SESSION_ID
 export TOOLKIT_STATE_DIR="$T/state"
 SP="$T/sessions/3a4b5c6d-1111-4222-8333-444455556666/scratchpad"; mkdir -p "$SP"
 
@@ -142,7 +142,8 @@ seed_worker() {
 # Appends one user record: $1 transcript, $2 uuid, $3 text, $4 timestamp.
 urec() { jq -cn --arg u "$2" --arg t "$3" --arg ts "${4:-2026-01-01T00:00:00.000Z}" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$1"; }
 wprompt() { printf 'You are the worker session %s. Your lead is the session "lead-proj", session id %s.\nTask: wait\nPlan note: none' "$1" "$2"; }
-wake() { run --wake "$1" --scratchpad "$SP" --task-file "$TASK" "${@:2}"; }
+# Wakes as the lead that $SP names.
+wake() { CLAUDE_CODE_SESSION_ID=$LEAD run --wake "$1" --scratchpad "$SP" --task-file "$TASK" "${@:2}"; }
 ev() { vals worker-entry | jq -r '[.worker_session, .event, (.from_session // "-")] | join(" ")' | paste -s -d ';' -; }
 wread() { mkdir -p "$CASE/scratchpad" && python3 -I "$WR" watch-read --lead "$LEAD" --cursor "$CASE/scratchpad/worker-watch.cursor" --rows - <<< "$1" >/dev/null; }
 
@@ -715,6 +716,16 @@ rm -f "$CASE/agents.sleep"; wread "[$(arow "$K9" d9d9d9d9 worker-plan-wk)]"
 fi
 
 # Review cases
+
+if suite_case wake-lead; then
+KL=dbdbdbdb-0000-4000-8000-000000000001 KX=dcdcdcdc-0000-4000-8000-000000000001
+case_; seed_worker "$KL" "$LEAD"; printf 'backgrounded · dbdbdbdb · worker-plan-wk\n' > "$CASE/out"; printf '[%s]\n' "$(arow "$KL" dbdbdbdb worker-plan-wk)" > "$CASE/agents"; wake "$KL"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN dbdbdbdb worker-plan-wk" ] && [ "$(ev)" = "$KL spawned -;$KL woken -" ]; } && ok "wake-lead: a caller whose session id is the scratchpad's lead id wakes the worker and prints WOKEN" || no "wake-lead match (rc=$RC): $FULL $(ev) $(cat "$CASE/err")"
+case_; seed_worker "$KL" "$LEAD"; CLAUDE_CODE_SESSION_ID=$KX run --wake "$KL" --scratchpad "$SP" --task-file "$TASK"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with another full session id gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead other id (rc=$RC): $FULL $(calls) $(ev)"
+case_; seed_worker "$KL" "$LEAD"; run --wake "$KL" --scratchpad "$SP" --task-file "$TASK"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with no CLAUDE_CODE_SESSION_ID gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead unset id (rc=$RC): $FULL $(calls) $(ev)"
+fi
 
 echo
 suite_only_check || FAIL=$((FAIL+1))

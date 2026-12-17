@@ -836,7 +836,7 @@ out="$(bash "$P/scripts/tests/seat-queue/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "seat-queue behavior suite" "$out" 58
 
 echo "== worker sessions =="
-both_bash "worker-spawn behavior suite" suite_run "$P/scripts/tests/worker-spawn/run-tests.sh" 224
+both_bash "worker-spawn behavior suite" suite_run "$P/scripts/tests/worker-spawn/run-tests.sh" 227
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
