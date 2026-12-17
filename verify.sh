@@ -912,7 +912,7 @@ if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run i
 if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
 both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch/run-tests.sh" 118
 both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
-both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 375
+both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"

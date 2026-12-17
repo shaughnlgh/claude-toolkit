@@ -1029,4 +1029,20 @@ expect NONE "succession-worker: a worker transcript by its customTitle prints NO
 check "succession-worker: a worker transcript by its customTitle writes no lead-succession fact" "$(nf lead-succession)" 0
 fi
 
+# The watch heals a wake copy whose original still runs without superseding the original.
+if suite_case heal-live-original; then
+case_; seed_entry "$W1" worker-plan-a "$L"
+first_prompt "$W1" worker-plan-a "$L" none "$(ux 1)"; urec "$W1" "$(ux 2)" "worker reply" 2026-12-15T10:05:00.000Z
+cp "$P/$W1.jsonl" "$P/$W2.jsonl"; urec "$W2" "$(ux 3)" "the resend" 2026-12-15T11:00:00.500Z
+ROWS12="[$(arow "$W1" worker-plan-a),$(arow "$W2" copy-session)]"
+run wread "$ROWS12"
+check "heal-live-original: the round that heals a wake copy beside a running original owns both" "$(col 7 owned)" "$W1 $W2"
+check "heal-live-original: a running original writes no superseded fact" "$(fv worker-entry 0 event | grep -c '^superseded$')" 0
+check "heal-live-original: a running original keeps its spawned entry as its latest" "$(fv worker-entry 0 worker_session event | grep "^$W1 " | tail -1)" "$W1 spawned"
+check "heal-live-original: the copy gets a woken entry from the running original" \
+  "$(fv worker-entry 0 worker_session event from_session name lead_session | grep "^$W2 ")" "$W2 woken $W1 worker-plan-a $L"
+run wread "$ROWS12"
+check "heal-live-original: a later round from the stored facts still owns both" "$(col 7 owned)" "$W1 $W2"
+fi
+
 suite_end

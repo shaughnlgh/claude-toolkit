@@ -1172,23 +1172,29 @@ def cmd_status(args):
     return code, detail, lines, records
 
 
-def heal_facts(cands, lead):
-    """The facts that record each heal candidate, the healed (id, name) pairs and the resume messages it sends."""
+def heal_facts(cands, lead, rows):
+    """The facts that record each heal candidate, the healed (id, name, entry, superseded entry or None) tuples and the resume messages it sends."""
     facts, healed, sent = [], [], []
     for r, lead_id, text, old in cands:
         sid = r["sessionId"]
+        gone = None
         if old is not None:
             value = entry_value(old, worker_session=sid, event="woken", from_session=old["worker_session"], cwd=r["cwd"])
             msg = {"worker_session": sid, "message_id": str(uuid.uuid4()), "lead_session": lead,
                    "sent_at": resumed_at(transcript_of(sid), transcript_of(old["worker_session"])), "result": "sent", "via": "resume"}
-            facts += [("worker-entry", value), ("worker-entry", entry_value(old, event="superseded")), ("message-sent", msg)]
+            facts.append(("worker-entry", value))
+            # A resume of a session that still runs starts a copy beside it, so the running original keeps its live entry.
+            if not row_live(row_of(rows, old["worker_session"])):
+                gone = old
+                facts.append(("worker-entry", entry_value(old, event="superseded")))
+            facts.append(("message-sent", msg))
             sent.append(msg)
         else:
             name = r["name"]
             value = {"worker_session": sid, "name": name, "type": ST.WORKER_SESSION_RE.match(name).group(1), "plan": plan_of(text),
                      "lead_session": lead_id, "spawned_by": lead_id, "event": "spawned", "cwd": r["cwd"]}
             facts.append(("worker-entry", value))
-        healed.append((sid, value["name"], value, old))
+        healed.append((sid, value["name"], value, gone))
     return facts, healed, sent
 
 
@@ -1297,14 +1303,14 @@ def cmd_watch_read(args):
     owned = owned_entries(ents, chain_set)
     facts, healed, sent = [], [], store.sent()
     if rows is not None:
-        hf, healed, msgs = heal_facts(heal_candidates(rows, ents, chain_set, owned), lead)
+        hf, healed, msgs = heal_facts(heal_candidates(rows, ents, chain_set, owned), lead, rows)
         facts += hf
         nxt = max([e["_id"] for e in ents.values()] or [0])
-        for sid, name, value, old in healed:
+        for sid, name, value, gone in healed:
             nxt += 1
             ents[sid] = dict(value, _id=nxt, _at=now_ts())
-            if old is not None:
-                ents[old["worker_session"]] = dict(old, event="superseded")
+            if gone is not None:
+                ents[gone["worker_session"]] = dict(gone, event="superseded")
         for m in msgs:
             sent[(m["worker_session"], m["message_id"])] = dict(m, _at=now_ts())
         owned = owned_entries(ents, chain_set)
