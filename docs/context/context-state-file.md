@@ -4,19 +4,20 @@ summary: Where the toolkit's one local state file lives, its append-only fact la
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-16
 source_refs:
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/tests/state/run-tests.sh
   - plugins/toolkit/scripts/tests/state/test-kinds.json
   - plugins/toolkit/commands/setup.md
   - plugins/toolkit/scripts/ship-opening.py
+  - plugins/toolkit/scripts/worker-records.py
 ---
 <!-- managed-by: toolkit -->
 
 # State file
 
-The state file holds the run facts of the toolkit's flows: one SQLite file per machine that only scripts and hooks write, through `scripts/state.py`. Notes keep the prose. The usage, the outcome codes and the guardrails of `state.py` are in [scripts.md](../scripts.md), and the status-line pattern it follows is in [context-script-status-lines.md](context-script-status-lines.md).
+The state file holds the run facts of the toolkit's flows and the lead's worker records: one SQLite file per Claude config folder that only scripts and hooks write, through `scripts/state.py`. Notes keep the prose. The usage, the outcome codes and the guardrails of `state.py` are in [scripts.md](../scripts.md), and the status-line pattern it follows is in [context-script-status-lines.md](context-script-status-lines.md).
 
 ## Boundary
 
@@ -24,7 +25,7 @@ The state file is a log with lookups and never a scheduler. No script reads it t
 
 ## Location
 
-The file is `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. One file serves every session and every repo on the machine. The folder is created with mode 0700 and the file with mode 0600, on the first write. A read, `where` and `check-env` create nothing.
+The file is `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. One file serves every session and every repo that runs under that config dir. The folder is created with mode 0700 and the file with mode 0600, on the first write. A read, `where` and `check-env` create nothing.
 
 The file sits outside any synced folder. WAL mode needs every writer on one host and on a local disk, and a sync service copies the file and its `-wal` and `-shm` files on its own schedule, not as one consistent set. `state.py` refuses a state folder inside the vault with `REFUSED_LOCATION` on every subcommand that touches the file, `where` included, so setup check 5 reports such a folder as not ready. It checks the vault only, so a Claude config dir that itself sits in a synced or network folder passes the check, and the config dir must be on a local disk.
 
@@ -64,8 +65,14 @@ A value with an unknown field, a missing field, a wrong type, or a plan or repo 
 | `flow-outcome` | script | required | empty | none | `code`: one of the flow outcome codes, `run_id`: token, optional |
 | `ship-commit` | script | required | required | `name` | `name`: text, `sha`: commit sha |
 | `ship-post-merge-state` | script | required | required | `sha`, `name` | `sha`: commit sha, `name`: text, `state`: one of `green`, `red`, `pending`, `unread`, `none` or `skipped` |
+| `worker-entry` | script, person | empty | empty | `worker_session` | `worker_session`: uuid, `name`: worker session name, `type`: one of the worker types, `plan`: plan name or `-`, `lead_session`: uuid, `spawned_by`: uuid, `event`: one of `spawned`, `woken`, `adopted`, `removed` or `superseded`, `cwd`: text, `from_session`: uuid, optional |
+| `lead-succession` | hook, script | empty | empty | `session` | `session`: uuid, `previous`: uuid |
+| `message-sent` | hook, script | empty | empty | `worker_session`, `message_id` | `worker_session`: uuid, `message_id`: uuid, `lead_session`: uuid, `sent_at`: timestamp, `result`: one of `sent` or `failed`, `via`: one of `send`, `resume` or `observed` |
+| `message-receipt` | script | empty | empty | `worker_session`, `message_id` | `worker_session`: uuid, `message_id`: uuid, `received_at`: timestamp, `shape`: one of `user-origin`, `queued-attachment` or `resume-user` |
+| `worker-watch-state` | script | empty | empty | `lead_session`, `worker_session` | `lead_session`: uuid, `worker_session`: uuid, `sig`: text, `since`: timestamp, `pushed_at`: timestamp, optional, `reset`: token, optional, `unread_through`: timestamp, optional, `shape_at`: timestamp, optional |
+| `lead-watch-state` | hook, script | empty | empty | `lead_session` | `lead_session`: uuid, `unowned`: uuid list, optional, `self_reset`: token, optional, `succession_checked`: timestamp, optional |
 
-Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id.
+Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id. The six worker kinds carry the kind option `session: uuid`, so each requires the writing session as a full lowercase uuid. [context-worker-records.md](context-worker-records.md) holds who writes each worker kind and how the records are read.
 
 The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins. The plan-guide flow outcome rule holds the same table, and `verify.sh` holds the two equal both ways. A `flow-outcome` fact carries the run id when the flow has one.
 
@@ -80,6 +87,10 @@ Both repo kinds, `ship-commit` and `ship-post-merge-state`, always carry the shi
 - commit sha: 7 to 40 lowercase hexadecimal characters.
 - one of: a string from the fixed list the kind names for that field.
 - worker name: `worker-<type>-<key>`, the name `worker-spawn.sh` gives.
+- worker session name: a worker name, which may also end in `-2` to `-9`, the suffix `worker-spawn.sh` adds on a name collision.
+- uuid: a full lowercase session id in the form `8-4-4-4-12` hexadecimal characters.
+- uuid list: a JSON array of at least one uuid, with no uuid twice.
+- plan name or `-`: a plan slug, or `-` for a worker that has no plan.
 
 A field marked optional may be left out. No field takes `null` except a timed kind's `ended_at`. A time inside a file name, in a backup or a set-aside name, uses the colon-free form `YYYYMMDDTHHMMSSZ`, because some file systems and sync services refuse a colon in a file name.
 
@@ -97,11 +108,13 @@ A new version of a kind is a change to its entry in the list plus a suite case, 
 
 `--writer script` or `--writer hook` declares a script or hook writer. It is a declaration, not proof of who called, so the kinds list stops a typo or a wrong kind, not a caller that lies, and no kind grants anything.
 
-A person kind records something the user said. The lead records one only on the user's own typed words in the lead's session, with `--by-user`, which sets the writer to `person` and stamps `CLAUDE_CODE_SESSION_ID` as the session. A worker never records a person kind. The worker templates state that rule as text, so until the worker list lives in the state file the rule is as strong as the template text, and the stamped session id makes a record traceable.
+A writer is a label the caller declares and not an identity check, for the worker kinds too, so any session that can run `state.py` can put a fact of any script or hook kind.
+
+A person kind records something the user said. The lead records one only on the user's own typed words in the lead's session, with `--by-user`, which sets the writer to `person` and stamps `CLAUDE_CODE_SESSION_ID` as the session. `worker-entry` takes the person writer only for the user's own adopt, `worker-records.py adopt --by-user`, which writes event `adopted`, and every worker records read skips a person-written entry with another event. A worker never records a person kind. The worker templates state that rule as text, and no check reads the worker entries to refuse a worker's `--by-user`, so the rule is as strong as the template text, and the stamped session id makes a record traceable.
 
 ## Permission sources
 
-A recorded permission or a person kind is never a permission source. No script reads `merge-permission-recorded` as a grant, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
+A recorded permission, a person kind or a worker kind is never a permission source. No script reads `merge-permission-recorded` as a grant, no guard, grant or permission check reads `worker-entry`, `lead-succession`, `message-sent`, `message-receipt`, `worker-watch-state` or `lead-watch-state`, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library, and the worker kinds and `worker-records.py` out of the guard and every lib it sources. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
 
 ## Concurrent writers
 
@@ -161,7 +174,7 @@ Tests and checks always set `TOOLKIT_STATE_DIR` or a temporary HOME with `CLAUDE
 
 ## Several repos
 
-Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo kind. `--repo` resolves to the realpath of the repo's main checkout, so a worktree and its main checkout record the same repo. No fact keys by the session's cwd or by a git common dir path. One file serves every session on the machine, so two leads on two plans, or one plan across several repos, write the same file and read their own facts by plan and repo.
+Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo kind. `--repo` resolves to the realpath of the repo's main checkout, so a worktree and its main checkout record the same repo. No fact keys by the session's cwd or by a git common dir path. The state file is one per Claude config folder, so two leads on two plans, or one plan across several repos, under one config folder write the same file and read their own facts by plan and repo. The worker kinds carry no plan and no repo, and a lead reads its workers by its lead chain, never by cwd or repo, as [context-worker-records.md](context-worker-records.md) states.
 
 ## Dual-write sites
 
@@ -178,21 +191,21 @@ A dual-write site is a step that writes a note sentence and the matching fact fo
 
 ## Parent categories
 
-Later tasks move these categories of run facts into the state file. The test kinds in `scripts/tests/state/test-kinds.json` stand in for each one, and the suite proves the layout holds them with no layout change. Every row's `session` column holds the writing session when the writer passes one.
+Later tasks move these categories of run facts into the state file. The test kinds in `scripts/tests/state/test-kinds.json` stand in for each one, and the suite proves the layout holds them with no layout change. Worker entry, Message receipt and Worker watch state are registered kinds now, and their rows name the kind and its key. Every row's `session` column holds the writing session when the writer passes one.
 
 | Category | Plan | Repo | Key fields | Session use |
 |---|---|---|---|---|
-| Worker entry | required | empty | worker, lead session | the lead's session id is a key field |
+| Worker entry, the `worker-entry` kind | empty | empty | `worker_session` | the writing session's full id, and the owning lead's id is the `lead_session` value field |
 | Note line | required | optional | line kind | session column only |
 | Session summary | required | empty | session id | the session id is the key |
 | Run option | required | empty | option | session column only |
 | Run id file | required | empty | run id | session column only |
-| Message receipt | required | empty | worker, message id | session column only |
+| Message receipt, the `message-sent` and `message-receipt` kinds | empty | empty | `worker_session`, `message_id` | the writing session's full id |
 | Brief item | required | empty | item | session column only |
 | Seat entry | empty | required | holder | session column only |
 | Updated stamp | required | empty | none | session column only |
 | Sessions entry | required | empty | session id | the session id is the key |
-| Worker watch state | empty | empty | lead session, worker | the lead's session id is a key field |
+| Worker watch state, the `worker-watch-state` kind | empty | empty | `lead_session`, `worker_session` | the lead's session id is a key field |
 
 ## Gotchas
 
@@ -213,6 +226,10 @@ Later tasks move these categories of run facts into the state file. The test kin
 - `verify.sh` reads the Dual-write sites table as every line that starts with `|` after the header and separator lines, with cell 1 as the repo-relative file and cell 3 as the kind. A second table, or a prose line that starts with `|`, in that section breaks the check.
 - The plan-guide flow outcome rule paragraph holds the only backticked copy in plan-guide of each `state.py put` code, because the call-site check allows each code on exactly one line, and the Closing step put defers to it. The rule takes `run_id` from the first line of the `.runid` file, because the token pattern refuses the file's multi-line content.
 - Every summary write line in `execute-flow`, `execution-guide` and `ship-flow` names the plan-guide flow outcome rule, `ship-flow` under `<copy-root>` and the others under `<plugin-root>`. `verify.sh` matches those lines with its summary write phrase list and fails below a floor on their count, so a new summary write line carries the clause.
+- `UUID_RE` in `state.py` takes lowercase hexadecimal only and ends with `\Z` under `re.match`, so an uppercase id or a trailing newline fails. `WORKER_SESSION_RE` takes the `-2` to `-9` suffix after a 63-character base, which `WORKER_RE` refuses, and `merge-permission-recorded` still checks its `worker` field with `WORKER_RE`.
+- `put` checks the value through `check_fact` before the writer, and the session last. So a writer case needs a valid value, and on a worker kind the full-id session check prints `REFUSED_VALUE` with `<kind> expects --session with the writing session's full id` only after the writer check passes. `withdraw` runs the same session check after its writer, key and reason checks.
+- The CLI `--writer` takes only `script` and `hook`, so `--writer person` prints `USAGE` with exit 2 before `put` runs. A person writer comes only through `--by-user`, and on a kind that takes no person writer the writer check prints `REFUSED_WRITER` before the session check.
+- `slug_re()` loads `validate-plan.py` each time it runs, and the `plan name or -` value check calls it for each value it checks.
 
 ## Related docs
 

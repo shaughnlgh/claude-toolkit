@@ -1,0 +1,3 @@
+{"type":"user", "uuid": "f0f0f0f0-0000-4000-8000-000000000001", "message": {"role": "user", "content": "first"}}
+{"type":"assistant", "uuid": "f0f0f0f0-0000-4000-8000-000000000002", "message": {"role": "assistant", "content": "second"}}
+{"type":"user", "uuid": "f0f0f0f0-0000-4000-8000-000000000003", "message": {"role": "user", "content": "third"}}

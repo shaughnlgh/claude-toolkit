@@ -27,11 +27,11 @@ CTX=""
 add() { [ -n "$CTX" ] && CTX="${CTX}
 $1" || CTX="$1"; }
 
-# A session id change (fork, resume, compact) leaves the lead's records in the old scratchpad: copy them first, so the agent models read below finds flow-run-options.
-MOVED_LINE=""; MOVED=""
+# A session id change (fork, resume, compact) leaves flow-run-options in the old scratchpad: copy it first, so the agent models read below finds it.
+MOVED_LINE="" OWN_SP=""
 if [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "$SESSION_ID" ] && [ -n "$TRANSCRIPT" ]; then
-  MOVED_LINE=$(lead_records_carry "$(scratchpad_root)/$(basename "$(dirname "$TRANSCRIPT")")/$SESSION_ID/scratchpad" "$TRANSCRIPT")
-  [ -n "$MOVED_LINE" ] && MOVED=1
+  OWN_SP="$(scratchpad_root)/$(basename "$(dirname "$TRANSCRIPT")")/$SESSION_ID/scratchpad"
+  MOVED_LINE=$(lead_records_carry "$OWN_SP" "$TRANSCRIPT")
 fi
 
 # The model and effort agent-model.sh adds per agent, listed so a spawn carries them before the auto mode classifier reviews it.
@@ -254,19 +254,32 @@ if [ -n "$ROOT" ]; then
   [ -n "$VAULT_OK" ] && add "Task-scoped recall at plan or execute start: python3 $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/topic-recall.py") --repo $(printf '%q' "$REPO") --repo-root $(printf '%q' "$ROOT") <task words>"
 fi
 
-if { [ "$SOURCE" = resume ] || [ "$SOURCE" = compact ] || [ -n "$MOVED" ]; } && [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
-  WF=$(session_workers_file "$SESSION_ID")
-  if [ -s "$WF" ]; then
-    REARM="Re-arm the worker watch unless one runs: start bash $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/worker-watch.sh") wait --scratchpad $(printf '%q' "$(dirname "$WF")") --self $(printf '%q' "$SESSION_ID") with run_in_background."
-    if WL=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/worker-watch.sh" list --scratchpad "$(dirname "$WF")" 2>/dev/null); then
-      # Re-sent every request: three workers, names cut to 32 chars.
-      WN=$(printf '%s' "$WL" | sed -n 's/^worker: //p' | head -3 | awk -F'\t' '{printf "%s%s (%s, %s)", (NR>1?", ":""), substr($1, 1, 32), $2, $6}')
-      [ -n "$WN" ] && add "Worker sessions this session owns: ${WN}. ${REARM}"
-    else
-      add "Worker sessions this session owns could not be listed, because the claude agents read failed. ${REARM}"
+# Worker records: links this session to its earlier id and lists the workers this lead owns. 2 s here, with seat-check and topic recall at 3 s each, stays under the hook's 10 s.
+case "$SOURCE" in resume | compact | startup)
+  if [ -n "$SESSION_ID" ] && [ -n "$TRANSCRIPT" ] && [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && python_usable; then
+    WR=(python3 -I "$CLAUDE_PLUGIN_ROOT/scripts/worker-records.py" session-start --session "$SESSION_ID" --transcript "$TRANSCRIPT" --source "$SOURCE" --deadline-ms 1200 --total-ms 1800 --busy-ms 800)
+    command -v timeout >/dev/null 2>&1 && WR=(timeout 2 "${WR[@]}")
+    WR_OUT=$("${WR[@]}" 2>/dev/null); WR_RC=$?
+    WR_CODE=$(printf '%s\n' "$WR_OUT" | head -n 1 | cut -d' ' -f1)
+    WR_BRIEF=$(printf '%s\n' "$WR_OUT" | sed -n 's/^brief: //p' | head -n 1)
+    WR_SP=$OWN_SP
+    REARM="Re-arm the worker watch unless one runs: start bash $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/worker-watch.sh") wait --scratchpad $(printf '%q' "$WR_SP") --self $(printf '%q' "$SESSION_ID") with run_in_background."
+    [ "$WR_CODE" = SHAPE ] && add "Worker records: the transcript holds no message uuids the toolkit can read, so this session was not linked to an earlier one and the first worker command tries again."
+    case "$WR_RC:$WR_CODE" in
+      0:* | *:SHAPE | *:DEADLINE) WR_LISTED=1 ;;
+      *) WR_LISTED="" ;;
+    esac
+    # A failed call says nothing about the session, so only a lead's transcript, one that ran worker-spawn.sh, gets the could-not-list line.
+    if [ -z "$WR_LISTED" ] && { transcript_is_worker "$TRANSCRIPT" || ! grep -qF worker-spawn.sh "$TRANSCRIPT" 2>/dev/null; }; then WR_LISTED=1; fi
+    if [ -n "$WR_LISTED" ] && [ -n "$WR_BRIEF" ] && [ "${WR_BRIEF#unlisted}" = "$WR_BRIEF" ]; then
+      mkdir -p "$WR_SP" 2>/dev/null
+      add "Worker sessions this lead owns: ${WR_BRIEF}. ${REARM}"
+    elif [ -z "$WR_LISTED" ] || [ -n "$WR_BRIEF" ]; then
+      mkdir -p "$WR_SP" 2>/dev/null
+      add "Worker sessions this lead owns could not be listed. List them with python3 -I $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/worker-records.py") status --lead $(printf '%q' "$SESSION_ID"). ${REARM}"
     fi
-  fi
-fi
+  fi ;;
+esac
 
 # Compaction: the session's compact handoff (or a transcript inference), then the standing
 # rules, then the escalation. Counted from the transcript (stateless), escalated from the 2nd compact.

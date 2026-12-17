@@ -15,6 +15,8 @@ Status: Accepted
 
 Amends [0005](0005-approval-offers-the-execute-flow.md) and [0015](0015-lead-and-worker-sessions.md), whose offers carry a run-here choice for a lead.
 
+Amended by [0035](0035-worker-records-follow-the-lead-chain.md), which moves the lead's worker records into the state file and has the lead find its workers by its lead chain.
+
 ## Context
 
 A lead is the session the user starts that can start worker sessions. The doctrine said a lead runs only `direct-drive` itself, but that rule was text, and the offers still gave a lead a run-here choice and a fallback to its own session after a failed spawn. A lead that met a spawn failure planned the note in its own session, which holds the lead's context for every later turn and leaves the user with no worker to watch or resume. A refused spawn is usually a cause the user can fix, such as an untrusted folder, and the fallback hid that cause.

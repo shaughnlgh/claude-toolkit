@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Hermetic behavior suite for worker-spawn.sh. A stub claude first on PATH answers --help,
 # agents --json --all from a per-call output list, and a spawn call whose argv, working
-# directory and prompt it records per case, and runs a per-case onspawn snippet first. HOME points at the temp dir. No network.
+# directory and prompt it records per case, and runs a per-case onspawn snippet first. HOME and the state folder point at the temp dir. No network.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 SPAWN="$TOOLKIT/scripts/worker-spawn.sh"
+STATE="$TOOLKIT/scripts/state.py"
+WR="$TOOLKIT/scripts/worker-records.py"
+HOLD="$TOOLKIT/scripts/tests/state/hold-lock.py"
+. "$TOOLKIT/scripts/tests/lib/suite.sh"
+suite_args "$@"
 PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
@@ -14,10 +19,11 @@ no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 T="$(cd "$(mktemp -d -t wspawn.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/bin" "$T/repo" "$T/notes"
-unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR
+unset TOOLKIT_AGENTS_FILE CLAUDE_CONFIG_DIR TOOLKIT_PROJECTS_DIR CLAUDE_CODE_SESSION_ID
+export TOOLKIT_STATE_DIR="$T/state"
 SP="$T/sessions/3a4b5c6d-1111-4222-8333-444455556666/scratchpad"; mkdir -p "$SP"
 
-# The stub answers agents.<n> before agents for the n-th agents call, and out/rc for a spawn.
+# The stub answers agents.<n> before agents for the n-th agents call after sleeping agents.sleep seconds when that file exists, and out/rc for a spawn.
 cat > "$T/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$1" >> "$CASE/calls"
@@ -28,6 +34,7 @@ if [ "$1" = --help ]; then
 fi
 if [ "$1" = agents ]; then
   n=$(( $(cat "$CASE/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CASE/.n"
+  [ -e "$CASE/agents.sleep" ] && sleep "$(cat "$CASE/agents.sleep")"
   if [ -e "$CASE/agents.$n" ]; then cat "$CASE/agents.$n"; elif [ -e "$CASE/agents" ]; then cat "$CASE/agents"; else echo '[]'; fi
   exit 0
 fi
@@ -51,23 +58,102 @@ TASK="$T/task.txt"; printf 'Build the widget & ship it\n' > "$TASK"
 N=0
 case_() {  # $1 the recorded mode, or - for no record
   N=$((N + 1)); export CASE="$T/case.$N"; mkdir -p "$CASE"
-  rm -f "$SP/workers" "$SP/worker-spawn-mode"
+  rm -f "$SP/worker-spawn-mode"
   touch -t "$(ago 180)" "$TASK"
   [ "${1:-auto}" = - ] || { printf 'permission_mode: %s\n' "${1:-auto}" > "$SP/worker-spawn-mode"; touch -t "$(ago 120)" "$SP/worker-spawn-mode"; }
+  TOP=$(python3 -I "$STATE" get --history 2>/dev/null | sed 1d | tail -1 | cut -f1); TOP=${TOP:-0}
 }
 BASE=(--scratchpad "$SP" --type execute --key proj-12 --plan proj-12 --note "$NOTE" --lead-name lead-proj --model opus --effort high --task-file "$TASK" --cwd "$T/repo")
-run() { FULL="$(bash "$SPAWN" "$@" 2>"$CASE/err")"; RC=$?; OUT="$(grep -v '^CWD ' <<<"$FULL")"; ERR="$(cat "$CASE/err")"; }
+# ERR leaves out the pending notice, which the record cases read from $CASE/err.
+run() { bash "$SPAWN" "$@" >"$CASE/stdout" 2>"$CASE/err"; RC=$?; FULL="$(cat "$CASE/stdout")"; OUT="$(grep -v '^CWD ' <<<"$FULL")"; ERR="$(grep -v '^pending: ' "$CASE/err")"; }
 calls() { cat "$CASE/calls" 2>/dev/null; }
 argv_has() { grep -qxF -- "$1" "$CASE/argv" 2>/dev/null; }
 argv_pair() { grep -A1 -xF -- "$1" "$CASE/argv" 2>/dev/null | sed -n 2p; }
 no_stub() { [ ! -e "$CASE/calls" ]; }
 no_spawn() { [ ! -e "$CASE/argv" ]; }
+# Prints the value of each fact of kind $1 written since the case started, oldest first.
+vals() { python3 -I "$STATE" get --kind "$1" --history 2>/dev/null | sed 1d | awk -F'\t' -v b="$TOP" '$1 > b { print $9 }'; }
+nent() { vals worker-entry | grep -c .; }
+# Succeeds when stdout is exactly the CWD and STARTED lines: $1 short id, $2 name, $3 cwd.
+pinned() { printf 'CWD %s\nSTARTED %s %s\n' "${3:-$T/repo}" "${1:-a1b2c3d4}" "${2:-worker-execute-proj-12}" | cmp -s - "$CASE/stdout"; }
+# Prints one agents row: $1 sessionId, $2 id, $3 name, $4 pid.
+arow() { printf '{"id":"%s","sessionId":"%s","name":"%s","kind":"background","pid":%s,"cwd":"%s","status":"idle","state":"working"}' "$2" "$1" "${3:-worker-execute-proj-12}" "${4:-4242}" "$T/repo"; }
+# Lists the spawned row on the record's agents read, the one after the name check's read.
+listed() { printf '[%s]\n' "$(arow "${1:-$WID}" "${2:-a1b2c3d4}" "${3:-worker-execute-proj-12}")" > "$CASE/agents.2"; }
+# Gives scratchpad $1 the case's mode record, so a spawn from it starts.
+use_sp() { mkdir -p "$1"; cp -p "$SP/worker-spawn-mode" "$1/"; }
+LEAD=3a4b5c6d-1111-4222-8333-444455556666
+WID=a1b2c3d4-0000-4000-8000-000000000001
+vnote() {  # $1 the sessions block, or - for no sessions key, $2 the lines after it
+  { printf -- '---\ntype: plan\ndate: 2026-12-01\ncreated: 2026-12-01\nupdated: 2026-12-01\nproject: proj\nrepo: proj\nplan: proj-12\nstatus: approved\napproved: 2026-12-01\ntool: Claude Code\nbranch:\nticket:\nmr:\nmodules:\nrepos:\nceiling: mr\n'
+    [ "$1" = - ] || printf '%s' "$1"
+    printf '%s---\n\n' "${2-$'tags:\nrelated_topics:\n'}"
+    for h in Objective "Plain Language Summary" "Current Context" Assumptions "Affected Files" "Implementation Steps" "Validation Steps" Risks "Rollback Notes" "Open Questions" "Plan Changes During Execution" "Related Topics" "Linked Artifacts"; do printf '## %s\nx\n' "$h"; done
+  } > "$VNOTE"
+}
+entry_count() { grep -cF 'name: "worker-execute-proj-12"' "$VNOTE"; }
+name_count() { grep -c 'worker-execute-proj-12' "$VNOTE"; }
+valid() { python3 "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; }
+seen_before_start() { printf 'cp "%s" "$CASE/seen"\n' "$VNOTE" > "$CASE/onspawn"; }
+trust() { jq -n --arg p "$1" --argjson v "$2" '{projects: {($p): {hasTrustDialogAccepted: $v}}}' > "$HOME/.claude.json"; }
+transcript() {  # $1 file, $2 shared-message number, then the scratchpad paths the transcript names
+  local f=$1 u=$2 d; shift 2
+  { printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"hello"}}\n' "$u"
+    for d in "$@"; do printf '{"type":"assistant","uuid":"%08d-1111-1111-1111-%012d","message":{"content":"scratchpad %s"}}\n' "$u" "$RANDOM" "$d"; done; } > "$f"
+}
+mkscratch() { mkdir -p "$T/sessions/$1/scratchpad"; rm -f "$T/sessions/$1/scratchpad/flow-run-options"; }
+carry_clean() { rm -f "$PROJ"/*.jsonl "$SP/flow-run-options"; }
+bigtranscript() {  # $1 file, $2 the scratchpad path the transcript names
+  local i; { for i in $(seq 1 1000); do printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"m"}}\n' "$i"; done
+    printf '{"type":"assistant","uuid":"99999999-1111-1111-1111-000000000001","message":{"content":"scratchpad %s"}}\n' "$2"; } > "$1"
+}
+badname() {  # $1 a candidate folder name. Runs a spawn whose transcript names that candidate.
+  mkscratch "$1"; printf 'tests: e\n' > "$T/sessions/$1/scratchpad/flow-run-options"
+  transcript "$PROJ/$1.jsonl" 7
+  transcript "$LT" 7 "$T/sessions/$1/scratchpad"
+  case_; run "${BASE[@]}"
+}
+grants() { grep -oiE 'run the (plan|execute|ship)[ -]flow|run the straight to execute' "$1" | tr '[:upper:]' '[:lower:]' | tr '-' ' ' | sort -u; }
+
+# Succeeds when the case's spawn exited 0 with the two pinned lines, started the worker, recorded nothing and printed one pending notice
+# whose reason starts with $2: $1 label, $3 yes when the notice ends with the later round clause.
+pending_ok() {
+  local line later=no
+  line=$(grep '^pending: ' "$CASE/err")
+  [[ $line == *", the worker watch records it on a later round" ]] && later=yes
+  { [ "$RC" -eq 0 ] && pinned && [ "$(nent)" -eq 0 ] && argv_has --bg && [ "$(grep -c '^pending: ' "$CASE/err")" -eq 1 ] \
+    && [[ $line == "pending: a1b2c3d4 worker-execute-proj-12: $2"* ]] && [ "$later" = "$3" ]; } \
+    && ok "record: $1 exits 0 with the two pinned lines on stdout, starts the worker, records nothing and names $2 on stderr" \
+    || no "record: $1 (rc=$RC): $(cat "$CASE/err") $(cat "$CASE/stdout") $(vals worker-entry)"
+}
+lock_on() {
+  rm -f "$CASE/ready" "$CASE/release"
+  python3 -I "$HOLD" "$TOOLKIT_STATE_DIR/state.db" "$CASE/ready" "$CASE/release" &
+  HOLD_PID=$!
+  wait_for "$CASE/ready" 50
+}
+lock_off() { touch "$CASE/release"; wait "$HOLD_PID"; }
+seed() { python3 -I "$STATE" put --plan - --kind "$1" --writer script --session "$2" --value "$3" >/dev/null || no "seed $1" "state.py put failed"; }
+# Seeds a live worker entry: $1 worker id, $2 lead, $3 cwd, $4 name.
+seed_worker() {
+  seed worker-entry "$2" "$(jq -cn --arg w "$1" --arg l "$2" --arg c "${3:-$T/repo}" --arg n "${4:-worker-plan-wk}" \
+    '{worker_session: $w, name: $n, type: "plan", plan: "-", lead_session: $l, spawned_by: $l, event: "spawned", cwd: $c}')"
+}
+# Appends one user record: $1 transcript, $2 uuid, $3 text, $4 timestamp.
+urec() { jq -cn --arg u "$2" --arg t "$3" --arg ts "${4:-2026-01-01T00:00:00.000Z}" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$1"; }
+wprompt() { printf 'You are the worker session %s. Your lead is the session "lead-proj", session id %s.\nTask: wait\nPlan note: none' "$1" "$2"; }
+# Wakes as the lead that $SP names.
+wake() { CLAUDE_CODE_SESSION_ID=$LEAD run --wake "$1" --scratchpad "$SP" --task-file "$TASK" "${@:2}"; }
+ev() { vals worker-entry | jq -r '[.worker_session, .event, (.from_session // "-")] | join(" ")' | paste -s -d ';' -; }
+wread() { mkdir -p "$CASE/scratchpad" && python3 -I "$WR" watch-read --lead "$LEAD" --cursor "$CASE/scratchpad/worker-watch.cursor" --rows - <<< "$1" >/dev/null; }
+
+if suite_case main; then
 
 case_; run "${BASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "clean spawn prints STARTED with id and name" || no "clean spawn (rc=$RC): $OUT $ERR"
 [ "$FULL" = "CWD $T/repo"$'\n'"STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "clean spawn prints its canonical cwd on a CWD line before STARTED" || no "CWD line: $FULL"
-awk -F'\t' 'NF == 6 && $1 == "a1b2c3d4" && $2 == "worker-execute-proj-12" && $3 == "execute" && $4 == "proj-12" && $5 ~ /^[0-9]+$/ && $6 == "owns-worktree:no"' "$SP/workers" | grep -q . \
-  && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && ok "workers line holds id, name, type, plan, epoch and owns-worktree:no" || no "workers line: $(cat "$SP/workers" 2>&1)"
+[ "$(nent)" -eq 0 ] && grep -qxF 'pending: a1b2c3d4 worker-execute-proj-12: UNLISTED a1b2c3d4 is not listed by claude agents, the worker watch records it on a later round' "$CASE/err" \
+  && ok "a row the agents read does not list records nothing and prints the pending notice on stderr" || no "unlisted record: $(cat "$CASE/err") $(vals worker-entry)"
 { argv_has --bg && [ "$(argv_pair -n)" = worker-execute-proj-12 ] && [ "$(argv_pair --permission-mode)" = auto ] \
   && [ "$(argv_pair --model)" = opus ] && [ "$(argv_pair --effort)" = high ]; } && ok "argv carries --bg, -n, mode, --model and --effort" || no "argv: $(cat "$CASE/argv")"
 ! argv_has -w && ok "the spawn call passes no -w" || no "-w passed to the spawn call"
@@ -81,16 +167,11 @@ case_; mkdir -p "$T/ctl"$'\n'"dir"; run "${BASE[@]}" --cwd "$T/ctl"$'\n'"dir"
 { [ "$RC" -eq 2 ] && [ -z "$FULL" ] && no_spawn; } && ok "a --cwd whose real path holds a control character exits 2 and starts nothing" || no "control character cwd (rc=$RC): $FULL $ERR"
 
 case_; run "${BASE[@]}" --worktree proj-12
-{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -qF -- '--cwd' && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no workers line" || no "--worktree (rc=$RC): $ERR"
+{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -qF -- '--cwd' && no_spawn && [ "$(nent)" -eq 0 ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no worker entry" || no "--worktree (rc=$RC): $ERR"
 
 case_; printf 'Starting background service…\nbackgrounded · a1b2c3d4 · worker-execute-proj-12\n' > "$CASE/out"; run "${BASE[@]}"
 [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "id read below a Starting background service line" || no "service line (rc=$RC): $OUT"
 
-case_; mkdir "$SP/workers.lock"; t0=$SECONDS; run "${BASE[@]}"; waited=$((SECONDS - t0))
-{ [ "$RC" -eq 0 ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ] && [ "$waited" -ge 4 ]; } && ok "a held workers lock delays the workers line write for a bounded wait" || no "held lock (rc=$RC, waited ${waited}s): $OUT $ERR"
-rmdir "$SP/workers.lock"
-case_; run "${BASE[@]}"
-[ ! -e "$SP/workers.lock" ] && ok "the workers lock is released after the append" || no "lock left behind"
 
 for drop in --model --effort; do
   case_; A=(); skip=""
@@ -148,7 +229,7 @@ case_; echo '[{"name":"worker-execute-proj-12","pid":null,"state":"done"}]' > "$
 case_; echo '[{"name":"worker-execute-proj-12","pid":1},{"name":"worker-execute-proj-12-2","pid":2}]' > "$CASE/agents"; run "${BASE[@]}"
 [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12-3" ] && ok "rows with the base name and -2 give -3" || no "collision -3: $OUT $ERR"
 case_; printf '%s' '[{"name":"worker-plan-a","pid":1,"state":"working"},{"name":"worker-plan-b","pid":2,"state":"working"},{"name":"worker-plan-c","pid":3,"state":"working"}]' > "$CASE/agents"
-printf 'a1\tworker-plan-a\tplan\ta\t1\nb1\tworker-plan-b\tplan\tb\t1\nc1\tworker-plan-c\tplan\tc\t1\n' > "$SP/workers"; run "${BASE[@]}"
+run "${BASE[@]}"
 [ "$RC" -eq 0 ] && ok "three owned working rows still spawn" || no "no cap (rc=$RC): $OUT $ERR"
 
 case_; echo 'not json' > "$CASE/agents.1"; run "${BASE[@]}"
@@ -198,31 +279,20 @@ for bad in "--type explore" "--key Bad_Key" "--scratchpad $T/repo" "--note $TASK
 done
 
 case_; echo 1 > "$CASE/rc"; printf "Workspace not trusted. Run 'claude' in %s once and accept the trust prompt, then retry.\n" "$T/repo" > "$CASE/out"; run "${BASE[@]}"
-{ [ "$RC" -eq 16 ] && [ ! -e "$SP/workers" ]; } && ok "an untrusted start exits 16 and writes no workers line" || no "untrusted (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 16 ] && [ "$(nent)" -eq 0 ]; } && ok "an untrusted start exits 16 and writes no worker entry" || no "untrusted (rc=$RC): $OUT $ERR"
 [[ $OUT == "UNTRUSTED $T/repo" ]] && ok "an untrusted start prints UNTRUSTED with the root" || no "untrusted line: $OUT"
 case_; echo 1 > "$CASE/rc"; printf 'Starting background service...\nSome other refusal\n' > "$CASE/out"; run "${BASE[@]}"
 { [ "$RC" -eq 3 ] && [[ $ERR == *"exited non-zero: Some other refusal"* ]]; } && ok "a non-trust refusal exits 3 and names Claude Code's first output line" || no "generic refusal (rc=$RC): $OUT $ERR"
 case_; echo 'started something' > "$CASE/out"; run "${BASE[@]}"
-{ [ "$RC" -eq 14 ] && [ "$OUT" = "UNRECORDED worker-execute-proj-12" ] && [ ! -e "$SP/workers" ]; } \
-  && ok "a started spawn with no 8-hex id gives UNRECORDED exit 14 and writes no workers line" || no "no id (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 14 ] && [ "$OUT" = "UNRECORDED worker-execute-proj-12" ] && [ "$(nent)" -eq 0 ] && ! grep -q '^agents$' <(sed -n '/^--bg$/,$p' "$CASE/calls"); } \
+  && ok "a started spawn with no 8-hex id gives UNRECORDED exit 14, reads no agents row and writes no worker entry" || no "no id (rc=$RC): $OUT $ERR"
 
 VAULT="$T/vault/AI"; mkdir -p "$VAULT/Projects/proj" "$HOME/.claude"
 printf '{"vault_path": "%s", "root_folder": "AI"}\n' "$T/vault" > "$HOME/.claude/toolkit-vault.json"
 VNOTE="$VAULT/Projects/proj/plan - proj-12.md"
-vnote() {  # $1 the sessions block, or - for no sessions key, $2 the lines after it
-  { printf -- '---\ntype: plan\ndate: 2026-12-01\ncreated: 2026-12-01\nupdated: 2026-12-01\nproject: proj\nrepo: proj\nplan: proj-12\nstatus: approved\napproved: 2026-12-01\ntool: Claude Code\nbranch:\nticket:\nmr:\nmodules:\nrepos:\nceiling: mr\n'
-    [ "$1" = - ] || printf '%s' "$1"
-    printf '%s---\n\n' "${2-$'tags:\nrelated_topics:\n'}"
-    for h in Objective "Plain Language Summary" "Current Context" Assumptions "Affected Files" "Implementation Steps" "Validation Steps" Risks "Rollback Notes" "Open Questions" "Plan Changes During Execution" "Related Topics" "Linked Artifacts"; do printf '## %s\nx\n' "$h"; done
-  } > "$VNOTE"
-}
 SID=11111111-2222-3333-4444-555555555555
 OLD=$'sessions:\n  - date: 2026-12-01\n    summary: "lead plan"\n    id: 99999999-2222-3333-4444-555555555555\n    name: "lead-proj"\n'
 VBASE=("${BASE[@]}"); VBASE[9]=$VNOTE
-entry_count() { grep -cF 'name: "worker-execute-proj-12"' "$VNOTE"; }
-name_count() { grep -c 'worker-execute-proj-12' "$VNOTE"; }
-valid() { python3 "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; }
-seen_before_start() { printf 'cp "%s" "$CASE/seen"\n' "$VNOTE" > "$CASE/onspawn"; }
 
 case_; vnote "$OLD"; seen_before_start; run "${VBASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(entry_count)" -eq 1 ] \
@@ -289,7 +359,7 @@ mkdir -p "$GMAIN/sub/dir"; git init -q --bare "$GBARE"
 for ty in build execute ship; do
   case_; vnote "$OLD"; seen_before_start; run "${VBASE[@]}" --type "$ty" --cwd "$GMAIN"
   { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ] && [ -n "$ERR" ]; } && ok "a $ty worker in a main checkout gives INMAIN exit 15 with a stderr line" || no "$ty in main (rc=$RC): $OUT $ERR"
-  { no_stub && no_spawn && [ ! -e "$SP/workers" ] && ! grep -qF "worker-$ty-proj-12" "$VNOTE"; } && ok "a refused $ty start calls no claude, writes no workers line and leaves no placeholder entry" || no "$ty refusal left traces: $(ls "$CASE") $(cat "$VNOTE")"
+  { no_stub && no_spawn && [ "$(nent)" -eq 0 ] && ! grep -qF "worker-$ty-proj-12" "$VNOTE"; } && ok "a refused $ty start calls no claude, writes no worker entry and leaves no placeholder entry" || no "$ty refusal left traces: $(ls "$CASE") $(cat "$VNOTE")"
   case_; run "${BASE[@]}" --type "$ty" --cwd "$GMAIN/sub/dir"
   { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN/sub/dir" ]; } && ok "a $ty worker in a subdirectory of a main checkout gives INMAIN" || no "$ty in a main subdirectory (rc=$RC): $OUT $ERR"
   case_; run "${BASE[@]}" --type "$ty" --cwd "$GBARE"
@@ -303,7 +373,7 @@ for ty in build execute ship; do
 done
 for ty in build ship; do
   case_; run "${BASE[@]}" --type "$ty" --seat --cwd "$GMAIN"
-  { [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--seat with a $ty worker exits 2 and starts nothing" || no "--seat with $ty (rc=$RC): $OUT $ERR"
+  { [ "$RC" -eq 2 ] && no_spawn && [ "$(nent)" -eq 0 ]; } && ok "--seat with a $ty worker exits 2 and starts nothing" || no "--seat with $ty (rc=$RC): $OUT $ERR"
 done
 case_; run "${BASE[@]}" --seat --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$GMAIN" ]; } && ok "an execute worker started with --seat starts in a main checkout, because the seat run needs it by design" || no "--seat in main (rc=$RC): $OUT $ERR"
@@ -344,7 +414,7 @@ case_; run "${BASE[@]}" --type ship --cwd "$GMAIN"
 QDIR="$GMAIN/.git/toolkit-seat-queue"; mkdir -p "$QDIR"; printf 'seated\n' > "$QDIR/1700000000-seat-sid-9"
 case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
 run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
-{ [ "$RC" -eq 18 ] && [ "$OUT" = "SEATED $GMAIN" ] && no_spawn && [ ! -e "$SP/workers" ]; } && ok "--type ship --main while the seat queue holds a seated entry gives SEATED exit 18 and starts nothing" || no "ship --main while seated (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 18 ] && [ "$OUT" = "SEATED $GMAIN" ] && no_spawn && [ "$(nent)" -eq 0 ]; } && ok "--type ship --main while the seat queue holds a seated entry gives SEATED exit 18 and starts nothing" || no "ship --main while seated (rc=$RC): $OUT $ERR"
 rm -f "$QDIR/1700000000-seat-sid-9"
 : > "$QDIR/1700000000-seat-sid-9"
 case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
@@ -373,7 +443,6 @@ case_; run "${BASE[@]}" --type investigate --note - --plan - --cwd "$GMAIN"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-investigate-proj-12" ]; } && ok "an investigate worker in a main checkout starts" || no "investigate in main (rc=$RC): $OUT $ERR"
 
 # --check reads the trust record of the main checkout and changes nothing.
-trust() { jq -n --arg p "$1" --argjson v "$2" '{projects: {($p): {hasTrustDialogAccepted: $v}}}' > "$HOME/.claude.json"; }
 TMAIN="$T/trustmain"; TWT="$T/trustwt"; TPAR="$T/trustpar"
 git init -q "$TMAIN" && git -C "$TMAIN" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init && git -C "$TMAIN" worktree add -q -b twt "$TWT"
 mkdir -p "$TPAR" && git init -q "$TPAR/child"
@@ -413,7 +482,7 @@ case_; run "${BASE[@]}" --key proj-12-seat --seat --cwd "$SR_MAIN1"
 case_; trust "$SR_MAIN1" true; run --check --cwd "$SR_PROJECTS"
 { [ "$RC" -eq 16 ] && [ "$OUT" = "UNTRUSTED $SR_PROJECTS" ]; } && ok "--check on the projects root reads the projects root's own trust record, not a repo's" || no "check projects root (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --main --cwd "$SR_PROJECTS"
-{ [ "$RC" -eq 3 ] && no_spawn && [ ! -e "$SP/workers" ] && [ "$ERR" = "error: seat-queue.sh list $SR_PROJECTS failed" ]; } && ok "a --main start in the projects root exits 3 and starts nothing, because the closing cleanup of a several-repos note is handed per repo" || no "ship --main in the projects root (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 3 ] && no_spawn && [ "$(nent)" -eq 0 ] && [ "$ERR" = "error: seat-queue.sh list $SR_PROJECTS failed" ]; } && ok "a --main start in the projects root exits 3 and starts nothing, because the closing cleanup of a several-repos note is handed per repo" || no "ship --main in the projects root (rc=$RC): $OUT $ERR"
 case_; mkdir -p "$T/cfg"; jq -n --arg p "$TMAIN" '{projects: {($p): {hasTrustDialogAccepted: true}}}' > "$T/cfg/.claude.json"; rm -f "$HOME/.claude.json"; CLAUDE_CONFIG_DIR="$T/cfg" run --check --cwd "$TMAIN"
 [[ $OUT == "READY $TMAIN" ]] && ok "--check reads the trust record under CLAUDE_CONFIG_DIR when it is set" || no "check config dir (rc=$RC): $OUT $ERR"
 SUPER="$T/trustsuper"; SEPD="$T/trustsep"
@@ -438,80 +507,58 @@ case_; run --check --cwd "$TASK"
 [ "$RC" -eq 2 ] && ok "--check on a regular file exits 2" || no "check file (rc=$RC): $OUT $ERR"
 rm -f "$HOME/.claude.json"
 
-# A spawn copies the lead's records from the earlier session its transcript descends from.
+# A spawn copies the lead's flow run options from the earlier session its transcript descends from.
 PROJ="$HOME/.claude/projects/sessions"; mkdir -p "$PROJ"
-transcript() {  # $1 file, $2 shared-message number, then the scratchpad paths the transcript names
-  local f=$1 u=$2 d; shift 2
-  { printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"hello"}}\n' "$u"
-    for d in "$@"; do printf '{"type":"assistant","uuid":"%08d-1111-1111-1111-%012d","message":{"content":"scratchpad %s"}}\n' "$u" "$RANDOM" "$d"; done; } > "$f"
-}
-mkscratch() { mkdir -p "$T/sessions/$1/scratchpad"; rm -f "$T/sessions/$1/scratchpad/workers"; }
-carry_clean() { rm -f "$PROJ"/*.jsonl "$SP/flow-run-options"; }
-mkscratch old-a; printf 'a1\told-worker\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad/workers"
+LT="$PROJ/$LEAD.jsonl"
+mkscratch old-a; printf 'tests: on\n' > "$T/sessions/old-a/scratchpad/flow-run-options"
 transcript "$PROJ/old-a.jsonl" 7
-transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad"
+transcript "$LT" 7 "$T/sessions/old-a/scratchpad"
 case_; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && [ "$(sed -n 1p "$SP/workers" | cut -f2)" = old-worker ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 2 ]; } && ok "a spawn copies the old workers file in before the new record line" || no "carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$SP/flow-run-options" 2>&1)" = "tests: on" ] && [ "$(grep -c '^Scratchpad moved: this session id changed, so the toolkit copied the flow run options of an earlier session of this lead into --scratchpad[.]$' "$CASE/err")" -eq 1 ]; } \
+  && ok "a spawn copies the flow run options of an earlier session into a new scratchpad and says so on stderr" || no "carry (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
+{ [[ $FULL$ERR != *old-a* ]] && pinned; } && ok "a spawn that carries the flow run options names no folder and prints only the two pinned lines on stdout" || no "carry names a folder (rc=$RC): $FULL $ERR"
 carry_clean
 transcript "$PROJ/old-a.jsonl" 7
-transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 8 "$T/sessions/old-a/scratchpad"
-case_; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && [ "$(wc -l < "$SP/workers" | tr -d ' ')" -eq 1 ]; } && ok "a transcript that names an old scratchpad but shares no message copies nothing" || no "no carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+transcript "$LT" 7 "$T/sessions/old-a/scratchpad"
+case_; printf 'tests: off\n' > "$SP/flow-run-options"; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$SP/flow-run-options")" = "tests: off" ] && [[ $ERR != *Scratchpad* ]]; } && ok "a new scratchpad that already holds flow run options gets nothing copied and no line" || no "own options (rc=$RC): $ERR $(cat "$SP/flow-run-options")"
 carry_clean
-mkscratch old-b
-printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-a/scratchpad/workers"
-printf 'a1\tw-a\tplan\tx\t1\towns-worktree:no\nb1\tw-b\tplan\ty\t2\towns-worktree:no\n' > "$T/sessions/old-b/scratchpad/workers"
+transcript "$PROJ/old-a.jsonl" 7
+transcript "$LT" 8 "$T/sessions/old-a/scratchpad"
+case_; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && [ ! -e "$SP/flow-run-options" ]; } && ok "a transcript that names an old scratchpad but shares no message copies nothing" || no "no carry (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
+carry_clean
+mkscratch old-b; printf 'tests: a\n' > "$T/sessions/old-a/scratchpad/flow-run-options"; printf 'tests: b\n' > "$T/sessions/old-b/scratchpad/flow-run-options"
 transcript "$PROJ/old-a.jsonl" 7
 transcript "$PROJ/old-b.jsonl" 7 "$T/sessions/old-a/scratchpad"
-transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad" "$T/sessions/old-b/scratchpad"
+transcript "$LT" 7 "$T/sessions/old-a/scratchpad" "$T/sessions/old-b/scratchpad"
 case_; run "${BASE[@]}"
-grep -q 'w-b' "$SP/workers" 2>/dev/null && ok "after two id changes the newest earlier scratchpad's extra line arrives" || no "two changes (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+[ "$(cat "$SP/flow-run-options" 2>&1)" = "tests: b" ] && ok "after two id changes the newest earlier scratchpad's flow run options arrive" || no "two changes (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
 carry_clean
-mkscratch old-c; printf 'c1\tw-c\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-c/scratchpad/workers"
+mkscratch old-c; printf 'tests: c\n' > "$T/sessions/old-c/scratchpad/flow-run-options"
 transcript "$PROJ/old-c.jsonl" 7
 case_; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && ! grep -q 'w-c' "$SP/workers"; } && ok "a lead session with no transcript copies nothing from an earlier scratchpad" || no "no transcript (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+{ [ "$RC" -eq 0 ] && [ ! -e "$SP/flow-run-options" ]; } && ok "a lead session with no transcript copies nothing from an earlier scratchpad" || no "no transcript (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
 carry_clean
 # A real lead transcript holds hundreds of shared uuids, which ends a short-circuiting grep early under pipefail.
-bigtranscript() {  # $1 file, $2 the scratchpad path the transcript names
-  local i; { for i in $(seq 1 1000); do printf '{"type":"user","uuid":"%08d-0000-0000-0000-000000000000","message":{"content":"m"}}\n' "$i"; done
-    printf '{"type":"assistant","uuid":"99999999-1111-1111-1111-000000000001","message":{"content":"scratchpad %s"}}\n' "$2"; } > "$1"
-}
-mkscratch old-d; printf 'd1\tw-d\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/old-d/scratchpad/workers"
+mkscratch old-d; printf 'tests: d\n' > "$T/sessions/old-d/scratchpad/flow-run-options"
 bigtranscript "$PROJ/old-d.jsonl" ""
-bigtranscript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" "$T/sessions/old-d/scratchpad"
+bigtranscript "$LT" "$T/sessions/old-d/scratchpad"
 case_; run "${BASE[@]}"
-grep -q 'w-d' "$SP/workers" 2>/dev/null && ok "a transcript with 1000 shared messages still carries the old workers file" || no "big carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+[ "$(cat "$SP/flow-run-options" 2>&1)" = "tests: d" ] && ok "a transcript with 1000 shared messages still carries the flow run options" || no "big carry (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
 carry_clean
-# A scratchpad that holds only flow-run-options still receives the workers file.
-transcript "$PROJ/old-d.jsonl" 7
-transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-d/scratchpad"
-case_; printf 'tests: on\n' > "$SP/flow-run-options"; run "${BASE[@]}"
-{ grep -q 'w-d' "$SP/workers" 2>/dev/null && [ "$(cat "$SP/flow-run-options")" = "tests: on" ] && [[ $ERR == *"Scratchpad moved: this session id changed"* ]]; } && ok "a scratchpad holding only flow-run-options gets the workers file and keeps its options" || no "per-file carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
-carry_clean
-transcript "$PROJ/old-a.jsonl" 7
-transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/old-a/scratchpad"
-case_; run "${BASE[@]}"
-{ grep -q 'w-a' "$SP/workers" 2>/dev/null && [[ $FULL$ERR != *old-a* ]]; } && ok "a spawn that carries records prints no folder name on stdout or stderr" || no "carry names a folder (rc=$RC): $FULL $ERR"
-carry_clean
-badname() {  # $1 a candidate folder name. Runs a spawn whose transcript names that candidate.
-  mkscratch "$1"; printf 'e1\tw-e\tplan\tx\t1\towns-worktree:no\n' > "$T/sessions/$1/scratchpad/workers"
-  transcript "$PROJ/$1.jsonl" 7
-  transcript "$PROJ/3a4b5c6d-1111-4222-8333-444455556666.jsonl" 7 "$T/sessions/$1/scratchpad"
-  case_; run "${BASE[@]}"
-}
 badname "old e"
-{ [ "$RC" -eq 0 ] && ! grep -q 'w-e' "$SP/workers"; } && ok "a candidate scratchpad whose folder name holds a space is skipped by the carry" || no "space name carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+{ [ "$RC" -eq 0 ] && [ ! -e "$SP/flow-run-options" ]; } && ok "a candidate scratchpad whose folder name holds a space is skipped by the carry" || no "space name carry (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
 rm -rf "$T/sessions/old e"; carry_clean
 badname "old"$'\n'"e"
-{ [ "$RC" -eq 0 ] && ! grep -q 'w-e' "$SP/workers"; } && ok "a candidate scratchpad whose folder name holds a newline is skipped by the carry" || no "newline name carry (rc=$RC): $ERR $(cat "$SP/workers" 2>&1)"
+{ [ "$RC" -eq 0 ] && [ ! -e "$SP/flow-run-options" ]; } && ok "a candidate scratchpad whose folder name holds a newline is skipped by the carry" || no "newline name carry (rc=$RC): $ERR $(cat "$SP/flow-run-options" 2>&1)"
 rm -rf "$T/sessions/old"$'\n'"e"; carry_clean
 
 # --merge is the lead's own grant: a ship worker on a ceiling-merge note starts only with it, and no other type takes it.
 MNOTE="$T/notes/plan - merge-12.md"
 printf -- '---\nstatus: approved\nceiling: merge\nsession_model: opus\nsession_effort: high\n---\n' > "$MNOTE"
 case_; run "${BASE[@]}" --type ship --note "$MNOTE"
-{ [ "$RC" -eq 2 ] && no_spawn && [ ! -e "$SP/workers" ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 2 ] && no_spawn && [ "$(nent)" -eq 0 ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --note "$MNOTE" --merge
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "ship with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "ship --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE" --merge
@@ -520,7 +567,7 @@ case_; run "${BASE[@]}" --note "$MNOTE"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ! grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "execute on a ceiling-merge note with no --merge starts and its Flows line grants no merge" || no "execute merge note without --merge (rc=$RC): $OUT $ERR"
 mkdir -p "$T/sessions/lead-sid-1/scratchpad"
 case_; run "${BASE[@]}" --type ship --note "$MNOTE" --merge --scratchpad "$T/sessions/lead-sid-1/scratchpad"
-{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *uuid* ]]; } && ok "--merge with a scratchpad parent that is no uuid exits 2 and starts nothing" || no "--merge non-uuid lead (rc=$RC): $OUT $ERR"
+{ [ "$RC" -eq 2 ] && no_spawn && [ "$ERR" = "error: bad --scratchpad: its parent folder is not the lead's full session id" ]; } && ok "--merge with a scratchpad parent that is no uuid exits 2 and starts nothing" || no "--merge non-uuid lead (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --merge
 { [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *--merge* ]]; } && ok "ship with --merge on a ceiling-mr note exits 2 and starts nothing" || no "ship --merge on mr note (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type build --note "$MNOTE"
@@ -541,7 +588,6 @@ case_; run "${BASE[@]}" --seat --merge --note "$MNOTE" --cwd "$GMAIN"
 { [ "$RC" -eq 2 ] && no_spawn; } && ok "execute --seat --merge exits 2 and starts nothing" || no "--seat --merge (rc=$RC): $OUT $ERR"
 
 # A worker session has one job, so every template, a later one included, has one Flows granted line and names at most one flow in "run the <plan|execute|ship> flow" or "run the Straight to execute" phrasing anywhere in its text.
-grants() { grep -oiE 'run the (plan|execute|ship)[ -]flow|run the straight to execute' "$1" | tr '[:upper:]' '[:lower:]' | tr '-' ' ' | sort -u; }
 TEMPLATES=("$TOOLKIT"/templates/worker-*.md)
 [ -f "${TEMPLATES[0]}" ] && ok "the worker templates glob finds templates" || no "no templates/worker-*.md found"
 for t in "${TEMPLATES[@]}"; do
@@ -553,7 +599,136 @@ done
 { cat "$TOOLKIT/templates/worker-plan.md"; echo 'Stop point: then Run The Ship-Flow on the note.'; } > "$T/hyphen-grant.md"
 [ "$(grants "$T/hyphen-grant.md" | grep -c .)" -eq 2 ] && ok "the one-job check counts a hyphenated ship-flow grant in any case" || no "the one-job check misses a hyphenated ship-flow grant"
 
+# The record: one agents read after the start, one worker entry for a listed row, and a pending notice on stderr for every other outcome.
+WT="$HOME/.claude/projects/work"; mkdir -p "$WT"
+# Appends one user record stamped with the current time: $1 transcript, $2 uuid, $3 text. A case's onspawn runs it.
+cat > "$T/append-user" <<'APPEND'
+#!/usr/bin/env bash
+jq -cn --arg u "$2" --arg t "$3" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$1"
+APPEND
+case_; listed; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && pinned && ! grep -q '^pending: ' "$CASE/err"; } && ok "record: a row listed on the one read exits 0 with the two pinned lines and no notice" || no "listed (rc=$RC): $(cat "$CASE/err")"
+[ "$(vals worker-entry | jq -r '[.worker_session, .name, .type, .plan, .lead_session, .spawned_by, .event, .cwd] | join(" ")')" = "$WID worker-execute-proj-12 execute proj-12 $LEAD $LEAD spawned $T/repo" ] \
+  && ok "record: the listed row writes one worker entry for the full session id, spawned by the lead" || no "listed entry: $(vals worker-entry)"
+[ "$(sed -n '/^--bg$/,$p' "$CASE/calls" | grep -c '^agents$')" -eq 1 ] && ok "record: the spawn makes one agents read after the name check and the start" || no "agents reads: $(calls | paste -s -d ' ' -)"
+case_; run "${BASE[@]}"
+pending_ok "a row never listed" "UNLISTED" yes
+for bad in "of 8 characters|a1b2c3d4" "in uppercase|A1B2C3D4-0000-4000-8000-000000000001" "that is malformed|a1b2c3d4-not-a-session" "with another prefix|b0b0b0b0-0000-4000-8000-000000000001"; do
+  case_; printf '[%s]\n' "$(arow "${bad#*|}" a1b2c3d4)" > "$CASE/agents.2"; run "${BASE[@]}"
+  pending_ok "a listed sessionId ${bad%%|*}" "BAD_ID" yes
+done
+case_; echo 'not json' > "$CASE/agents.2"; run "${BASE[@]}"
+pending_ok "a failed agents read" "AGENTS_FAILED" yes
+case_; python3 -I "$STATE" put --writer script --plan state-proof --kind plan-closed --value '{}' >/dev/null; listed; lock_on; run "${BASE[@]}"; lock_off
+pending_ok "a busy state file" "BUSY" yes
+mkdir -p "$T/py18"; printf '#!/bin/sh\necho "ENV_OLD worker records are unavailable: they need Python 3.9 and SQLite 3.35.0 and this machine has Python 3.8.0 and SQLite 3.31.0"\nexit 18\n' > "$T/py18/python3"; chmod +x "$T/py18/python3"
+case_; listed; PATH="$T/py18:$PATH" run "${BASE[@]}"
+pending_ok "an interpreter below the floors" "ENV_OLD worker records are unavailable" no
+printf 'not a folder\n' > "$T/state-file"
+case_; listed; TOOLKIT_STATE_DIR="$T/state-file" run "${BASE[@]}"
+pending_ok "a TOOLKIT_STATE_DIR that names a regular file" "ENV FileExistsError" yes
+mkdir -p "$T/text-state"; printf 'this is text, not a database\n' > "$T/text-state/state.db"
+case_; listed; TOOLKIT_STATE_DIR="$T/text-state" run "${BASE[@]}"
+pending_ok "a state file that SQLite cannot read" "NEEDS_SETUP" yes
+mkdir -p "$T/nopy"
+OLDIFS=$IFS; IFS=:; for d in $PATH; do IFS=$OLDIFS
+  for f in "$d"/*; do b=${f##*/}; [ "$b" != python3 ] && [ -f "$f" ] && [ -x "$f" ] && [ ! -e "$T/nopy/$b" ] && ln -s "$f" "$T/nopy/$b"; done
+done; IFS=$OLDIFS
+case_; listed; PATH="$T/nopy" run "${BASE[@]}"
+pending_ok "a PATH with no python3" "python3 not found, so worker records are unavailable on this machine" no
+case_; bash "$SPAWN" "${BASE[@]}" > "$CASE/merged" 2>&1
+{ [[ $(tail -n 3 "$CASE/merged" | sed -n 1p) == "pending: a1b2c3d4 worker-execute-proj-12: UNLISTED "* ]] && [ "$(tail -n 2 "$CASE/merged")" = "CWD $T/repo"$'\n'"STARTED a1b2c3d4 worker-execute-proj-12" ]; } \
+  && ok "record: in one merged stream the notice comes directly before the two pinned lines, which stay last" || no "merged stream: $(cat "$CASE/merged")"
+LL=4b4b4b4b-0000-4000-8000-000000000001 LX=4b4b4b4b-0000-4000-8000-000000000002
+case_; use_sp "$T/sessions/$LL/scratchpad"
+seed lead-succession "$LL" "{\"session\":\"$LL\",\"previous\":\"$LX\"}"; seed lead-succession "$LX" "{\"session\":\"$LX\",\"previous\":\"$LL\"}"
+listed; run "${BASE[@]}" --scratchpad "$T/sessions/$LL/scratchpad"
+{ [ "$RC" -eq 0 ] && pinned && ! grep -q '^pending: ' "$CASE/err" && [ "$(vals worker-entry | jq -r '.event + " " + .lead_session')" = "spawned $LL" ]; } \
+  && ok "record: a lead chain that loops still records one spawned entry with no notice, because record never walks the chain" || no "loop chain (rc=$RC): $(cat "$CASE/err") $(vals worker-entry)"
+case_; run "${BASE[@]}" --scratchpad "$T/sessions/lead-sid-1/scratchpad"
+{ [ "$RC" -eq 2 ] && no_stub && [ "$ERR" = "error: bad --scratchpad: its parent folder is not the lead's full session id" ]; } && ok "a scratchpad whose parent folder is no full session id exits 2 with no claude call" || no "non-uuid lead (rc=$RC): $ERR"
+MW=c1c2c3d4-0000-4000-8000-000000000003
+case_; printf 'backgrounded · c1c2c3d4 · worker-ship-proj-12\n' > "$CASE/out"; run "${BASE[@]}" --type ship --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && pinned c1c2c3d4 worker-ship-proj-12 && [ "$(nent)" -eq 0 ] && grep -q '^pending: c1c2c3d4 worker-ship-proj-12: UNLISTED ' "$CASE/err"; } \
+  && ok "record: a --merge spawn whose row is never listed exits 0 with the two pinned lines and the notice on stderr" || no "merge unlisted (rc=$RC): $(cat "$CASE/stdout") $(cat "$CASE/err")"
+urec "$WT/$MW.jsonl" f1000000-0000-4000-8000-000000000001 "$(cat "$CASE/prompt")"
+wread "[$(arow "$MW" c1c2c3d4 worker-ship-proj-12)]"
+[ "$(vals worker-entry | jq -r '[.worker_session, .event, .lead_session, .type, .plan] | join(" ")')" = "$MW spawned $LEAD ship merge-12" ] \
+  && ok "record: the next watch round heals the pending --merge worker from its first prompt" || no "merge heal: $(vals worker-entry)"
+LN=4c4c4c4c-0000-4000-8000-000000000001 LP=4d4d4d4d-0000-4000-8000-000000000001 PW=4e4e4e4e-0000-4000-8000-000000000001
+case_; use_sp "$T/sessions/$LN/scratchpad"; seed_worker "$PW" "$LP" "$T/repo" worker-plan-pred
+for u in 1 2; do urec "$PROJ/$LP.jsonl" "f200000$u-0000-4000-8000-000000000001" hello; urec "$PROJ/$LN.jsonl" "f200000$u-0000-4000-8000-000000000001" hello; done
+urec "$PROJ/$LN.jsonl" f2000003-0000-4000-8000-000000000001 again
+run "${BASE[@]}" --scratchpad "$T/sessions/$LN/scratchpad"
+[ "$RC.$(vals lead-succession | jq -r '.session + " " + .previous')" = "0.$LN $LP" ] && ok "record: a spawn by a new lead id whose start hook wrote no link writes the lead-succession fact" || no "self link (rc=$RC): $(vals lead-succession) $(cat "$CASE/err")"
+[ "$(python3 -I "$WR" status --lead "$LN" | grep -c "^worker: worker-plan-pred"$'\t')" -eq 1 ] && ok "record: status of the new lead id lists the predecessor's worker" || no "status: $(python3 -I "$WR" status --lead "$LN")"
+
+# --wake resumes a recorded worker of this lead's chain and prints WOKEN or COPIED, never a CWD or STARTED line.
+K1=d1d1d1d1-0000-4000-8000-000000000001
+case_; seed_worker "$K1" "$LEAD"; printf 'backgrounded · d1d1d1d1 · worker-plan-wk\n' > "$CASE/out"; printf '[%s]\n' "$(arow "$K1" d1d1d1d1 worker-plan-wk)" > "$CASE/agents"; wake "$K1"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN d1d1d1d1 worker-plan-wk" ] && ! grep -q '^pending: ' "$CASE/err"; } && ok "wake: a resume under the same id prints WOKEN and no CWD or STARTED line" || no "wake same id (rc=$RC): $FULL $(cat "$CASE/err")"
+{ [ "$(paste -s -d ' ' - < "$CASE/argv")" = "--bg --resume $K1 Build the widget & ship it" ] && [ "$(cat "$CASE/pwd")" = "$T/repo" ]; } && ok "wake: the resume passes only --bg, --resume, the full id and the task text, from the worker's cwd" || no "wake argv: $(cat "$CASE/argv")"
+[ "$(ev)|$(vals message-sent | jq -r '.worker_session + " " + .via')" = "$K1 spawned -;$K1 woken -|$K1 resume" ] && ok "wake: the same id gets event woken and a message sent via resume" || no "wake same id facts: $(ev) $(vals message-sent)"
+K2=d2d2d2d2-0000-4000-8000-000000000001 N2=e2e2e2e2-0000-4000-8000-000000000001
+case_; seed_worker "$K2" "$LEAD"; printf 'backgrounded · e2e2e2e2 · worker-plan-wk\n' > "$CASE/out"; printf '[%s]\n' "$(arow "$N2" e2e2e2e2 worker-plan-wk)" > "$CASE/agents"; wake "$K2"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "COPIED e2e2e2e2 worker-plan-wk" ] && [ "$(ev)" = "$K2 spawned -;$N2 woken $K2;$K2 superseded -" ]; } && ok "wake: a resume that starts a new id prints COPIED and records the copy as woken from the old id" || no "wake new id (rc=$RC): $FULL $(ev)"
+case_; wake d3d3d3d3-0000-4000-8000-000000000001
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "UNKNOWN d3d3d3d3" ] && no_spawn; } && ok "wake: an id with no live worker entry prints UNKNOWN exit 17 and resumes nothing" || no "wake unknown (rc=$RC): $FULL $ERR"
+KO=dadadada-0000-4000-8000-000000000001
+case_; seed_worker "$KO" "$LX"; wake "$KO"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "NOTOWNED ${LX:0:8}" ] && no_spawn; } && ok "wake: another lead's worker prints NOTOWNED with that lead's short id, exit 17" || no "wake not owned (rc=$RC): $FULL $ERR"
+case_; wake d1d1d1d1
+{ [ "$RC" -eq 2 ] && no_stub; } && ok "wake: an 8-hex --wake exits 2 with no claude call" || no "wake short (rc=$RC): $FULL $ERR"
+case_; wake "$K1" --merge
+{ [ "$RC" -eq 2 ] && no_stub; } && ok "wake: --wake with --merge exits 2 with no claude call" || no "wake merge (rc=$RC): $FULL $ERR"
+K4=d4d4d4d4-0000-4000-8000-000000000001
+case_; seed_worker "$K4" "$LEAD" "$T/gone-dir"; wake "$K4"
+{ [ "$RC" -eq 3 ] && [ "$ERR" = "error: the worker's directory is gone, start a fresh worker" ] && no_spawn; } && ok "wake: a worker whose cwd is gone exits 3 and resumes nothing" || no "wake gone (rc=$RC): $ERR"
+K5=d5d5d5d5-0000-4000-8000-000000000001
+case_; seed_worker "$K5" "$LEAD"; echo 1 > "$CASE/rc"; printf 'Workspace not trusted.\n' > "$CASE/out"; wake "$K5"
+{ [ "$RC" -eq 16 ] && [ "$FULL" = "UNTRUSTED $T/repo" ] && [ "$(nent)" -eq 1 ]; } && ok "wake: an untrusted cwd prints UNTRUSTED exit 16 and records nothing" || no "wake untrusted (rc=$RC): $FULL $ERR"
+K6=d6d6d6d6-0000-4000-8000-000000000001
+case_; seed_worker "$K6" "$LEAD"; echo 'resumed something' > "$CASE/out"; wake "$K6"
+{ [ "$RC" -eq 14 ] && [ "$FULL" = "UNRECORDED worker-plan-wk" ] && [ "$(nent)" -eq 1 ]; } && ok "wake: a resume output with no 8-hex id prints UNRECORDED exit 14" || no "wake no id (rc=$RC): $FULL $ERR"
+K7=d7d7d7d7-0000-4000-8000-000000000001
+case_; seed_worker "$K7" "$LEAD"; printf 'backgrounded · d7d7d7d7 · worker-plan-wk\n' > "$CASE/out"; wake "$K7"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN d7d7d7d7 worker-plan-wk" ] && grep -q '^pending: d7d7d7d7 worker-plan-wk: UNLISTED ' "$CASE/err" && [ "$(nent)" -eq 1 ] && [ -z "$(vals message-sent)" ]; } \
+  && ok "wake: a woken row never listed prints WOKEN exit 0 with the notice on stderr and records nothing" || no "wake unlisted (rc=$RC): $FULL $(cat "$CASE/err") $(ev)"
+K8=d8d8d8d8-0000-4000-8000-000000000001 N8=e8e8e8e8-0000-4000-8000-000000000001
+case_; seed_worker "$K8" "$LEAD"; urec "$WT/$K8.jsonl" f8000001-0000-4000-8000-000000000001 "$(wprompt worker-plan-wk "$LEAD")"; urec "$WT/$K8.jsonl" f8000002-0000-4000-8000-000000000001 "worker reply"
+printf 'cp "%s" "%s"; bash "%s" "%s" f8000003-0000-4000-8000-000000000001 resend\n' "$WT/$K8.jsonl" "$WT/$N8.jsonl" "$T/append-user" "$WT/$N8.jsonl" > "$CASE/onspawn"
+printf 'backgrounded · e8e8e8e8 · worker-plan-wk\n' > "$CASE/out"; wake "$K8"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "COPIED e8e8e8e8 worker-plan-wk" ] && grep -q '^pending: e8e8e8e8 worker-plan-wk: UNLISTED ' "$CASE/err" && [ "$(nent)" -eq 1 ]; } \
+  && ok "wake: a copy whose row is not listed prints COPIED exit 0 with the notice and records nothing" || no "wake copy unlisted (rc=$RC): $FULL $(cat "$CASE/err") $(ev)"
+wread "[$(arow "$N8" e8e8e8e8 copy-session)]"
+[ "$(ev)|$(vals message-sent | jq -r '.worker_session + " " + .via')" = "$K8 spawned -;$N8 woken $K8;$K8 superseded -|$N8 resume" ] \
+  && ok "wake: the next watch round heals the copy as woken from the old id, supersedes the old key and records the resume message" || no "wake copy heal: $(ev) $(vals message-sent)"
+# TODO(author): the stub's agents read sleeps 2 s, not the 3 s the plan names, because agents-list.sh kills a claude agents call at 3 s; raise it if that cap moves.
+K9=d9d9d9d9-0000-4000-8000-000000000001
+case_; seed_worker "$K9" "$LEAD"; urec "$WT/$K9.jsonl" f9000001-0000-4000-8000-000000000001 "$(wprompt worker-plan-wk "$LEAD")"
+printf 'bash "%s" "%s" f9000002-0000-4000-8000-000000000001 resend\n' "$T/append-user" "$WT/$K9.jsonl" > "$CASE/onspawn"
+printf 'backgrounded · d9d9d9d9 · worker-plan-wk\n' > "$CASE/out"; printf '[%s]\n' "$(arow "$K9" d9d9d9d9 worker-plan-wk)" > "$CASE/agents"; echo 2 > "$CASE/agents.sleep"; wake "$K9"
+SENT=$(vals message-sent | jq -r .sent_at); PROMPT_TS=$(tail -n 1 "$WT/$K9.jsonl" | jq -r '.timestamp[0:19] + "Z"')
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN d9d9d9d9 worker-plan-wk" ] && [ -n "$SENT" ] && [[ ! $SENT > $PROMPT_TS ]]; } \
+  && ok "wake: a slow agents read still records the wake with a sent time at or before the resumed prompt record" || no "wake slow read (rc=$RC): $FULL sent $SENT prompt $PROMPT_TS $(cat "$CASE/err")"
+rm -f "$CASE/agents.sleep"; wread "[$(arow "$K9" d9d9d9d9 worker-plan-wk)]"
+[ "$(vals message-receipt | jq -r '.worker_session + " " + .shape')" = "$K9 resume-user" ] && ok "wake: the next watch round records the receipt of the resumed prompt with shape resume-user" || no "wake receipt: $(vals message-receipt)"
+fi
+
+# Review cases
+
+if suite_case wake-lead; then
+KL=dbdbdbdb-0000-4000-8000-000000000001 KX=dcdcdcdc-0000-4000-8000-000000000001
+case_; seed_worker "$KL" "$LEAD"; printf 'backgrounded · dbdbdbdb · worker-plan-wk\n' > "$CASE/out"; printf '[%s]\n' "$(arow "$KL" dbdbdbdb worker-plan-wk)" > "$CASE/agents"; wake "$KL"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN dbdbdbdb worker-plan-wk" ] && [ "$(ev)" = "$KL spawned -;$KL woken -" ]; } && ok "wake-lead: a caller whose session id is the scratchpad's lead id wakes the worker and prints WOKEN" || no "wake-lead match (rc=$RC): $FULL $(ev) $(cat "$CASE/err")"
+case_; seed_worker "$KL" "$LEAD"; CLAUDE_CODE_SESSION_ID=$KX run --wake "$KL" --scratchpad "$SP" --task-file "$TASK"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with another full session id gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead other id (rc=$RC): $FULL $(calls) $(ev)"
+case_; seed_worker "$KL" "$LEAD"; run --wake "$KL" --scratchpad "$SP" --task-file "$TASK"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with no CLAUDE_CODE_SESSION_ID gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead unset id (rc=$RC): $FULL $(calls) $(ev)"
+fi
+
 echo
+suite_only_check || FAIL=$((FAIL+1))
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
 exit 0

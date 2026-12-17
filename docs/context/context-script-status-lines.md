@@ -77,6 +77,7 @@ A new script's suite sources `plugins/toolkit/scripts/tests/lib/suite.sh`, which
 - `run` sets `OUT`, `STATUS` and `CODE` from one call, and `want_code` passes when `CODE` is the exit the script's outcomes list gives for a code.
 - `wait_for` polls for a file on a bounded number of tries.
 - `suite_end` prints `RESULT: <n> passed, <n> failed, <n> skipped` and exits 1 on any failure.
+- `suite_args "$@"` takes no argument or `--only <pattern>`, and exits 2 on anything else. A block wrapped in `if suite_case <name>; then ... fi` runs only when `<name>` holds the pattern as literal text, never as a glob, and `suite_end` counts one failure when the pattern matched no case. A suite with this seam keeps its existing cases under `suite_case main` and ends with a `# Review cases` heading before `suite_end`, where a case added in review goes under its own name so that `--only <name>` runs it alone.
 - Call `suite_tmp` directly, never inside `$(...)`. A command substitution runs in a subshell, so `SUITE_TMP` and the EXIT trap that removes the folder are lost there.
 - The pass, fail and skip counters live in the suite's own shell, so a case that calls `ok`, `no` or `skip` inside a pipeline or a subshell is not counted.
 - `want_code` reads field 2 of each `--outcomes` line as the code and field 3 as the exit, so it handles both outcomes forms.

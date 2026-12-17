@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Stops and removes one worker session that the lead's scratchpad workers file records. Exit codes in docs/scripts.md.
+# Stops and removes one worker session that a worker entry on the lead's chain in the state file records. Exit codes in docs/scripts.md.
 set -uo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
-USAGE="usage: worker-remove.sh --scratchpad <dir> --id <8-hex id>"
+USAGE="usage: worker-remove.sh --scratchpad <dir> --id <8-hex id or full session id>"
+UUID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 scratchpad="" id=""
 while [ $# -gt 0 ]; do
@@ -19,21 +20,30 @@ while [ $# -gt 0 ]; do
 done
 [ -d "$scratchpad" ] && [ "$(basename "$scratchpad")" = scratchpad ] || die "bad or missing --scratchpad: $scratchpad. $USAGE"
 self=$(basename "$(dirname "$scratchpad")")
-[[ $self =~ ^[A-Za-z0-9_-]{1,64}$ ]] || die "bad --scratchpad: its parent is no session id"
+[[ $self =~ $UUID_RE ]] || die "bad --scratchpad: its parent folder is not the lead's full session id"
 [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$self" = "$CLAUDE_CODE_SESSION_ID" ] || die "--scratchpad belongs to session $self, not to this session"
-[[ $id =~ ^[0-9a-f]{8}$ ]] || die "bad or missing --id: $id. $USAGE"
+[[ $id =~ ^[0-9a-f]{8}$ || $id =~ $UUID_RE ]] || die "bad or missing --id: $id. $USAGE"
 command -v jq >/dev/null 2>&1 || fail "jq not found"
+command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records are unavailable on this machine"
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || fail "scripts/lib/agents-list.sh not found"
-. "$HERE/../hooks/lib/session-scratchpad.sh" 2>/dev/null || fail "hooks/lib/session-scratchpad.sh not found"
-W="$scratchpad/$WORKERS_FILE"
+WR="$HERE/worker-records.py"
 
-# The record check comes before any claude call, so the lead never stops a session it did not start. awk compares as strings, because 1e000000 equals 00000001 as numbers.
-line=$(awk -F'\t' -v id="$id" '$1 "" == id "" { print; exit }' "$W" 2>/dev/null)
-[ -n "$line" ] || finish 12 "UNKNOWN $id"
-IFS=$'\t' read -r _ name _ _ _ owns <<<"$line"
-name=$(tr -d '[:cntrl:]' <<<"$name")
+# The entry check comes before any claude call, so the lead never stops a session it did not start.
+res=$(python3 -I "$WR" resolve --scratchpad "$scratchpad" --id "$id" --format json 2>/dev/null)
+outcome=$(jq -r '.outcome // empty' <<<"$res" 2>/dev/null)
+detail=$(jq -r '.detail // empty' <<<"$res" 2>/dev/null)
+case $outcome in
+  RESOLVED) ;;
+  UNKNOWN) finish 12 "UNKNOWN $id" ;;
+  NOT_OWNED) finish 13 "NOTOWNED $id ${detail##* }" ;;
+  AMBIGUOUS) die "ambiguous --id: $detail" ;;
+  *) fail "worker-records.py resolve gave ${outcome:-no outcome}: $detail" ;;
+esac
+wid=$(jq -r '.records[0].worker_session' <<<"$res") name=$(jq -r '.records[0].name' <<<"$res")
+[[ $wid =~ $UUID_RE ]] || fail "worker-records.py resolve gave no full session id"
+short=${wid:0:8}
 
 # Prints the agents rows as one JSON array, after up to three reads.
 read_rows() {
@@ -45,33 +55,30 @@ read_rows() {
   done
   fail "agents source gave no JSON array in 3 reads"
 }
-# Exits 0 when rows $1 hold the id, 1 when they do not, and 3 on a jq error such as a non-object element.
+# Exits 0 when rows $1 hold the worker's session, 1 when they do not, and 3 on a jq error such as a non-object element.
 listed() {
-  jq -e --arg id "$id" 'any(.[]; .id == $id)' <<<"$1" >/dev/null 2>&1
+  jq -e --arg sid "$wid" 'any(.[]; .sessionId == $sid)' <<<"$1" >/dev/null 2>&1
   case $? in 0) return 0 ;; 1) return 1 ;; *) fail "agents rows hold an element jq cannot read" ;; esac
-}
-
-# Drops every line of the id through a temp file in the same directory.
-drop_line() {
-  local tmp; tmp=$(mktemp "$scratchpad/.workers.XXXXXX") || return 1
-  awk -F'\t' -v id="$id" '$1 "" != id ""' "$W" > "$tmp" && mv "$tmp" "$W" || { rm -f "$tmp"; return 1; }
 }
 
 rows=$(read_rows) || exit 3
 # The row's absence counts only when a second read also lacks it, because one read can miss a live row.
 if ! listed "$rows"; then sleep 1; rows=$(read_rows) || exit 3; fi
 if listed "$rows"; then
-  running=$(jq -r --arg id "$id" 'map(objects | select(.id == $id)) | first | (.pid != null or .state == "working" or .state == "blocked")' <<<"$rows") || fail "cannot read the agents row"
+  row=$(jq -c --arg sid "$wid" 'map(objects | select(.sessionId == $sid)) | first' <<<"$rows") || fail "cannot read the agents row"
+  rid=$(jq -r '.id // empty' <<<"$row")
+  [[ $rid =~ ^[0-9a-f]{8}$ ]] || fail "the agents row of $short has no 8-hex id"
+  running=$(jq -r '.pid != null or .state == "working" or .state == "blocked"' <<<"$row")
   # A stop that fails on a session that already ended is no failure.
-  if ! out=$(claude stop "$id" 2>&1 </dev/null) && [ "$running" = true ]; then
+  if ! out=$(claude stop "$rid" 2>&1 </dev/null) && [ "$running" = true ]; then
     first=$(head -n 1 <<<"$out" | tr -d '[:cntrl:]')
-    finish 11 "REFUSED $name $id ${first:-no output}"
+    finish 11 "REFUSED $name $short ${first:-no output}"
   fi
-  if [ "$owns" != owns-worktree:no ]; then finish 10 "STOPPED $name $id owns-worktree"; fi
-  out=$(claude rm "$id" 2>&1 </dev/null) || {
+  out=$(claude rm "$rid" 2>&1 </dev/null) || {
     first=$(head -n 1 <<<"$out" | tr -d '[:cntrl:]')
-    finish 11 "REFUSED $name $id ${first:-no output}"
+    finish 11 "REFUSED $name $short ${first:-no output}"
   }
 fi
-workers_locked "$scratchpad" drop_line || fail "cannot write $W"
-finish 0 "REMOVED $name $id"
+# A rerun after UNRECORDED finds the row gone and records the removal with no claude call.
+python3 -I "$WR" removed --scratchpad "$scratchpad" --worker "$wid" --format json >/dev/null 2>&1 || finish 14 "UNRECORDED $name $short"
+finish 0 "REMOVED $name $short"

@@ -10,7 +10,10 @@ export CLAUDE_PLUGIN_ROOT="$P"
 # Every nested `bash` resolves to the bash running this script, so a local PATH bash cannot differ from it.
 BASH_SHIM="$(mktemp -d)"
 ln -s "$BASH" "$BASH_SHIM/bash"
-trap 'rm -rf "$BASH_SHIM"' EXIT
+# Every nested `bash` of a both_bash run under /bin/bash resolves to /bin/bash.
+BB_SHIM="$(mktemp -d)"
+ln -s /bin/bash "$BB_SHIM/bash"
+trap 'rm -rf "$BASH_SHIM" "$BB_SHIM"' EXIT
 export PATH="$BASH_SHIM:$PATH"
 pass=0; fail=0; skip=0
 ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; pass=$((pass+1)); }
@@ -32,6 +35,16 @@ suite_pass() {
 }
 # suite_ok: name, RESULT line, min-passed -> report via ok/no.
 suite_ok() { if suite_pass "$2" "$3"; then ok "$1"; else no "$1 (got: ${2:0:60})"; fi; }
+# bash_run: sys|path, then a command. Runs it under /bin/bash with every nested bash resolving to /bin/bash, or under the PATH bash.
+bash_run() { local m=$1; shift; if [ "$m" = sys ]; then PATH="$BB_SHIM:$PATH" /bin/bash "$@"; else bash "$@"; fi; }
+# suite_run: sys|path, name, suite, min-passed -> runs the suite through bash_run and reports via suite_ok.
+suite_run() { suite_ok "$2" "$(bash_run "$1" "$3" 2>/dev/null | tail -1)" "$4"; }
+# both_bash: name, check function, then its args. Calls the function with sys and then with path, and skips the sys call when /bin/bash is not bash 3.
+both_bash() {
+  local name=$1 fn=$2; shift 2
+  if [ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null)" = 3 ]; then "$fn" sys "$name under /bin/bash 3.2" "$@"; else skip "skipped: /bin/bash is not bash 3, so $name runs only under the PATH bash"; fi
+  "$fn" path "$name" "$@"
+}
 # lead_scoped: text, phrase. Passes only when the phrase occurs and every sentence, line or ', and' clause that holds it also holds a lead marker within 150 characters of each occurrence. Joins YAML frontmatter continuation lines first and skips lines indented four spaces, which are verbatim forms.
 lead_scoped() {
   python3 -I -c '
@@ -88,6 +101,12 @@ echo "== Structure =="
 # VERIFY.md runs this file with /bin/bash, which is bash 3.2 on macOS.
 if [ -x /bin/bash ]; then
   bp="$(/bin/bash -n "$ROOT/verify.sh" 2>&1)" && ok "/bin/bash parses verify.sh" || no "/bin/bash cannot parse verify.sh: $bp"
+  for f in scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh hooks/session-start.sh hooks/message-sent.sh hooks/lib/session-scratchpad.sh \
+           scripts/tests/worker-records/real-use.sh scripts/tests/lib/suite.sh scripts/tests/state/run-tests.sh scripts/tests/worker-records/run-tests.sh \
+           scripts/tests/worker-spawn/run-tests.sh scripts/tests/worker-watch/run-tests.sh scripts/tests/worker-remove/run-tests.sh \
+           hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh; do
+    bp="$(/bin/bash -n "$P/$f" 2>&1)" && ok "/bin/bash parses $f" || no "/bin/bash cannot parse $f: $bp"
+  done
 else
   skip "/bin/bash parse of verify.sh (no /bin/bash)"
 fi
@@ -171,10 +190,18 @@ else
   no "docs/rules.md missing mention of injected rule(s):${missing_in_docs:- (rule list itself unparsed)}"
 fi
 [ "$(ls $P/doctrine/*.md 2>/dev/null | wc -l)" -eq 13 ] && ok "13 doctrine files" || no "13 doctrine files"
-[ "$(ls $P/hooks/*.sh 2>/dev/null | wc -l)" -eq 15 ] && ok "15 hook scripts" || no "15 hook scripts"
+[ "$(ls $P/hooks/*.sh 2>/dev/null | wc -l)" -eq 16 ] && ok "16 hook scripts" || no "16 hook scripts"
+hx_bad=""; for f in "$P"/hooks/*.sh; do [ -x "$f" ] || hx_bad="${hx_bad} ${f##*/}"; done
+[ -z "$hx_bad" ] && ok "every hooks/*.sh is executable" || no "hooks/*.sh not executable:${hx_bad}"
+nhook="$(ls $P/hooks/*.sh 2>/dev/null | wc -l | tr -d ' ')"
+want "site/index.html tally counts $nhook hooks" "$(cat "$ROOT/site/index.html")" "<span class=\"tally__n\">$nhook</span> <span class=\"tally__label\"><a href=\"hooks.html\">"
+want "hooks.json wires message-sent.sh to PostToolUse matcher SendMessage" \
+  "$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])); m=[e for e in d.get('hooks',{}).get('PostToolUse',[]) if e.get('matcher')=='SendMessage']; print(json.dumps(m))" "$P/hooks/hooks.json" 2>/dev/null)" \
+  "hooks/message-sent.sh"
 jq -e '.hooks.PreToolUse[] | select(.matcher == "Workflow") | .hooks[] | select(.command | test("lead-flow-guard.sh"))' "$P/hooks/hooks.json" >/dev/null 2>&1 && ok "hooks.json wires lead-flow-guard.sh to PreToolUse matcher Workflow" || no "hooks.json does not wire lead-flow-guard.sh to PreToolUse matcher Workflow"
-wt_bad=""; for f in "$P"/templates/worker-*.md; do [[ "$(head -n1 "$f")" == 'You are the worker session'* ]] || wt_bad="${wt_bad} ${f##*/}"; done
-[ -z "$wt_bad" ] && grep -qF -e '-n "$name"' "$P/scripts/worker-spawn.sh" && ok "every worker template opens with 'You are the worker session' and worker-spawn.sh passes -n \"\$name\"" || no "a worker template does not open with 'You are the worker session' (${wt_bad# }) or worker-spawn.sh no longer passes -n \"\$name\""
+# worker-records.py reads the lead id from 'session id <id>.' on line 1, so line 1 must keep that text.
+wt_bad=""; for f in "$P"/templates/worker-*.md; do [[ "$(head -n1 "$f")" == 'You are the worker session'*'session id {{lead_session_id}}.'* ]] || wt_bad="${wt_bad} ${f##*/}"; done
+[ -z "$wt_bad" ] && grep -qF -e '-n "$name"' "$P/scripts/worker-spawn.sh" && ok "every worker template opens with 'You are the worker session' and names 'session id {{lead_session_id}}.' on line 1, and worker-spawn.sh passes -n \"\$name\"" || no "a worker template line 1 does not open with 'You are the worker session' or lacks 'session id {{lead_session_id}}.' (${wt_bad# }), or worker-spawn.sh no longer passes -n \"\$name\""
 if grep -qF 'lead-flow-guard' "$P/doctrine/orchestration.md" && grep -qF 'lead-flow-guard' "$ROOT/docs/hooks.md" && grep -qF 'worker-plan-<key>-t<n>' "$P/skills/wayfinder/SKILL.md" && grep -qF 'worker-plan-<key>-t<n>' "$P/skills/expedition/SKILL.md" && grep -qF 'worker-spawn.sh --check' "$P/skills/crawl/SKILL.md"; then ok "orchestration and docs/hooks.md name lead-flow-guard, wayfinder and expedition name worker-plan-<key>-t<n>, and crawl names worker-spawn.sh --check"; else no "lead-flow-guard missing from orchestration or docs/hooks.md, worker-plan-<key>-t<n> missing from wayfinder or expedition, or worker-spawn.sh --check missing from crawl"; fi
 cj_bad="$(grep -rlF --include='*.sh' --include='*.js' --include='*.py' --exclude-dir=tests --exclude-dir=__pycache__ '.claude.json' "$P" | sed "s#^$P/##" | grep -v -x 'scripts/worker-spawn.sh')"
 [ -z "$cj_bad" ] && ! grep -qF -e '--trust' "$P/scripts/worker-spawn.sh" && ok "only worker-spawn.sh and test files name .claude.json, and worker-spawn.sh holds no --trust" || no ".claude.json named outside worker-spawn.sh and tests (${cj_bad//$'\n'/ }) or worker-spawn.sh holds --trust"
@@ -186,7 +213,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          skills/ship-flow/SKILL.md \
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
          scripts/ship-opening.py scripts/lib/observe.py \
-         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh hooks/lib/merge-grant.sh \
+         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/worker-records.py scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh hooks/message-sent.sh hooks/lib/merge-grant.sh \
          templates/worker-plan.md templates/worker-execute.md templates/worker-ship.md templates/worker-investigate.md templates/worker-build.md; do
   [ -f "$P/$f" ] && ok "present: $f" || no "MISSING: $f"
 done
@@ -403,9 +430,9 @@ sr_sec="$(sed -n '/^## 11\. Seat run$/,$p' "$P/skills/execute-flow/SKILL.md")"
 if [[ "$sr_sec" == *'seat-queue.sh wait'* ]] && [[ "$sr_sec" == *'seat-queue.sh leave'* ]] && [[ "$sr_sec" == *'seat-run-<planName>.return'* ]] && [[ "$sr_sec" == *'seated entry'* ]] && [[ "$sr_sec" == *'unqueued:'* ]] && [[ "$sr_sec" != *'TODO(seat-run): wait'* ]]; then ok "the seat run waits in the seat queue, names unqueued holders, holds a seated entry, and returns to the worktree it left"; else no "seat run queue wait, unqueued naming, seated entry, leave, or worktree return missing from execute-flow section 11"; fi
 if [[ "$sr_sec" == *'<lead flag>'* ]] && [[ "$sr_sec" == *'counts the lead as no holder'* ]] && [[ "$sr_sec" != *'`LEAD`'* ]] && grep -qF 'holds no seat' "$P/doctrine/orchestration.md" && grep -qF 'starts a seat worker in the main checkout' "$P/doctrine/orchestration.md" && grep -qF 'starts a seat worker in the main checkout' "$P/skills/plan-guide/SKILL.md" && ! grep -qF 'stops at once with `LEAD`' "$P/skills/plan-guide/SKILL.md"; then ok "the seat run counts its own lead as no holder through <lead flag>, names no LEAD stop, and the lead starts a seat worker in the main checkout"; else no "the own-lead seat rule is missing from execute-flow section 11, orchestration.md or plan-guide, or a LEAD stop is left"; fi
 or_miss=""
-for t in 'worker-remove.sh' 'claude stop' 'claude rm' 'owns-worktree:no' '--discard-unpushed' 'never removes a worker session that owns a worktree before the cleanup' 'accepted only once the user approves the plan or drops it' '--hold' 'NOSTART' 'second exit 3 in a row' "the user's permission, given in advance" 'templates/worker-<type>.md'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" || or_miss="${or_miss} '${t}'"; done
+for t in 'worker-remove.sh' 'claude stop' 'claude rm' 'worker-records.py status' '--discard-unpushed' 'accepted only once the user approves the plan or drops it' '--hold' 'NOSTART' 'second exit 3 in a row' "the user's permission, given in advance" 'templates/worker-<type>.md'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" || or_miss="${or_miss} '${t}'"; done
 for t in 'MAX_WORKING' 'Stop <name> now?'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" && or_miss="${or_miss} still holds '${t}'"; done
-[ -z "$or_miss" ] && ok "orchestration removes accepted worker sessions through worker-remove.sh, which runs claude stop and claude rm, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
+[ -z "$or_miss" ] && ok "orchestration removes accepted worker sessions through worker-remove.sh, which runs claude stop and claude rm, names the worker-records.py status call, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
 tp_terms=('{{worker_name}}' '{{lead_name}}' '{{lead_session_id}}' '{{plan_note}}' '{{task}}' '{{run_options}}' '{{ceiling}}' "is the user's permission, given in advance through the run options" 'make no other commit, push or pull request when you finish' 'AskUserQuestion' 'Stop point:' 'worker-remove.sh' 'Job: your sole purpose is')
 tp_count=0
 for tp_file in "$P"/templates/worker-*.md; do
@@ -432,15 +459,14 @@ lo_miss=""
 [ "$lo_adr" = 1 ] || lo_miss="${lo_miss} decision records named *-lead-owns-plan-worktrees.md: ${lo_adr}, wanted 1"
 for a in 0015 0009; do grep -qF 'lead-owns-plan-worktrees.md' "$ROOT"/docs/decisions/"$a"-*.md 2>/dev/null || lo_miss="${lo_miss} ${a}:'lead-owns-plan-worktrees.md'"; done
 [ -z "$lo_miss" ] && ok "one lead owns plan worktrees decision record exists and 0015 and 0009 point at it" || no "lead owns plan worktrees decision record:${lo_miss}"
-cs_sec="$(sed -n '/^### Closing step$/,/^### Finalize$/p' "$P/skills/plan-guide/SKILL.md")"
-if [[ "$pa_sec" == *'git worktree add'* ]] && [[ "$pa_sec" == *'only while it sits in the main checkout'* ]] && [[ "$pa_sec" != *"--worktree '<planName>'"* ]] && [[ "$cs_sec" == *'never removes a worker that owns a worktree before the cleanup'* ]] && [[ "$cs_sec" == *'owns-worktree:no'* ]] && grep -qF 'owns-worktree:no' "$P/scripts/worker-spawn.sh"; then ok "plan-guide's lead makes the plan worktree with git worktree add, only while it sits in the main checkout, removes a worker only after the cleanup, and reads the owns-worktree:no field that worker-spawn.sh records"; else no "plan-guide After approval or Closing step lost the lead-made worktree or the remove-after-cleanup rule, or worker-spawn.sh lost owns-worktree:no"; fi
+if [[ "$pa_sec" == *'git worktree add'* ]] && [[ "$pa_sec" == *'only while it sits in the main checkout'* ]] && [[ "$pa_sec" != *"--worktree '<planName>'"* ]]; then ok "plan-guide's lead makes the plan worktree with git worktree add, only while it sits in the main checkout"; else no "plan-guide After approval lost the lead-made worktree"; fi
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\./p' "$P/skills/ship-flow/SKILL.md")"
 if [[ "$sf1" == *'<planName>: run the closing cleanup'* ]] && [[ "$sf1" == *'or the closing cleanup'* ]] && grep -qF 'read rule 5 first and no other rule' "$P/skills/ship-flow/SKILL.md" && grep -qF '<planName>: run the closing cleanup' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow section 1 accepts the closing cleanup ask on a completed note and section 3 reads only rule 5 for it"; else no "closing cleanup ask missing from ship-flow section 1 or section 3, or from plan-guide"; fi
 if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKILL.md" && grep -qF 'Closing step owed:' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow and plan-guide carry the same Closing step owed: literal"; else no "Closing step owed: literal missing from ship-flow or plan-guide"; fi
 ph_ef="$(grep -F 'That entry skips every spawn placeholder entry' "$P/skills/execute-flow/SKILL.md" | head -1)"
 ph_so="$P/scripts/ship-opening.py"
 if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh" | grep -qF ': in progress\"'; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
-if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue and worker script rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue or worker script allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
+if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script and worker-records.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script or worker-records.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
 su_miss=""
@@ -531,7 +557,7 @@ dr_sec="$(sed -n '/^## Straight to execute$/,/^## Runtime-Evidence Debugging$/p'
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/ship-flow/SKILL.md")"
 sf_fm="$(sed -n '2,/^---$/p' "$P/skills/ship-flow/SKILL.md")"
 dr_miss=""
-for t in 'Step done: <step>: <evidence>' 'Step skipped: <step>:' 'Step later: <step>:' 'Done:' 'Owed:' 'CAPTURE_PROMPT' 'skills/red-team/SKILL.md' 'Remember: skipped' 'route: execute' 'a note that reads `direct-drive` or `direct-chain` opens as `route: execute`' 'direct-route finished:' 'so a reply that leaves a step for later starts no ship flow' 'The ship flow runs only when every step is done, is deferred to the seat, or carries a `Step skipped:` line' 'A `Step later:` step counts as owed here' 'in plain text and never through AskUserQuestion' 'A non-empty `dead` fails the step' 'no `Changed path:` line names' 'keep that record unchanged' 'whether to build on it or on a fresh branch' 'A build worker goes on from the first owed step' 'worker-watch.sh list'
+for t in 'Step done: <step>: <evidence>' 'Step skipped: <step>:' 'Step later: <step>:' 'Done:' 'Owed:' 'CAPTURE_PROMPT' 'skills/red-team/SKILL.md' 'Remember: skipped' 'route: execute' 'a note that reads `direct-drive` or `direct-chain` opens as `route: execute`' 'direct-route finished:' 'so a reply that leaves a step for later starts no ship flow' 'The ship flow runs only when every step is done, is deferred to the seat, or carries a `Step skipped:` line' 'A `Step later:` step counts as owed here' 'in plain text and never through AskUserQuestion' 'A non-empty `dead` fails the step' 'no `Changed path:` line names' 'keep that record unchanged' 'whether to build on it or on a fresh branch' 'A build worker goes on from the first owed step' 'Worker status bullet'
 do
   [[ "$dr_sec" == *"$t"* ]] || dr_miss="${dr_miss} execution-guide:'${t}'"
 done
@@ -665,23 +691,28 @@ if [ -n "$mv_keys" ] && [[ " $mv_keys " != *" version "* ]]; then ok "marketplac
 if [ -n "$pv" ] && grep -qF "id=\"v$pv\"" "$ROOT/site/release-notes.html"; then ok "site/release-notes.html holds an entry for plugin.json version $pv"; else no "site/release-notes.html holds no entry with id=\"v$pv\" for the plugin.json version"; fi
 
 echo "== Hook behavior (fixture suite is authoritative) =="
-hout="$(cd "$P/hooks/tests" && bash run-all.sh 2>&1)"; hrc=$?
-if [ "$hrc" -eq 2 ]; then
-  fmsg="$(printf '%s' "$hout" | grep '^FATAL:' | tail -1)"
-  no "hook fixture suite (${fmsg:-suite exited 2 with no FATAL message})"
-else
-  # exit code is part of the pass condition and the RESULT line is picked by prefix,
-  # not by trailing position: a merged stderr line must not masquerade as the verdict.
-  out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
-  if [ "$hrc" -eq 0 ] && suite_pass "$out" 389; then
-    ok "hook fixture suite"
+# hook_run: sys|path, name -> runs the hook fixture suite through bash_run and reports it.
+hook_run() {
+  local hout hrc fmsg out
+  hout="$(cd "$P/hooks/tests" && bash_run "$1" run-all.sh 2>&1)"; hrc=$?
+  if [ "$hrc" -eq 2 ]; then
+    fmsg="$(printf '%s' "$hout" | grep '^FATAL:' | tail -1)"
+    no "$2 (${fmsg:-suite exited 2 with no FATAL message})"
   else
-    no "hook fixture suite (exit $hrc, got: ${out:0:60})"
-    # The runner names each failed case on a Failed: line. Print them, because a CI log that
-    # shows only the totals cannot say which case failed.
-    printf '%s\n' "$hout" | grep -E '^(Failed: |  FAIL  )' | sed 's/^/    /'
+    # exit code is part of the pass condition and the RESULT line is picked by prefix,
+    # not by trailing position: a merged stderr line must not masquerade as the verdict.
+    out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
+    if [ "$hrc" -eq 0 ] && suite_pass "$out" 591; then
+      ok "$2"
+    else
+      no "$2 (exit $hrc, got: ${out:0:60})"
+      # The runner names each failed case on a Failed: line. Print them, because a CI log that
+      # shows only the totals cannot say which case failed.
+      printf '%s\n' "$hout" | grep -E '^(Failed: |  FAIL  )' | sed 's/^/    /'
+    fi
   fi
-fi
+}
+both_bash "hook fixture suite" hook_run
 # spot-confirm session-start's two injections directly (no fixture asserts the pair)
 ss="$(echo '{}' | bash "$P/hooks/session-start.sh" 2>/dev/null)"
 want "session-start injects a write-time rule" "$ss" "Verify behavior, not implementation"
@@ -805,8 +836,7 @@ out="$(bash "$P/scripts/tests/seat-queue/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "seat-queue behavior suite" "$out" 58
 
 echo "== worker sessions =="
-out="$(bash "$P/scripts/tests/worker-spawn/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-spawn behavior suite" "$out" 189
+both_bash "worker-spawn behavior suite" suite_run "$P/scripts/tests/worker-spawn/run-tests.sh" 227
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -859,7 +889,6 @@ done <<'EOF'
 plugins/toolkit/doctrine/orchestration.md|the recorded `Seat: worktree` path, or the projects root on a several-repos note
 plugins/toolkit/doctrine/orchestration.md|where `<wt>` is the note's last `Seat: worktree` path, or the projects root on a several-repos note
 plugins/toolkit/doctrine/orchestration.md|started with `--cwd` in the plan's worktree, or in the projects root on a several-repos note
-plugins/toolkit/doctrine/orchestration.md|of the same type with `--cwd` in the plan's worktree, or in the projects root on a several-repos note
 plugins/toolkit/doctrine/orchestration.md|so the seat worker starts with `--cwd '<projects root>'` in place of `--cwd '<main>'`
 plugins/toolkit/skills/plan-guide/SKILL.md|in the plan's worktree that this session makes, or on a several-repos note in the projects root,
 plugins/toolkit/skills/plan-guide/SKILL.md|starts a seat worker in the projects root, as orchestration Seat defines
@@ -881,10 +910,9 @@ if ! lead_scoped $'Reply `run it here` to build it.\nA session that is not a lea
 if ! lead_scoped "The session may run it here $(printf 'then more words %.0s' {1..20}) while a session that is not a lead stays put." 'run it here'; then ok "lead_scoped fails a long sentence whose marker sits far from the phrase"; else no "lead_scoped passes a long sentence whose marker sits far from the phrase"; fi
 if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run it here'; then ok "lead_scoped passes a text whose only bare use sits on a line indented four spaces"; else no "lead_scoped fails a text whose only bare use sits on a line indented four spaces"; fi
 if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
-out="$(bash "$P/scripts/tests/worker-watch/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-watch behavior suite" "$out" 74
-out="$(bash "$P/scripts/tests/worker-remove/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "worker-remove behavior suite" "$out" 50
+both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch/run-tests.sh" 118
+both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
+both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
@@ -932,11 +960,12 @@ suite_ok "post-mr-comments token-guard suite" "$out" 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-out="$(bash "$P/scripts/tests/state/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "state behavior suite" "$out" 193
+both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 292
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
-[ -n "$ws_types" ] && [ "$ws_types" = "$st_types" ] && ok "state.py's worker name type takes the worker types worker-spawn.sh takes" || no "state.py WORKER_RE types [$st_types] differ from worker-spawn.sh --type [$ws_types]"
+ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
+et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\},$/\1/p' "$P/scripts/state.py" | tr -d '" ' | tr ',' '|')"
+[ -n "$ws_types" ] && [ "$ws_types" = "$st_types" ] && [ "$ws_types" = "$ss_types" ] && [ "$ws_types" = "$et_types" ] && ok "state.py's worker types in WORKER_RE, WORKER_SESSION_RE and the worker-entry type values take the worker types worker-spawn.sh takes" || no "state.py WORKER_RE types [$st_types], WORKER_SESSION_RE types [$ss_types] or worker-entry type values [$et_types] differ from worker-spawn.sh --type [$ws_types]"
 
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
@@ -1237,17 +1266,35 @@ echo "== merge permission is never read as a grant =="
 # Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.
 mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
 [ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/lib/merge-grant.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
-# TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them. hooks/lib/session-scratchpad.sh is not under it for the same reason.
+# TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them.
 mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/merge-guard.sh")"; mg_rc=$?
 [ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/merge-guard.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
-# Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind.
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/lib/session-scratchpad.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
+# Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind, a worker kind or worker-records.py.
+WORKER_KINDS='worker-entry|lead-succession|message-sent|message-receipt|worker-watch-state|lead-watch-state'
 mg_libs=(); while IFS= read -r l; do mg_libs+=("$P/hooks/$l"); done < <(grep -oE 'lib/[a-z-]+[.]sh' "$P/hooks/merge-guard.sh" | sort -u)
 if [ "${#mg_libs[@]}" -eq 0 ]; then
   no "the kind-name ban found no lib that hooks/merge-guard.sh sources"
 else
-  mg_hits="$(grep -nF 'merge-permission-recorded' "$P/hooks/merge-guard.sh" "${mg_libs[@]}")"; mg_rc=$?
-  [ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh and the ${#mg_libs[@]} libs it sources never name merge-permission-recorded" || no "hooks/merge-guard.sh or a lib it sources names merge-permission-recorded, or grep could not read them (exit $mg_rc): $mg_hits"
+  mg_hits="$(grep -nE "merge-permission-recorded|$WORKER_KINDS|worker-records[.]py" "$P/hooks/merge-guard.sh" "${mg_libs[@]}")"; mg_rc=$?
+  [ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh and the ${#mg_libs[@]} libs it sources never name merge-permission-recorded, a worker kind or worker-records.py" || no "hooks/merge-guard.sh or a lib it sources names merge-permission-recorded, a worker kind or worker-records.py, or grep could not read them (exit $mg_rc): $mg_hits"
 fi
+# Permanent: only state.py and worker-records.py among the shipped scripts and hooks name a worker kind, so nothing else can read one as a grant.
+wk_hits="$(grep -rlE --include='*.sh' --include='*.py' --include='*.js' --exclude-dir=tests --exclude-dir=__pycache__ "$WORKER_KINDS" "$P")"; wk_rc=$?
+wk_hits="$(printf '%s\n' "$wk_hits" | sed "s|^$ROOT/||" | sort | tr '\n' ' ')"
+if [ "$wk_rc" -eq 0 ] && [ "$wk_hits" = "plugins/toolkit/scripts/state.py plugins/toolkit/scripts/worker-records.py " ]; then
+  ok "only scripts/state.py and scripts/worker-records.py name a worker kind among the shipped scripts and hooks"
+else
+  no "shipped scripts and hooks that name a worker kind, wanted only state.py and worker-records.py (grep exit $wk_rc): $wk_hits"
+fi
+# Permanent: the scripts a lead calls stay outside its git limit. Only worker-spawn.sh runs git, for rev-parse and config --get.
+gf_hits="$(grep -nwE 'git' "$P/scripts/worker-records.py" "$P/scripts/worker-watch.sh" "$P/scripts/worker-remove.sh" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | sed "s|^$P/||" | tr '\n' ' ')"
+[ -z "$gf_hits" ] && ok "worker-records.py, worker-watch.sh and worker-remove.sh hold no git invocation" || no "a git invocation in worker-records.py, worker-watch.sh or worker-remove.sh: $gf_hits"
+GIT_CALL='(^|[^[:alnum:]_"./-])git( +(-C +("[^"]*"|[^ ]+)|--git-dir=("[^"]*"|[^ ]+)))* +[a-z-]+( +--[a-z-]+)?'
+gf_subs="$(grep -vE '^[[:space:]]*#' "$P/scripts/worker-spawn.sh" | sed -E 's/[[:space:]]+#[[:space:]].*$//' | grep -oE "$GIT_CALL" | sed -E 's/^.*git( +(-C +("[^"]*"|[^ ]+)|--git-dir=("[^"]*"|[^ ]+)))* +//' | sort -u)"
+gf_bad="$(printf '%s\n' "$gf_subs" | grep -vE '^(rev-parse( .*)?|config --get)$' | tr '\n' ' ')"
+[ -n "$gf_subs" ] && [ -z "${gf_bad// /}" ] && ok "worker-spawn.sh runs git only for rev-parse and config --get" || no "worker-spawn.sh runs a git call other than rev-parse and config --get, or none was found: ${gf_bad:-no git call found}"
 # Permanent: the state file's test seams stay out of every shipped file but state.py and the tests.
 seam="$(grep -rlE --exclude-dir=__pycache__ 'TOOLKIT_STATE_TEST_KINDS|TOOLKIT_STATE_TEST_STAMP' "$P")"; seam_rc=$?
 seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(state[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"

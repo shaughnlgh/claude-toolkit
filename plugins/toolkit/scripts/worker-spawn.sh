@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Fills a worker type's template, records a placeholder entry in the plan note's sessions list, starts the worker session with claude --bg and records it in the lead's scratchpad. Exit codes in docs/scripts.md.
+# Fills a worker type's template, records a placeholder entry in the plan note's sessions list, starts the worker session with claude --bg and records its worker entry in the state file, or wakes a recorded worker with --wake. Exit codes in docs/scripts.md.
 set -uo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 fail() { printf 'error: %s\n' "$1" >&2; exit 3; }
 finish() { printf '%s\n' "$2"; exit "$1"; }
 WRITES_REPO_TYPES="build execute ship"  # worker types that write repo files, which verify.sh reads from this line
-USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main] [--merge]"$'\n'"       worker-spawn.sh --check --cwd <dir>"
+USAGE="usage: worker-spawn.sh --scratchpad <dir> --type <investigate|plan|execute|ship|build> --key <key> --plan <planName|-> --note <plan note path|-> --lead-name <name> --model <model> --effort <level> --task-file <path> [--cwd <dir>] [--seat] [--main] [--merge]"$'\n'"       worker-spawn.sh --wake <worker full session id> --scratchpad <dir> --task-file <path>"$'\n'"       worker-spawn.sh --check --cwd <dir>"
 
 claude_config() { printf '%s/.claude.json\n' "${CLAUDE_CONFIG_DIR:-$HOME}"; }
 # claude --bg reads hasTrustDialogAccepted from the main checkout's own entry, never a parent's. A submodule names its checkout in core.worktree, a repo whose git dir is not <checkout>/.git has it at the top of the work tree the caller is in, and any other repo keeps its git dir at <checkout>/.git. Returns 1 and prints nothing for a path that is not a directory.
@@ -38,6 +38,75 @@ if [ "${1:-}" = --check ]; then
   trusted "$root" && finish 0 "READY $root" || finish 16 "UNTRUSTED $root"
 fi
 
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+ROOT=$(cd "$HERE/.." && pwd -P)
+. "$ROOT/hooks/lib/merge-grant.sh" 2>/dev/null || die "hooks/lib/merge-grant.sh not found"
+# Sets self to the lead's full session id, which is the scratchpad's parent folder and which every worker entry carries.
+lead_of() {
+  [ -d "$1" ] && [ "$(basename "$1")" = scratchpad ] || die "bad --scratchpad: $1. $USAGE"
+  self=$(basename "$(dirname "$1")")
+  [[ $self =~ $UUID_RE ]] || die "bad --scratchpad: its parent folder is not the lead's full session id"
+}
+task_ok() { [ -f "$1" ] && [ -s "$1" ] && [ "$(wc -c < "$1")" -le 4000 ] && ! grep -qF '{{' "$1" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"; }
+# The start line reads "backgrounded · <id> · <name>".
+start_id() { tr -s ' \t' '\n\n' <<<"$1" | grep -m1 -xE '[0-9a-f]{8}'; }
+# Records the worker entry. The worker already runs, so a record that fails is a notice on stderr and never a failed spawn.
+record_worker() {
+  local why rc
+  if command -v python3 >/dev/null 2>&1; then
+    why=$(python3 -I "$HERE/worker-records.py" record --lead "$self" --short "$id" --name "$name" --type "$type" --plan "$plan" --cwd "$cwd" --busy-ms 2000 "$@" 2>&1); rc=$?
+  else
+    why="python3 not found, so worker records are unavailable on this machine"; rc=127
+  fi
+  # The notice goes to stderr before the last two lines, because merge-grant.sh reads them as the tool result's last two lines.
+  case $rc in
+    0) ;;
+    18 | 127) printf 'pending: %s %s: %s\n' "$id" "$name" "${why%%$'\n'*}" >&2 ;;
+    *) printf 'pending: %s %s: %s, the worker watch records it on a later round\n' "$id" "$name" "${why%%$'\n'*}" >&2 ;;
+  esac
+}
+
+wake=0
+for a in "$@"; do [ "$a" != --wake ] || wake=1; done
+if [ "$wake" -eq 1 ]; then
+  wid="" scratchpad="" task_file=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --wake | --scratchpad | --task-file) [ $# -ge 2 ] || die "$1 needs a value" ;;
+      *) die "--wake takes only --scratchpad and --task-file, not $1" ;;
+    esac
+    case $1 in --wake) wid=$2 ;; --scratchpad) scratchpad=$2 ;; *) task_file=$2 ;; esac
+    shift 2
+  done
+  [[ $wid =~ $UUID_RE ]] || die "bad --wake: $wid is not a worker's full session id"
+  lead_of "$scratchpad"
+  # --wake runs only in the session of the lead that --scratchpad names, so it needs that session's own id in CLAUDE_CODE_SESSION_ID.
+  [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && [ "$CLAUDE_CODE_SESSION_ID" = "$self" ] || finish 17 NOTLEAD
+  task_ok "$task_file"
+  command -v jq >/dev/null 2>&1 || die "jq not found"
+  command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records are unavailable on this machine"
+  res=$(python3 -I "$HERE/worker-records.py" resolve --lead "$self" --id "$wid" --format json 2>/dev/null)
+  outcome=$(jq -r '.outcome // empty' <<<"$res" 2>/dev/null)
+  case $outcome in
+    RESOLVED) ;;
+    UNKNOWN) finish 17 "UNKNOWN ${wid:0:8}" ;;
+    NOT_OWNED) detail=$(jq -r '.detail' <<<"$res"); finish 17 "NOTOWNED ${detail##* }" ;;
+    *) fail "worker-records.py resolve gave ${outcome:-no outcome}: $(jq -r '.detail // empty' <<<"$res" 2>/dev/null)" ;;
+  esac
+  name=$(jq -r '.records[0].name' <<<"$res") type=$(jq -r '.records[0].type' <<<"$res")
+  plan=$(jq -r '.records[0].plan' <<<"$res") cwd=$(jq -r '.records[0].cwd' <<<"$res")
+  [ -d "$cwd" ] || fail "the worker's directory is gone, start a fresh worker"
+  lead_capable || finish 12 NOBG
+  # Taken before the resume, so the sent time is never later than the resumed prompt record.
+  sent_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  out=$(cd "$cwd" && claude --bg --resume "$wid" "$(cat "$task_file")" 2>&1) || { if grep -q 'Workspace not trusted' <<<"$out"; then root=$(main_root "$cwd") || root=$cwd; finish 16 "UNTRUSTED $root"; fi; fail "claude --bg --resume exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"; }
+  id=$(start_id "$out")
+  [ -n "$id" ] || { printf 'error: claude --bg printed no 8-hex id\n' >&2; finish 14 "UNRECORDED $name"; }
+  record_worker --woken-from "$wid" --sent-at "$sent_at"
+  [ "$id" = "${wid:0:8}" ] && finish 0 "WOKEN $id $name"
+  finish 0 "COPIED $id $name"
+fi
+
 scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0 main_ok=0 merge=0
 while [ $# -gt 0 ]; do
   [ "$1" != --seat ] || { seat=1; shift; continue; }
@@ -61,9 +130,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 
-[ -d "$scratchpad" ] && [ "$(basename "$scratchpad")" = scratchpad ] || die "bad --scratchpad: $scratchpad. $USAGE"
-self=$(basename "$(dirname "$scratchpad")")
-[[ $self =~ ^[A-Za-z0-9-]{1,64}$ ]] || die "bad --scratchpad: its parent is no session id"
+lead_of "$scratchpad"
 case $type in chain) type=build ;; esac  # old records and older leads name the build worker chain
 case $type in investigate | plan | execute | ship | build) ;; *) die "bad --type: $type. $USAGE" ;; esac
 [ "$seat" -eq 0 ] || [ "$type" = execute ] || die "--seat is for --type execute only"
@@ -71,7 +138,7 @@ case $type in investigate | plan | execute | ship | build) ;; *) die "bad --type
 [ "$merge" -eq 0 ] || { [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; } || die "--merge is for --type ship only and takes no --main, because only a ship worker merges and the closing cleanup worker never merges"
 [[ $key =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "bad --key: $key"
 [ "$plan" = - ] || [[ $plan =~ ^[a-z0-9][a-z0-9-]{0,99}$ ]] || die "bad --plan: $plan"
-case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # the lead finds a plan's worker by the plan field of its workers line
+case $type:$plan in execute:- | ship:- | build:-) die "--type $type takes a plan name in --plan" ;; esac  # the lead finds a plan's worker by the plan field of its worker entry
 if [ "$type" = investigate ]; then
   [ "$note" = - ] || die "an investigate worker takes --note -"
 else
@@ -87,21 +154,17 @@ MODEL_RE='^[A-Za-z][A-Za-z0-9.:_-]{0,79}(\[1m\])?$'  # the model_ok rule of reso
 [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] || die "bad --effort: $effort"
 cwd=$(cd "$cwd" 2>/dev/null && pwd -P) || die "bad --cwd: not a directory"
 [[ $cwd != *[[:cntrl:]]* ]] || die "bad --cwd: its real path holds a control character"
-[ -f "$task_file" ] && [ -s "$task_file" ] && [ "$(wc -c < "$task_file")" -le 4000 ] && ! grep -qF '{{' "$task_file" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"
+task_ok "$task_file"
 command -v jq >/dev/null 2>&1 || die "jq not found"
 command -v git >/dev/null 2>&1 || die "git not found"
 
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-ROOT=$(cd "$HERE/.." && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || die "scripts/lib/agents-list.sh not found"
 . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
 . "$ROOT/hooks/lib/vault-config.sh" 2>/dev/null || die "hooks/lib/vault-config.sh not found"
-. "$ROOT/hooks/lib/merge-grant.sh" 2>/dev/null || die "hooks/lib/merge-grant.sh not found"
-[ "$merge" -eq 0 ] || [[ $self =~ $UUID_RE ]] || die "--merge needs a --scratchpad whose parent folder is the lead's session id as a lowercase uuid, because merge-guard.sh finds the lead's transcript by that id"
 # The carry's own line names folders, which never reach this script's output, because merge-guard.sh reads that output.
 case $(lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl") in
   '') ;;
-  'Scratchpad moved:'*) printf 'Scratchpad moved: this session id changed, so the toolkit copied the records of an earlier session of this lead into --scratchpad.\n' >&2 ;;
+  'Scratchpad moved:'*) printf 'Scratchpad moved: this session id changed, so the toolkit copied the flow run options of an earlier session of this lead into --scratchpad.\n' >&2 ;;
   *) printf 'Scratchpad carry failed: a record of an earlier session of this lead could not be copied into --scratchpad.\n' >&2 ;;
 esac
 shopt -u patsub_replacement 2>/dev/null   # bash 5.2 reads & in a ${x//p/r} replacement as the match
@@ -244,11 +307,8 @@ cache=$(cd "$HOME/.claude/plugins/cache" 2>/dev/null && pwd -P)
 # A lead that loaded this plugin by path gets a worker on the same copy.
 [ -n "$cache" ] && [[ $ROOT/ == "$cache"/* ]] || args+=(--plugin-dir "$ROOT")
 out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || { drop_placeholder; if grep -q 'Workspace not trusted' <<<"$out"; then root=$(main_root "$cwd") || root=$cwd; finish 16 "UNTRUSTED $root"; fi; fail "claude --bg exited non-zero: $(grep -v '^Starting background service' <<<"$out" | head -1)"; }
-# The start line reads "backgrounded · <id> · <name>".
-id=$(tr -s ' \t' '\n\n' <<<"$out" | grep -m1 -xE '[0-9a-f]{8}')
+id=$(start_id "$out")
 # claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
-unrecorded() { printf 'error: %s\n' "$1" >&2; finish 14 "UNRECORDED $name"; }
-[ -n "$id" ] || { drop_placeholder; unrecorded "claude --bg printed no 8-hex id"; }
-record() { printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$name" "$type" "$plan" "$(date +%s)" owns-worktree:no >> "$scratchpad/$WORKERS_FILE"; }
-workers_locked "$scratchpad" record || unrecorded "cannot write $scratchpad/$WORKERS_FILE"
+[ -n "$id" ] || { drop_placeholder; printf 'error: claude --bg printed no 8-hex id\n' >&2; finish 14 "UNRECORDED $name"; }
+record_worker
 finish 0 "CWD $cwd"$'\n'"STARTED $id $name"  # hooks/lib/merge-grant.sh reads both lines only as the last two

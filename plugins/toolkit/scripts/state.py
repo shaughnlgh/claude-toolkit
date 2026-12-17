@@ -38,6 +38,9 @@ RECORD_FIELDS = ("id", "at", "plan", "repo", "run", "kind", "kind_version", "key
 TOKEN_RE = re.compile(r"[A-Za-z0-9._:-]+\Z")
 SHA40_RE = re.compile(r"[0-9a-fA-F]{40}\Z")
 WORKER_RE = re.compile(r"worker-(investigate|plan|execute|ship|build)-[a-z0-9][a-z0-9-]{0,62}\Z")
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+# Takes a numbered name such as <base>-2 on a 63-character base, which WORKER_RE refuses.
+WORKER_SESSION_RE = re.compile(r"worker-(investigate|plan|execute|ship|build)-[a-z0-9][a-z0-9-]{0,62}(-[2-9])?\Z")
 TIMED_FIELDS = {"run_id": {"type": "token"}, "started_at": {"type": "timestamp"}, "ended_at": {"type": "timestamp"}}
 
 OUTCOMES = {
@@ -124,11 +127,16 @@ FLOW_OUTCOMES = (
     ("ship-flow finished:", "ship-finished"),
 )
 POST_MERGE_STATES = ("green", "red", "pending", "unread", "none", "skipped")
+WORKER_EVENTS = ("spawned", "woken", "adopted", "removed", "superseded")
 
 
 def flow_outcome_code(summary: str) -> str | None:
     hits = [(len(p), c) for p, c in FLOW_OUTCOMES if summary.startswith(p)]
     return max(hits)[1] if hits else None
+
+
+U = {"type": "uuid"}
+T = {"type": "timestamp", "optional": True}
 
 
 # The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, forms. A recorded permission is never a grant.
@@ -152,6 +160,33 @@ KINDS: dict = {
     "ship-post-merge-state": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["sha", "name"], "timed": False, "version": 1,
                               "forms": {1: {"sha": {"type": "commit sha"}, "name": {"type": "text"},
                                             "state": {"type": "one of", "values": list(POST_MERGE_STATES)}}}},
+    # Worker kinds: no guard, grant or permission check reads them, writers is a label the caller declares, and worker-entry's person
+    # writer is for the user's own adopt, which worker-records.py holds to event adopted.
+    "worker-entry": {"writers": ["script", "person"], "plan": "empty", "repo": "empty", "key": ["worker_session"], "timed": False, "version": 1,
+                     "session": "uuid", "forms": {1: {"worker_session": U, "name": {"type": "worker session name"},
+                                                      "type": {"type": "one of", "values": ["investigate", "plan", "execute", "ship", "build"]},
+                                                      "plan": {"type": "plan name or -"}, "lead_session": U, "spawned_by": U,
+                                                      "event": {"type": "one of", "values": list(WORKER_EVENTS)}, "cwd": {"type": "text"},
+                                                      "from_session": {"type": "uuid", "optional": True}}}},
+    "lead-succession": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["session"], "timed": False, "version": 1,
+                        "session": "uuid", "forms": {1: {"session": U, "previous": U}}},
+    "message-sent": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["worker_session", "message_id"], "timed": False,
+                     "version": 1, "session": "uuid",
+                     "forms": {1: {"worker_session": U, "message_id": U, "lead_session": U, "sent_at": {"type": "timestamp"},
+                                   "result": {"type": "one of", "values": ["sent", "failed"]},
+                                   "via": {"type": "one of", "values": ["send", "resume", "observed"]}}}},
+    "message-receipt": {"writers": ["script"], "plan": "empty", "repo": "empty", "key": ["worker_session", "message_id"], "timed": False,
+                        "version": 1, "session": "uuid",
+                        "forms": {1: {"worker_session": U, "message_id": U, "received_at": {"type": "timestamp"},
+                                      "shape": {"type": "one of", "values": ["user-origin", "queued-attachment", "resume-user"]}}}},
+    # A worker-watch-state fact is written only when one of its fields changes on a watch event, and it holds no transcript read position.
+    "worker-watch-state": {"writers": ["script"], "plan": "empty", "repo": "empty", "key": ["lead_session", "worker_session"], "timed": False,
+                           "version": 1, "session": "uuid",
+                           "forms": {1: {"lead_session": U, "worker_session": U, "sig": {"type": "text"}, "since": {"type": "timestamp"},
+                                         "pushed_at": T, "reset": {"type": "token", "optional": True}, "unread_through": T, "shape_at": T}}},
+    "lead-watch-state": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["lead_session"], "timed": False, "version": 1,
+                         "session": "uuid", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
+                                                          "self_reset": {"type": "token", "optional": True}, "succession_checked": T}}},
 }
 
 
@@ -213,10 +248,14 @@ def test_seams_on():
     return bool(os.environ.get("TOOLKIT_STATE_DIR"))
 
 
+def config_dir() -> Path:
+    return Path(os.path.abspath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")))
+
+
 def state_dir() -> Path:
     if os.environ.get("TOOLKIT_STATE_DIR"):
         return Path(os.path.abspath(os.path.expanduser(os.environ["TOOLKIT_STATE_DIR"])))
-    return Path(os.path.abspath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"))) / "toolkit"
+    return config_dir() / "toolkit"
 
 
 def state_path() -> Path:
@@ -419,6 +458,14 @@ def type_ok(kind_type, v, values=()):
         return isinstance(v, list) and len(v) > 0 and all(isinstance(s, str) and SHA40_RE.match(s) for s in v)
     if kind_type == "worker name":
         return isinstance(v, str) and bool(WORKER_RE.match(v))
+    if kind_type == "uuid":
+        return isinstance(v, str) and bool(UUID_RE.match(v))
+    if kind_type == "uuid list":
+        return isinstance(v, list) and len(v) > 0 and len(set(map(str, v))) == len(v) and all(type_ok("uuid", u) for u in v)
+    if kind_type == "plan name or -":
+        return isinstance(v, str) and (v == "-" or bool(slug_re().match(v)))
+    if kind_type == "worker session name":
+        return isinstance(v, str) and bool(WORKER_SESSION_RE.match(v))
     return False
 
 
@@ -479,6 +526,8 @@ def put(facts, writer, session, busy_ms):
         fact_session = fact.get("session", session) or ""
         if spec.get("session") == "required" and not fact_session:
             raise Refused("REFUSED_VALUE", "%s expects --session with the writing session id" % fact["kind"])
+        if spec.get("session") == "uuid" and not type_ok("uuid", fact_session):
+            raise Refused("REFUSED_VALUE", "%s expects --session with the writing session's full id" % fact["kind"])
         check_session(fact_session)
         rows.append((fact["plan"], repo, fact["value"]["run_id"] if spec.get("timed") else "", fact["kind"], spec["version"],
                      make_key(spec, fact["value"]), json.dumps(fact["value"], separators=(",", ":")), writer, fact_session, 0))
@@ -496,6 +545,8 @@ def withdraw(plan, kind, keys, repo, reason, writer, session, busy_ms):
         raise Refused("REFUSED_VALUE", "--reason must be one non-empty line")
     if spec.get("session") == "required" and not session:
         raise Refused("REFUSED_VALUE", "%s expects --session with the writing session id" % kind)
+    if spec.get("session") == "uuid" and not type_ok("uuid", session):
+        raise Refused("REFUSED_VALUE", "%s expects --session with the writing session's full id" % kind)
     check_session(session)
     if spec.get("timed") and not type_ok("token", keys[0]):
         raise Refused("REFUSED_VALUE", "%s takes a run id token as its first --key" % kind)

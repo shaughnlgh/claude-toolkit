@@ -1,0 +1,1 @@
+{"type":"user","uuid":"b0b0b0b0-0000-4000-8000-000000000004","timestamp":"2026-12-15T10:00:01.000Z","toolUseResult":{"display":"Message sent","message":"Message sent","msg_id":"e1e1e1e1-0000-4000-8000-000000000002","success":true},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Message sent"}]}}

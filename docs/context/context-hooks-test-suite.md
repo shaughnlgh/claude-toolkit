@@ -20,7 +20,9 @@ source_refs:
 
 - Every case prints one line in the form `  PASS  <suite-name> :: <label>` or `  FAIL  <suite-name> :: <label>`, and `run-all.sh` ends with `RESULT: <n> passed, <n> failed`.
 - `run-all.sh` supplies `ROOT` and the `PASS`, `FAIL` and `FAILED_NAMES` counters to every check file it sources. A sourced check file defines its own pass and fail helpers that print the same prefix with its own suite name and update those counters, as `_mg_report` in `merge-guard-check.sh` and `_prl_pass` in `plugin-root-line-check.sh` do. A helper that prints another form still counts, but a grep for `PASS .*:: <label>` misses its lines.
+- `run-all.sh` calls each sourced check file through `run_check <file name> <function> <heading>`, which skips the file when `--only` names another case. A check file called without `run_check` runs under every `--only` pattern.
 - The root line cases in `plugin-root-line-check.sh` label themselves `plugin root line: ...`, and a grep counts them by that label. A case there that checks something else, such as the missing-lib case, takes another label so the count holds.
+- When `--only` matches no case, `run-all.sh` counts one failure and appends to `FAILED_NAMES`, because bash 3.2 under `set -u` fails on the expansion of an empty array in the closing `Failed:` line.
 
 ## Merge guard cases
 
@@ -31,6 +33,10 @@ source_refs:
 
 - `plugin-root-line-check.sh` runs both hooks with a temporary HOME, a projects root that holds one git repo, and a `cp -R` copy of `plugins/toolkit` outside any plugin cache. It sets `GIT_CEILING_DIRECTORIES` to the temporary base, so git never treats the projects root as a repo. Its missing-lib case deletes the lib from that copy, so it runs last.
 - It reads the line prefix and the pointer clause from `hooks/lib/plugin-root-line.sh` and the installed-root `jq` expression from `commands/setup.md`, the same way `verify.sh` does, so none of them is hard-coded.
+
+## Registering a new hook
+
+- `verify.sh` requires `site/index.html` to name every `hooks/*.sh` file and its hooks tally to equal the number of those files, so a new hook adds both in the same change.
 
 ## Related docs
 

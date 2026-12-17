@@ -705,7 +705,9 @@ probe_agents() {
 # ---------- seat mode: the live seat-run cases and their probe (VERIFY.md has the cost and the proof) ----------
 
 SEAT_USAGE="usage: functional-test.sh seat <probe|start|poll|clean> [pass|fail|direct] (macOS only for now)"
-SEAT_SID="${CLAUDE_CODE_SESSION_ID:-ftest}"
+# A lowercase uuid, the scratchpad parent form worker-spawn.sh accepts.
+seat_new_sid() { python3 -I -c 'import uuid; print(uuid.uuid4())'; }
+SEAT_SID="${CLAUDE_CODE_SESSION_ID:-$(seat_new_sid)}"
 SEAT_PROBE_ROOT=""; SEAT_PROBE_ID=""
 # The case roots live under /private/tmp on macOS, where a path must stay canonical for the trust entry, and under TMPDIR or /tmp elsewhere.
 SEAT_TMP=/private/tmp; [ -d "$SEAT_TMP" ] || SEAT_TMP=${TMPDIR:-/tmp}
@@ -713,8 +715,8 @@ SEAT_PREFIX="${SEAT_TMP%/}/toolkit-ftest-s85-"
 
 seat_usage() { echo "$SEAT_USAGE" >&2; exit 2; }
 
-# seat_env <root>: the command prefix, one word per line. worker-spawn.sh and session-scratchpad.sh read CLAUDE_CONFIG_DIR before HOME, so it is unset.
-seat_env() { printf '%s\n' env -u CLAUDE_CONFIG_DIR "HOME=$1/home"; }
+# seat_env <root>: the command prefix, one word per line. worker-spawn.sh and session-scratchpad.sh read CLAUDE_CONFIG_DIR before HOME, and the worker scripts read TOOLKIT_STATE_DIR first, so both are unset and the state file sits under the temporary HOME.
+seat_env() { printf '%s\n' env -u CLAUDE_CONFIG_DIR -u TOOLKIT_STATE_DIR "HOME=$1/home"; }
 
 # seat_x <root> <command...>: runs the command under the temporary HOME.
 seat_x() {
@@ -947,7 +949,7 @@ seat_sig_defs() {
   done < "$SELF_ROOT/plugins/toolkit/scripts/worker-watch.sh"
 }
 
-seat_signal() { jq -r --arg id "$2" "$(seat_sig_defs)"$'\n''sig($id)' <<<"$1"; } # <rows json> <id>
+seat_signal() { jq -r --arg id "$2" "$(seat_sig_defs)"$'\n''sig($id)' <<<"$1"; } # <rows json> <session id>
 
 seat_verdict() { # <signal> <summary> <stall count>
   local sig="$1" sum="$2" n="$3" run=0
@@ -1213,7 +1215,8 @@ seat_poll() { # <case>
     fi
     sum=$(seat_last_summary "$note")
     if rows=$(seat_agents "$root"); then
-      sig=$(seat_signal "$rows" "$id"); n=$(seat_state_get "$root" stall)
+      [ -n "$sid" ] || sid=$(jq -r --arg id "$id" '.[] | objects | select(.id == $id) | .sessionId // empty' <<<"$rows")
+      sig=$(seat_signal "$rows" "$sid"); n=$(seat_state_get "$root" stall)
       verdict=$(seat_verdict "$sig" "$sum" "${n:-0}")
       case $verdict in
         done)
@@ -1394,7 +1397,7 @@ EOF
     ok "seat_trust_json holds the path's own trust entry, the onboarding state and no other path"
   else no "seat_trust_json output: $tj"; fi
   rows="$(seat_env /tmp/r | tr '\n' ' ')"
-  case "$rows" in "env -u CLAUDE_CONFIG_DIR HOME=/tmp/r/home ") ok "seat_env unsets CLAUDE_CONFIG_DIR and sets the temporary HOME";; *) no "seat_env output: $rows";; esac
+  case "$rows" in "env -u CLAUDE_CONFIG_DIR -u TOOLKIT_STATE_DIR HOME=/tmp/r/home ") ok "seat_env unsets CLAUDE_CONFIG_DIR and TOOLKIT_STATE_DIR and sets the temporary HOME";; *) no "seat_env output: $rows";; esac
   [ "$(seat_probe_precheck '[]')" = ok ] && [ "$(seat_probe_precheck '[{"id":"aaaaaaaa"}]')" = "real-home listed" ] && ok "seat_probe_precheck: ok for no rows, real-home listed for a row" || no "seat_probe_precheck"
   printf '%s\n' "$sw/h/.claude/toolkit-vault.json" > "$sw/out-ok"; printf '%s\n' /real/.claude/toolkit-vault.json > "$sw/out-real"
   okn=0
@@ -1431,8 +1434,14 @@ EOF
   rows="$(seat_spawn_cmd pass /tmp/r /tmp/tk /tmp/note.md)"
   okn=0; for k in --type execute --key s85-pass-seat --seat; do printf '%s\n' "$rows" | grep -qxF -- "$k" && okn=$((okn + 1)); done
   [ "$okn" -eq 5 ] && [ "$(printf '%s\n' "$rows" | head -n 1)" = /tmp/tk/plugins/toolkit/scripts/worker-spawn.sh ] && ok "seat_spawn_cmd names the worker-spawn script, the execute type, the seat key and --seat" || no "seat_spawn_cmd output: $rows"
-  rows='[{"id":"aaaaaaaa","state":"working","status":"running"},{"id":"bbbbbbbb","waitingFor":"permission prompt"}]'
-  [ "$(seat_signal "$rows" aaaaaaaa)" = busy ] && [ "$(seat_signal "$rows" bbbbbbbb)" = permission ] && [ "$(seat_signal "$rows" cccccccc)" = gone ] && ok "seat_signal: busy, permission and gone, by worker-watch.sh's own SIG text" || no "seat_signal"
+  k="$(printf '%s\n' "$rows" | grep -A1 -xF -- --scratchpad | tail -n 1)"
+  if python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+sys.exit(0 if all(m.UUID_RE.match(v) for v in sys.argv[2:]) else 1)' "$SELF_ROOT/plugins/toolkit/scripts/state.py" "$(basename "$(dirname "$k")")" "$(seat_new_sid)"; then
+    ok "the seat scratchpad parent and seat_new_sid each pass state.py's UUID_RE"
+  else no "the seat scratchpad parent of $k or seat_new_sid fails state.py's UUID_RE"; fi
+  rows='[{"id":"aaaaaaaa","sessionId":"aaaaaaaa-0000-4000-8000-000000000000","state":"working","status":"running"},{"id":"bbbbbbbb","sessionId":"bbbbbbbb-0000-4000-8000-000000000000","waitingFor":"permission prompt"}]'
+  [ "$(seat_signal "$rows" aaaaaaaa-0000-4000-8000-000000000000)" = busy ] && [ "$(seat_signal "$rows" bbbbbbbb-0000-4000-8000-000000000000)" = permission ] && [ "$(seat_signal "$rows" cccccccc-0000-4000-8000-000000000000)" = gone ] && ok "seat_signal: busy, permission and gone, by worker-watch.sh's own SIG text" || no "seat_signal"
   [ "$(seat_verdict idle:done 'ship-flow stopped: at commit' 0)" = "wait 1" ] && [ "$(seat_verdict idle:done 'ship-flow stopped: at commit' 1)" = stall ] && [ "$(seat_verdict busy 'ship-flow stopped: at commit' 1)" = "wait 0" ] && [ "$(seat_verdict idle:done 'seat-run blocked: x came back fail' 0)" = done ] && ok "seat_verdict: wait 1, stall, wait 0 and done" || no "seat_verdict"
   mkdir -p "$sw/projects/p"
   printf '%s\n' '{"type":"user","message":{"content":"hi"}}' '{"type":"assistant","message":{"content":[{"type":"text","text":"first words"}]}}' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"text","text":"last   words"}]}}' > "$sw/projects/p/abc-123.jsonl"

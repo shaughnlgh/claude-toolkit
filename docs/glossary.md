@@ -25,7 +25,7 @@ The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the sta
 
 ### Closing step
 
-The lead's step after the user says a plan is merged or abandoned. Its stop item removes the workers that own no worktree, it runs the cleanup, then it removes the older workers that own a worktree, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. On a merged plan it also reads the post-merge runs of the merge commit and reruns a failed one once, under any ceiling. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
+The lead's step after the user says a plan is merged or abandoned. Its stop item removes the plan's workers, it runs the cleanup, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. On a merged plan it also reads the post-merge runs of the merge commit and reruns a failed one once, under any ceiling. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
 
 ### Draft MR
 
@@ -62,6 +62,10 @@ A skill whose name ends in `-guide`, the manual a session follows by hand. `plan
 ### Investigate
 
 The route for a brief whose outcome is a finding and not a change, run by an `investigate` worker that changes no repo file and reports the finding to the lead.
+
+### Lead chain
+
+The sessions one lead has run under, linked by lead-succession facts from the newest id back. See [context-worker-records.md](context/context-worker-records.md).
 
 ### Lead chores
 
@@ -110,6 +114,10 @@ The grill that runs in every planning flow, after discovery and before the plan 
 ### Post-merge run
 
 A workflow run or pipeline that the push of a merge commit to the merge target starts, read on that merge commit. The merge target is the default branch unless `baseBranch` is set. The ship runner reads every one before it tags, reruns a failed one once, and holds the tag and the release entry while one stays red, and the closing step makes the same read. See [ADR 0029](decisions/0029-post-merge-runs-gate-the-release.md).
+
+### Receipt
+
+The state file's record that a worker's model received a lead message, observed from the worker's transcript by script. See [ADR 0036](decisions/0036-receipts-are-observed-not-reported.md).
 
 ### Remember guard
 
@@ -170,6 +178,10 @@ The lookup `scripts/topic-recall.py` runs over the vault's topic notes and, when
 ### Vault
 
 The folder of markdown notes that the toolkit writes plan notes and topic notes into. Any folder works, and no note-taking app is required.
+
+### Worker entry
+
+The state file's record that a lead started a worker session, keyed by the worker's full session id, carrying its name, type, plan and the spawning lead's full session id. See [ADR 0035](decisions/0035-worker-records-follow-the-lead-chain.md).
 
 ### Worker session
 

@@ -1,0 +1,1 @@
+{"type":"attachment","uuid":"b0b0b0b0-0000-4000-8000-000000000003","timestamp":"2026-12-15T10:00:06.000Z","attachment":{"type":"queued_command","prompt":"A lead message","origin":{"kind":"peer","msg_id":"e1e1e1e1-0000-4000-8000-000000000001","from":"/tmp/peer.sock"}}}

@@ -11,7 +11,6 @@ source_refs:
   - plugins/toolkit/scripts/tests/git-ro/run-tests.sh
   - plugins/toolkit/scripts/seat-check.sh
   - plugins/toolkit/scripts/lib/agents-list.sh
-  - plugins/toolkit/scripts/worker-remove.sh
   - plugins/toolkit/hooks/lead-flow-guard.sh
 ---
 <!-- managed-by: toolkit -->
@@ -30,16 +29,19 @@ The toolkit's Python scripts run under whatever `python3` the PATH resolves firs
 - On macOS, `sys.executable` under `/usr/bin/python3` reports the Xcode developer path (`/Applications/Xcode.app/Contents/Developer/usr/bin/python3`), not `/usr/bin/python3`. A test that compares interpreter paths must allow for that.
 - A test child started with only `HOME` and `PATH` in its environment runs in the C locale, and Python turns on UTF-8 mode in the C locale. Such a test does not reproduce a stdout encoding failure, so the encoding fallback in `topic-recall.py` needs a different way to exercise it.
 - The git-ro suite (`plugins/toolkit/scripts/tests/git-ro/run-tests.sh`) hangs when stdin is a pipe that never closes, for example when the suite runs in the background. Its fixture `core.fsmonitor` driver ends in `exec cat`, and the setup's `git add -A` runs that driver, which then waits on stdin. When `verify.sh` runs in the background, redirect its stdin from `/dev/null`.
+- `verify.sh` runs each script suite twice through `both_bash`: once under `/bin/bash` 3.2 with every nested `bash` resolving to `/bin/bash` through its `BB_SHIM` folder, then once under the PATH bash. `both_bash` skips the first run when `/bin/bash` is not bash 3. Under `/bin/bash verify.sh` both runs are `/bin/bash`, because `BASH_SHIM` sends the PATH bash to `$BASH`.
 
 ## Timeouts
 
-- macOS has no `timeout` binary on the PATH. The `session-start.sh` hook wraps its `seat-check.sh` and `topic-recall.py` calls in `timeout 3` only when `command -v timeout` finds one, so on macOS those calls run unbounded.
-- `scripts/lib/agents-list.sh`, which `seat-check.sh`, `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh` source, therefore bounds every `claude agents --json` call. A perl fork runs the command, an `alarm 3` handler sends `kill 9` to the child and exits 124, and the calling script treats that exit like a failing binary. Where perl is missing, the call runs unbounded.
+- macOS has no `timeout` binary on the PATH. The `session-start.sh` hook wraps its `seat-check.sh` and `topic-recall.py` calls in `timeout 3` only when `command -v timeout` finds one, so on macOS those calls run unbounded. Its `worker-records.py session-start` call gets `timeout 2` the same way, so on macOS the script's own timer, which stops the call about 1800 ms after it starts, and the cut on its agents read hold it.
+- `scripts/lib/agents-list.sh`, which `seat-check.sh`, `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh` source and `worker-records.py` runs through `bash`, therefore bounds every `claude agents --json` call. A perl fork runs the command, an `alarm 3` handler sends `kill 9` to the child and exits 124, and the calling script treats that exit like a failing binary. Where perl is missing, the call runs unbounded.
 - The kill reaches only the process perl forked. A child that process started and that still holds stdout keeps the command substitution waiting. A native `claude` binary runs as that one process, so the kill ends the read.
+- `worker-records.py` runs `agents-list.sh` through `bash` in its own process group (`start_new_session`) and kills the whole group when its time runs out, so a child that still holds stdout ends with it.
+- `agents-list.sh` kills `claude agents` after 3 s, before the 4 s timeout in `worker-records.py`, so a test stub that sleeps near 3 s races the two limits.
 
 ## awk comparisons
 
-- awk compares a field and a variable as numbers when both look numeric, so `$1 == id` is true for `00000001` and `1e000000`, which both read as 1. An 8-character hex id can look numeric, including in exponent shapes such as `1e000000`. A script that matches ids must force a string comparison with `$1 "" == id ""`, and a not-equal test needs the same form. `worker-remove.sh` uses this form for its `workers` record check and its line drop.
+- awk compares a field and a variable as numbers when both look numeric, so `$1 == id` is true for `00000001` and `1e000000`, which both read as 1. An 8-character hex id can look numeric, including in exponent shapes such as `1e000000`. A script that matches ids must force a string comparison with `$1 "" == id ""`, and a not-equal test needs the same form.
 
 ## awk parsing
 
