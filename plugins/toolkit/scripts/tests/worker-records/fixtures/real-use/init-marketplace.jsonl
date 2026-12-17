@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"c0ffee00-0000-4000-8000-000000000001","tools":["Bash","SendMessage"],"plugins":[{"name":"toolkit","path":"/work/copy/plugins/toolkit","source":"toolkit@example-marketplace"}]}
+{"type":"result","subtype":"success","permission_denials":[]}

@@ -6,6 +6,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 STATE="$TOOLKIT/scripts/state.py"
 . "$TOOLKIT/scripts/tests/lib/suite.sh"
+suite_args "$@"
 . "$TOOLKIT/scripts/tests/lib/several-repos-fixture.sh"
 SUITE_SCRIPT="$STATE"
 suite_tmp
@@ -88,6 +89,38 @@ reap() {
   echo $#
 }
 
+# Writes one test-run-step fact: $1 run id, $2 step, $3 start, $4 end as a JSON literal.
+step() { st put --plan fixture-plan --kind test-run-step --value "{\"run_id\":\"$1\",\"started_at\":\"$3\",\"ended_at\":$4,\"step\":\"$2\",\"status\":\"done\"}" --writer script; }
+# Prints the JSON object in $1 with field $2 set to the JSON literal $3, or with the field dropped when $3 is empty.
+jset() {
+  python3 -I -c 'import json,sys
+d = json.loads(sys.argv[1])
+if sys.argv[3]:
+    d[sys.argv[2]] = json.loads(sys.argv[3])
+else:
+    d.pop(sys.argv[2])
+print(json.dumps(d, separators=(",", ":")))' "$1" "$2" "${3:-}"
+}
+# Runs the value cases every worker kind shares: $1 kind, $2 a valid value, then its uuid fields, the first of which takes the format cases.
+worker_kind_cases() {
+  local kind=$1 base=$2 f
+  shift 2
+  expect WROTE "$kind accepts its form" put --plan - --kind "$kind" --value "$base" --writer script --session "$L"
+  for f in "$@"; do
+    expect REFUSED_VALUE "$kind refuses an 8-hex short id in $f" put --plan - --kind "$kind" --value "$(jset "$base" "$f" '"abcdef12"')" --writer script --session "$L"
+  done
+  expect REFUSED_VALUE "$kind refuses an 8-hex short id in --session" put --plan - --kind "$kind" --value "$base" --writer script --session abcdef12
+  expect REFUSED_VALUE "$kind refuses an uppercase uuid" put --plan - --kind "$kind" --value "$(jset "$base" "$1" "\"$UPPER_ID\"")" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses a uuid with braces" put --plan - --kind "$kind" --value "$(jset "$base" "$1" "\"{$W}\"")" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses a 35-character value" put --plan - --kind "$kind" --value "$(jset "$base" "$1" "\"${W%?}\"")" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses an empty string" put --plan - --kind "$kind" --value "$(jset "$base" "$1" '""')" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses a missing required field" put --plan - --kind "$kind" --value "$(jset "$base" "$1")" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses an unknown field" put --plan - --kind "$kind" --value "$(jset "$base" bogus '"x"')" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses a plan" put --plan fixture-plan --kind "$kind" --value "$base" --writer script --session "$L"
+  expect REFUSED_VALUE "$kind refuses a repo" put --plan - --repo "$WR" --kind "$kind" --value "$base" --writer script --session "$L"
+}
+
+if suite_case main; then
 # fresh machine
 H="$T/fresh-home"; mkdir -p "$H"; FH="$H/.claude/toolkit"
 run st where
@@ -257,7 +290,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 9" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 15" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -566,7 +599,6 @@ check "several-repos two submodules of one superproject key their facts by their
 
 # run steps
 fresh; TK="$HERE/test-kinds.json"
-step() { st put --plan fixture-plan --kind test-run-step --value "{\"run_id\":\"$1\",\"started_at\":\"$3\",\"ended_at\":$4,\"step\":\"$2\",\"status\":\"done\"}" --writer script; }
 step run-1 s3 2026-01-01T00:02:00Z null >/dev/null
 step run-1 s1 2026-01-01T00:00:00Z '"2026-01-01T00:00:30Z"' >/dev/null
 step run-1 s2 2026-01-01T00:01:00Z '"2026-01-01T00:03:00Z"' >/dev/null
@@ -610,6 +642,61 @@ TK="$HERE/test-kinds.json"
 expect REFUSED_KIND "kind-versions get --kind test-unknown prints REFUSED_KIND" get --kind test-unknown
 TK=""
 
+# worker kinds
+fresh; WR="$T/worker-repo"; git init -q "$WR"
+L=11111111-1111-4111-8111-111111111111 L2=12121212-1212-4121-8121-121212121212 M=33333333-3333-4333-8333-333333333333
+W=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee W2=bbbbbbbb-cccc-4ddd-8eee-ffffffffffff UPPER_ID=AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE
+WE="{\"worker_session\":\"$W\",\"name\":\"worker-plan-a\",\"type\":\"plan\",\"plan\":\"-\",\"lead_session\":\"$L\",\"spawned_by\":\"$L\",\"event\":\"spawned\",\"cwd\":\"/work/fixture\",\"from_session\":\"$L2\"}"
+LS="{\"session\":\"$L2\",\"previous\":\"$L\"}"
+MS="{\"worker_session\":\"$W\",\"message_id\":\"$M\",\"lead_session\":\"$L\",\"sent_at\":\"$TS0\",\"result\":\"sent\",\"via\":\"send\"}"
+MR="{\"worker_session\":\"$W\",\"message_id\":\"$M\",\"received_at\":\"$TS0\",\"shape\":\"user-origin\"}"
+WW="{\"lead_session\":\"$L\",\"worker_session\":\"$W\",\"sig\":\"idle:done\",\"since\":\"$TS0\"}"
+LW="{\"lead_session\":\"$L\",\"unowned\":[\"$W\"]}"
+worker_kind_cases worker-entry "$WE" worker_session lead_session spawned_by from_session
+worker_kind_cases lead-succession "$LS" session previous
+worker_kind_cases message-sent "$MS" worker_session message_id lead_session
+worker_kind_cases message-receipt "$MR" worker_session message_id
+worker_kind_cases worker-watch-state "$WW" lead_session worker_session
+worker_kind_cases lead-watch-state "$LW" lead_session
+expect REFUSED_VALUE "lead-watch-state refuses an 8-hex short id in unowned" put --plan - --kind lead-watch-state --value "$(jset "$LW" unowned '["abcdef12"]')" --writer script --session "$L"
+# The old byte cursor field name is split so the stale-text grep over the tree stays empty.
+expect REFUSED_VALUE "worker-watch-state refuses the old byte cursor field" put --plan - --kind worker-watch-state --value "$(jset "$WW" "scanned_""bytes" 10)" --writer script --session "$L"
+# Writers: argparse takes --writer only with the choices script and hook, so person never reaches put.
+expect USAGE "lead-succession with --writer person prints USAGE" put --plan - --kind lead-succession --value "$LS" --writer person --session "$L"
+case $STATUS in *"argument --writer: invalid choice: 'person'"*) ok "the lead-succession USAGE line holds argparse's invalid choice text" ;; *) no "lead-succession writer person" "$STATUS" ;; esac
+expect USAGE "message-receipt with --writer person prints USAGE" put --plan - --kind message-receipt --value "$MR" --writer person --session "$L"
+case $STATUS in *"argument --writer: invalid choice: 'person'"*) ok "the message-receipt USAGE line holds argparse's invalid choice text" ;; *) no "message-receipt writer person" "$STATUS" ;; esac
+expect WROTE "lead-succession takes --writer hook" put --plan - --kind lead-succession --value "$LS" --writer hook --session "$L"
+expect WROTE "lead-succession takes --writer script" put --plan - --kind lead-succession --value "$LS" --writer script --session "$L"
+expect REFUSED_WRITER "message-receipt refuses --writer hook" put --plan - --kind message-receipt --value "$MR" --writer hook --session "$L"
+SID="$L"
+expect REFUSED_WRITER "lead-succession refuses --by-user" put --plan - --kind lead-succession --value "$LS" --by-user
+expect REFUSED_WRITER "message-sent refuses --by-user" put --plan - --kind message-sent --value "$MS" --by-user
+expect REFUSED_WRITER "message-receipt refuses --by-user" put --plan - --kind message-receipt --value "$MR" --by-user
+expect REFUSED_WRITER "worker-watch-state refuses --by-user" put --plan - --kind worker-watch-state --value "$WW" --by-user
+expect REFUSED_WRITER "lead-watch-state refuses --by-user" put --plan - --kind lead-watch-state --value "$LW" --by-user
+expect WROTE "worker-entry takes --by-user" put --plan - --kind worker-entry --value "$(jset "$WE" event '"adopted"')" --by-user
+SID=""
+run st get --kind worker-entry --key "$W"
+check "a worker-entry written with --by-user records writer person and the stamped session" "$(records | cut -f10,11)" "person	$L"
+# Types
+expect REFUSED_VALUE "uuid list refuses an empty list" put --plan - --kind lead-watch-state --value "$(jset "$LW" unowned '[]')" --writer script --session "$L"
+expect REFUSED_VALUE "uuid list refuses a duplicate" put --plan - --kind lead-watch-state --value "$(jset "$LW" unowned "[\"$W\",\"$W\"]")" --writer script --session "$L"
+expect WROTE "plan name or - takes a slug" put --plan - --kind worker-entry --value "$(jset "$WE" plan '"fixture-plan"')" --writer script --session "$L"
+expect REFUSED_VALUE "plan name or - refuses Plan" put --plan - --kind worker-entry --value "$(jset "$WE" plan '"Plan"')" --writer script --session "$L"
+expect WROTE "worker session name takes worker-plan-a-2" put --plan - --kind worker-entry --value "$(jset "$WE" name '"worker-plan-a-2"')" --writer script --session "$L"
+expect WROTE "worker session name takes a 63-character key with -9" put --plan - --kind worker-entry \
+  --value "$(jset "$WE" name "\"worker-plan-a$(printf '%062d' 0)-9\"")" --writer script --session "$L"
+expect REFUSED_VALUE "worker session name refuses worker-chain-a" put --plan - --kind worker-entry --value "$(jset "$WE" name '"worker-chain-a"')" --writer script --session "$L"
+WE2="$(jset "$WE" worker_session "\"$W2\"")"
+st put --plan - --kind worker-entry --value "$WE2" --writer script --session "$L" >/dev/null
+SID="$L"; st put --plan - --kind worker-entry --value "$(jset "$WE2" event '"adopted"')" --by-user >/dev/null; SID=""
+st put --plan - --kind worker-entry --value "$(jset "$WE2" event '"removed"')" --writer script --session "$L" >/dev/null
+run st get --kind worker-entry --key "$W2"
+check "a worker entry adopted then removed reads its latest event as removed" "$STATUS $(records | cut -f9 | sed 's/.*"event":"\([a-z]*\)".*/\1/')" "READ 1 skipped-version 0 removed"
+run st get --kind worker-entry --key "$W2" --history
+check "a worker entry adopted then removed keeps all three rows in history" "$STATUS" "READ 3 skipped-version 0"
+
 # outcomes
 listed="$(python3 -I "$STATE" --outcomes)"
 # A line from an unknown subcommand, such as the USAGE case, is checked against the codes of every subcommand.
@@ -618,5 +705,8 @@ missing="$(sort -u "$SEEN" | while read -r sub code; do
     END { if (s in subs) exit !((s " " c) in pair); exit !(c in any) }' || echo "$sub:$code"
 done | tr '\n' ' ')"
 check "--outcomes lists every code a case observed" "$missing" ""
+fi
+
+# Review cases
 
 suite_end

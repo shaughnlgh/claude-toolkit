@@ -7,6 +7,28 @@ SUITE_SKIP=0
 SUITE_SCRIPT="${SUITE_SCRIPT:-}"
 _SUITE_OUTCOMES_OF=""
 _SUITE_OUTCOMES=""
+SUITE_ONLY=""
+_SUITE_MATCHED=0
+
+# Reads the suite's own arguments: none, or --only <pattern>.
+suite_args() {
+  if [ $# -eq 0 ]; then return 0; fi
+  if [ $# -eq 2 ] && [ "$1" = --only ] && [ -n "$2" ]; then SUITE_ONLY=$2; return 0; fi
+  echo "usage: ${0##*/} [--only <pattern>]" >&2; exit 2
+}
+
+# Succeeds when the named case runs: always without --only, else when the name holds the pattern as literal text, never as a glob.
+suite_case() {
+  [ -z "$SUITE_ONLY" ] && return 0
+  case $1 in *"$SUITE_ONLY"*) _SUITE_MATCHED=$((_SUITE_MATCHED + 1)); return 0 ;; esac
+  return 1
+}
+
+# Prints a FAIL line and returns 1 when --only matched no case.
+suite_only_check() {
+  if [ -z "$SUITE_ONLY" ] || [ "$_SUITE_MATCHED" -gt 0 ]; then return 0; fi
+  printf 'FAIL --only %s matched no case\n' "$SUITE_ONLY"; return 1
+}
 
 # Makes a fresh temporary folder in SUITE_TMP that the shell removes on exit.
 suite_tmp() {
@@ -52,6 +74,7 @@ wait_for() {
 
 # Prints the RESULT line that verify.sh's suite_pass reads, and exits 1 on any failure.
 suite_end() {
+  suite_only_check || SUITE_FAIL=$((SUITE_FAIL + 1))
   echo "RESULT: $SUITE_PASS passed, $SUITE_FAIL failed, $SUITE_SKIP skipped"
   [ "$SUITE_FAIL" -eq 0 ] || exit 1
   exit 0

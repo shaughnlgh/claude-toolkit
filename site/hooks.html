@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooks - claude-toolkit</title>
-<meta name="description" content="The 15 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
+<meta name="description" content="The 16 hooks claude-toolkit switches on at install, the event each runs on, and what it blocks, asks or adds.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,11 +32,11 @@
 <div class="wrap">
 <p class="crumbs"><a href="index.html">Home</a> / Reference / Hooks</p>
 <h1>Hooks</h1>
-<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 15 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
+<p class="lead">Hooks are scripts that Claude Code runs on session events. Installing the plugin switches on all 16 in every session, with no opt-in and no separate config. Most add context or ask you to confirm. A few hard-block. Read this page, or <a href="https://github.com/shaughnlgh/claude-toolkit/blob/main/docs/hooks.md">docs/hooks.md</a> for the full accounting, before you trust the toolkit with a repo.</p>
 <nav aria-label="On this page">
 <ul class="jump">
 <li><a href="#pre-tool">PreToolUse <span class="jump__n">8</span></a></li>
-<li><a href="#post-tool">PostToolUse <span class="jump__n">2</span></a></li>
+<li><a href="#post-tool">PostToolUse <span class="jump__n">3</span></a></li>
 <li><a href="#session">SessionStart <span class="jump__n">1</span></a></li>
 <li><a href="#subagent">SubagentStart <span class="jump__n">1</span></a></li>
 <li><a href="#notification">Notification <span class="jump__n">1</span></a></li>
@@ -50,7 +50,7 @@
 <section class="section">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">Across all 15</p>
+<p class="eyebrow">Across all 16</p>
 <h2>Two properties</h2>
 </div>
 <div class="prose">
@@ -143,9 +143,9 @@
 <section class="section" id="post-tool">
 <div class="wrap split">
 <div class="section-head">
-<p class="eyebrow">2 hooks</p>
+<p class="eyebrow">3 hooks</p>
 <h2>PostToolUse</h2>
-<p class="section-note">Runs after a tool call and feeds a finding back. Neither hook here blocks.</p>
+<p class="section-note">Runs after a tool call and feeds a finding back. No hook here blocks.</p>
 </div>
 <dl class="ref">
 <div id="md-wrap-check">
@@ -161,6 +161,13 @@
 <p>Reads the session transcript for the context size. Past 200k tokens it nudges the model to delegate and plan a wrap-up, past 400k it also tells you to reach a stable point and continue in a fresh session, and past 600k it says to wrap up now. Each threshold fires once per crossing.</p>
 <p class="ref__line"><span class="step-label">Matcher</span>Every tool</p>
 <p class="ref__line"><span class="step-label">Setting</span><code>TOOLKIT_CTX_SENTINEL=0</code> turns the hook off.</p>
+</dd>
+</div>
+<div id="message-sent">
+<dt><code>message-sent.sh</code><span class="ref__meta"><span class="tag">Records</span></span></dt>
+<dd>
+<p>After a lead sends a message to one of its worker sessions, writes the message id and the time to the state file, so the worker watch can tell when the worker received it and say so when it did not. It records nothing for any other recipient, never stores the message text, and never blocks or delays the send.</p>
+<p class="ref__line"><span class="step-label">Matcher</span><code>SendMessage</code></p>
 </dd>
 </div>
 </dl>

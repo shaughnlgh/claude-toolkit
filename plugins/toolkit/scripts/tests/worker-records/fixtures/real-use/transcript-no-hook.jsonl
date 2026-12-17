@@ -1,0 +1,2 @@
+{"type":"attachment","uuid":"c0ffee00-0000-4000-8000-000000000001","attachment":{"type":"hook_success","hookEvent":"SessionStart","command":"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh","stdout":"Other plugin ready."}}
+{"type":"user","uuid":"c0ffee00-0000-4000-8000-000000000009","message":{"role":"user","content":"Reply with the single word ok."}}

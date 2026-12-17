@@ -19,6 +19,8 @@ Amended by [0022](0022-lead-makes-the-worktree-for-every-file-writing-worker.md)
 
 Amended by [0024](0024-seat-run-before-push.md), which makes the seat worker start after the commit and before the push, writes no repo file in the main checkout, and makes `--seat` refuse a lead that sits in the main checkout.
 
+Amended by [0035](0035-worker-records-follow-the-lead-chain.md), which moves the lead's worker records into the state file and has the lead find its workers by its lead chain.
+
 ## Context
 
 Claude Code deletes a worktree it created together with the session that created it. A worker started with `--worktree` or one that called EnterWorktree with `name` owned its worktree, so [0015](0015-lead-and-worker-sessions.md) kept every finished worker stopped and never removed, and the worktree outlived its use only because the session did. Removal and cleanup were tied together, while the right trigger for cleanup is the merge.

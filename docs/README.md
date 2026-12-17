@@ -9,7 +9,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`brief-template.md`](brief-template.md): the shape of the brief that opens a piece of work.
 - [`agents.md`](agents.md): the 14 worker agents and the conductor and leaf-worker model.
 - [`commands.md`](commands.md): the nine slash commands, among them `/toolkit:setup`, `/toolkit:topic`, `/toolkit:override`, `/toolkit:report-bug` and the thinking tools.
-- [`hooks.md`](hooks.md): the fifteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
+- [`hooks.md`](hooks.md): the sixteen hooks that run once the plugin is installed, with no opt-in: what each blocks, what it only asks, its environment variables, and how it fails safe.
 - [`rules.md`](rules.md): the write-time rules injected into every session and every worker.
 - [`scripts.md`](scripts.md): the shipped scripts and their guardrails.
 - [`workflows.md`](workflows.md): the multi-agent workflows, which are the review engine, the plan flow, the execute flow and the ship flow.
@@ -63,6 +63,8 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0032`](decisions/0032-one-release-and-no-reader-for-old-run-state.md): One release and no reader for old run state.
 - [`0033`](decisions/0033-run-facts-append-only-with-checked-kinds.md): Run facts append-only with checked kinds.
 - [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md): Ship opening reads facts and checks worktrees.
+- [`0035`](decisions/0035-worker-records-follow-the-lead-chain.md): Worker records follow the lead chain. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md), [`0020`](decisions/0020-lead-owns-plan-worktrees.md), [`0021`](decisions/0021-lead-removes-workers-through-a-script.md), [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md) and [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md).
+- [`0036`](decisions/0036-receipts-are-observed-not-reported.md): Receipts are observed, not reported.
 
 ## Context notes
 
@@ -79,6 +81,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-ship-flow-constraints.md`](context/context-ship-flow-constraints.md): Ship flow constraints.
 - [`context-state-file.md`](context/context-state-file.md): State file.
 - [`context-watch-mr.md`](context/context-watch-mr.md): Watch MR script.
+- [`context-worker-records.md`](context/context-worker-records.md): Worker records.
 - [`context-worker-session-entries.md`](context/context-worker-session-entries.md): Worker session entries.
 - [`context-worker-templates.md`](context/context-worker-templates.md): Worker templates.
 - [`context-worker-watch.md`](context/context-worker-watch.md): Worker watch internals.

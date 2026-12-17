@@ -11,7 +11,6 @@ source_refs:
   - plugins/toolkit/scripts/tests/git-ro/run-tests.sh
   - plugins/toolkit/scripts/seat-check.sh
   - plugins/toolkit/scripts/lib/agents-list.sh
-  - plugins/toolkit/scripts/worker-remove.sh
   - plugins/toolkit/hooks/lead-flow-guard.sh
 ---
 <!-- managed-by: toolkit -->
@@ -33,13 +32,13 @@ The toolkit's Python scripts run under whatever `python3` the PATH resolves firs
 
 ## Timeouts
 
-- macOS has no `timeout` binary on the PATH. The `session-start.sh` hook wraps its `seat-check.sh` and `topic-recall.py` calls in `timeout 3` only when `command -v timeout` finds one, so on macOS those calls run unbounded.
-- `scripts/lib/agents-list.sh`, which `seat-check.sh`, `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh` source, therefore bounds every `claude agents --json` call. A perl fork runs the command, an `alarm 3` handler sends `kill 9` to the child and exits 124, and the calling script treats that exit like a failing binary. Where perl is missing, the call runs unbounded.
+- macOS has no `timeout` binary on the PATH. The `session-start.sh` hook wraps its `seat-check.sh` and `topic-recall.py` calls in `timeout 3` only when `command -v timeout` finds one, so on macOS those calls run unbounded. Its `worker-records.py session-start` call gets `timeout 2` the same way, so on macOS the script's own timer, which stops the call about 1800 ms after it starts, and the cut on its agents read hold it.
+- `scripts/lib/agents-list.sh`, which `seat-check.sh`, `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh` source and `worker-records.py` runs through `bash`, therefore bounds every `claude agents --json` call. A perl fork runs the command, an `alarm 3` handler sends `kill 9` to the child and exits 124, and the calling script treats that exit like a failing binary. Where perl is missing, the call runs unbounded.
 - The kill reaches only the process perl forked. A child that process started and that still holds stdout keeps the command substitution waiting. A native `claude` binary runs as that one process, so the kill ends the read.
 
 ## awk comparisons
 
-- awk compares a field and a variable as numbers when both look numeric, so `$1 == id` is true for `00000001` and `1e000000`, which both read as 1. An 8-character hex id can look numeric, including in exponent shapes such as `1e000000`. A script that matches ids must force a string comparison with `$1 "" == id ""`, and a not-equal test needs the same form. `worker-remove.sh` uses this form for its `workers` record check and its line drop.
+- awk compares a field and a variable as numbers when both look numeric, so `$1 == id` is true for `00000001` and `1e000000`, which both read as 1. An 8-character hex id can look numeric, including in exponent shapes such as `1e000000`. A script that matches ids must force a string comparison with `$1 "" == id ""`, and a not-equal test needs the same form.
 
 ## awk parsing
 

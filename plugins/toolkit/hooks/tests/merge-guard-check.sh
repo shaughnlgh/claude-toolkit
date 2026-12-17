@@ -132,6 +132,9 @@ run_merge_guard_checks() {
   local out lead w s sub t0 t1
   # The canonical path, because the cd form takes a recorded dir only as written canonically.
   MG_TMP="$(mktemp -d)" && MG_TMP="$(cd "$MG_TMP" && pwd -P)" || { echo "FATAL: mktemp failed for the merge-guard checks" >&2; return 1; }
+  unset CLAUDE_CONFIG_DIR
+  local TOOLKIT_STATE_DIR="$MG_TMP/state"
+  export TOOLKIT_STATE_DIR
   mkdir -p "$MG_TMP/bin" "$MG_TMP/gh" "$MG_TMP/gl" "$MG_TMP/nojq" "$MG_TMP/spawned" "$MG_TMP/home"
   { printf "#!/bin/sh\nT='%s'\n" "$MG_TMP"; cat <<'STUB'; } > "$MG_TMP/bin/claude"
 if [ "$1" = "--help" ]; then

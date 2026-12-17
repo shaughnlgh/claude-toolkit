@@ -36,7 +36,7 @@ source_refs:
 ## Adding a worker type
 
 - Add `templates/worker-<type>.md` with its own `Job:` line, and change no existing template.
-- Add the type to the `--type` case in `worker-spawn.sh`. Add it to the case that refuses `--plan -` when the lead finds the type's worker by the plan field of its `workers` line.
+- Add the type to the `--type` case in `worker-spawn.sh`. Add it to the case that refuses `--plan -` when the lead finds the type's worker by the plan field of its worker entry.
 - Add the type to `WRITES_REPO_TYPES` in `worker-spawn.sh` when it writes repo files, because that line alone decides which types the script refuses in a main checkout, and `verify.sh` reads it.
 - Leave `--merge` alone. `worker-spawn.sh` exits 2 on `--merge` with any type other than `ship`.
 

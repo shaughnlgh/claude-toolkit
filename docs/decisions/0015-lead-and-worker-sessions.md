@@ -19,6 +19,8 @@ Amended by [0023](0023-lead-never-runs-the-plan-or-execute-flow.md), which remov
 
 Amended by [0030](0030-one-job-per-worker.md), which replaces the flows that the Spawn and Grant bullets let one worker run, so each worker's first prompt names one flow and a later phase runs in a fresh worker session.
 
+Amended by [0035](0035-worker-records-follow-the-lead-chain.md), which moves the lead's worker records into the state file and has the lead find its workers by its lead chain.
+
 ## Context
 
 A child session started from one command the parent handed the user, `claude -n 'child-<planName>'`, which the user pasted into a new terminal. Nothing watched the child, so the parent learned of a finished, stuck or waiting child only from a report message or from the user. Claude Code now offers `claude --bg`, which starts a background session with a first prompt, a name, a worktree, a permission mode, a model and an effort, and `claude agents --json`, which lists every session with its pid, state and `waitingFor`, beside cross-session messages and agent view. A probe found that auto mode treats an approval relayed by another session as untrusted, so a grant must sit in the background session's own first prompt.

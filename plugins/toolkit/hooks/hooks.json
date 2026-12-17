@@ -44,6 +44,12 @@
         ]
       },
       {
+        "matcher": "SendMessage",
+        "hooks": [
+          { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/message-sent.sh\"", "timeout": 10 }
+        ]
+      },
+      {
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/context-sentinel.sh\"", "timeout": 10 }
         ]

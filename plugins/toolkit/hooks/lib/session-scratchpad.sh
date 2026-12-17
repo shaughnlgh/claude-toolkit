@@ -1,4 +1,4 @@
-# Sourced by session-start.sh, agent-model.sh, merge-guard.sh, merge-grant.sh, worker-spawn-mode.sh, worker-spawn.sh, worker-watch.sh, worker-remove.sh and lead-flow-guard.sh: the one definition of where Claude Code keeps a session's scratchpad.
+# Sourced by session-start.sh, agent-model.sh, merge-guard.sh, merge-grant.sh, worker-spawn-mode.sh, worker-spawn.sh, worker-watch.sh, lead-flow-guard.sh and the worker records real-use check: the one definition of where Claude Code keeps a session's scratchpad.
 # Prints the folder that holds every session's scratchpad slug folders.
 scratchpad_root() { printf '/tmp/claude-%s\n' "$(id -u)"; }
 # Prints each scratchpad directory of session id $1, one per line, and nothing for an id that is not a plain id.
@@ -20,29 +20,13 @@ session_scratch_file() {
   [ -n "$best" ] && printf '%s\n' "$best"
   return 0
 }
-# The scratch file names, shared by the worker-spawn-mode.sh hook, worker-spawn.sh, worker-watch.sh, worker-remove.sh and session-start.sh. The one place each name lives.
+# The scratch file names, shared by the worker-spawn-mode.sh hook, worker-spawn.sh, agent-model.sh and session-start.sh. The one place each name lives.
 WORKER_SPAWN_MODE_FILE=worker-spawn-mode
-WORKERS_FILE=workers
 RUN_OPTIONS_FILE=flow-run-options
 # Prints the newest plan-guide run options cache of session id $1.
 session_run_options_file() { session_scratch_file "$1" "$RUN_OPTIONS_FILE"; }
 # Prints the folder that holds Claude Code's transcript folders, one per project slug.
 projects_root() { printf '%s\n' "${TOOLKIT_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"; }
-# Prints the newest workers file of session id $1.
-session_workers_file() { session_scratch_file "$1" "$WORKERS_FILE"; }
-# Runs "$@" under the mkdir lock of the workers file in scratchpad $1, so an append and a rewrite never overlap. A lock older than 10 s is broken, and a younger one still held after 5 s is left alone and the command runs anyway.
-workers_locked() {
-  local l="$1/workers.lock" i held="" rc m; shift
-  for i in $(seq 25); do
-    mkdir "$l" 2>/dev/null && { held=1; break; }
-    m=$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null) && [ $(($(date +%s) - m)) -ge 10 ] && rmdir "$l" 2>/dev/null
-    sleep 0.2
-  done
-  [ -z "$held" ] || trap 'rmdir "$l" 2>/dev/null; exit 130' INT TERM HUP
-  "$@"; rc=$?
-  [ -z "$held" ] || { trap - INT TERM HUP; rmdir "$l" 2>/dev/null; }
-  return "$rc"
-}
 # True when transcript $1 belongs to a worker session: its template line opens its first user record, or worker-spawn.sh named it worker-. A line that is not JSON is skipped.
 transcript_is_worker() {
   [ -f "$1" ] || return 1
@@ -57,21 +41,18 @@ uuids_in_transcript() {
   # head ends comm early, and the substitution hides the SIGPIPE status that a caller's pipefail would read.
   [ -n "$(comm -12 <(printf '%s\n' "$1") <(transcript_uuids "$2") | head -n 1)" ]
 }
-# Prints the records of the lead that dir $1 holds and dir $2 lacks, one file name per line.
+# Prints the flow-run-options file name when dir $1 holds that file and dir $2 lacks it.
 carry_missing() {
-  local f
-  for f in "$WORKERS_FILE" "$RUN_OPTIONS_FILE"; do
-    if [ -f "$1/$f" ] && ! [ -f "$2/$f" ]; then printf '%s\n' "$f"; fi
-  done
+  if [ -f "$1/$RUN_OPTIONS_FILE" ] && ! [ -f "$2/$RUN_OPTIONS_FILE" ]; then printf '%s\n' "$RUN_OPTIONS_FILE"; fi
   return 0
 }
-# Copies the workers and flow-run-options files that scratchpad $1 lacks from the latest earlier session that transcript $2 descends from, and prints one line saying what it did. Candidates are the sibling session folders of $1 whose names hold only letters, digits, _ and -.
+# Copies the flow-run-options file that scratchpad $1 lacks from the latest earlier session that transcript $2 descends from, and prints one line saying what it did. Candidates are the sibling session folders of $1 whose names hold only letters, digits, _ and -.
 lead_records_carry() {
-  local own=$1 t=$2 sid base d cid pos best="" bestpos=-1 f copied="" cands=() mine=""
+  local own=$1 t=$2 sid base d cid pos best="" bestpos=-1 cands=() mine=""
   sid=$(basename "$(dirname "$own")"); base=$(dirname "$(dirname "$own")")
   case "$sid" in ''|*[!A-Za-z0-9_-]*) return 0 ;; esac
   [ -f "$t" ] || return 0
-  [ -f "$own/$WORKERS_FILE" ] && [ -f "$own/$RUN_OPTIONS_FILE" ] && return 0
+  [ -f "$own/$RUN_OPTIONS_FILE" ] && return 0
   for d in "$base"/*/scratchpad; do
     cid=$(basename "$(dirname "$d")"); [ "$cid" = "$sid" ] && continue
     case "$cid" in ''|*[!A-Za-z0-9_-]*) continue ;; esac
@@ -88,8 +69,6 @@ lead_records_carry() {
   done
   [ -n "$best" ] || return 0
   mkdir -p "$own" || { printf 'Scratchpad carry failed: could not create %s, so nothing was copied from %s.\n' "$own" "$best"; return 0; }
-  for f in $(carry_missing "$best" "$own"); do
-    cp -p "$best/$f" "$own/$f" && copied+="${copied:+ and }$f" || printf 'Scratchpad carry failed: could not copy %s from %s into %s.\n' "$f" "$best" "$own"
-  done
-  [ -z "$copied" ] || printf 'Scratchpad moved: this session id changed, so the toolkit copied %s from %s into %s. Use %s as the scratchpad.\n' "$copied" "$best" "$own" "$own"
+  cp -p "$best/$RUN_OPTIONS_FILE" "$own/$RUN_OPTIONS_FILE" || { printf 'Scratchpad carry failed: could not copy %s from %s into %s.\n' "$RUN_OPTIONS_FILE" "$best" "$own"; return 0; }
+  printf 'Scratchpad moved: this session id changed, so the toolkit copied %s from %s into %s. Use %s as the scratchpad.\n' "$RUN_OPTIONS_FILE" "$best" "$own" "$own"
 }
