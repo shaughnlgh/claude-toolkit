@@ -954,22 +954,185 @@ for line in open(sys.argv[2], encoding="utf-8"):
         rows.append(tuple(cells))
 print(rows == list(m.FLOW_OUTCOMES) and len(rows) > 0)' "$CST" "$C2/skills/plan-guide/SKILL.md")" True
 
+# held:
+mk
+HELD='- Finding held: src/a.py: Null widget [important, score 0.7, final 0.7, bar 0.6] (step back)'
+SEATS="Seat: worktree $W
+$HELD"
+writenote
+ex HELD_OPEN "held: a note with an open held finding refuses with HELD_OPEN" ship
+has "held: the HELD_OPEN detail names the held key" "$(detail)" "1 held findings are open on the note: src/a.py: Null widget"
+SEATS="Seat: worktree $W
+$HELD
+- Finding for the PR: src/a.py: Null widget [important, score 0.7, ruled by lead abcd1234 on wf_run1]"
+writenote
+ex OPENED "held: a note whose held finding is settled for the PR opens" ship
+
+# carried validation:
+# cv <lines> [ask]: rewrites the single-repo note with the seat line and the given lines, then runs the opening.
+cv() { SEATS="Seat: worktree $W
+$1"; writenote; op "${2:-ship}"; }
+cc() { jf "(d['records'][${2:-0}]['carriedCheck'] or {}).get('$1')"; }
+FPR='- Finding for the PR: src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null'
+FXA='- Carried fix: aaaaaaa for src/a.py: Null widget'
+VFT='- Finding for the PR: src/a.py: Carried validation failed on aaaaaaa [validation, score 1, final 1]: steps 2: the suite failed'
+FXB='- Carried fix: bbbbbbb for src/a.py: Carried validation failed on aaaaaaa'
+FA2='- Carried validation: aaaaaaa failed: 2, not rerun: 1'
+mk
+cv ""
+check "carried validation: a note with no carried line keeps stopsAtMrReasons empty and carriedCheck null" "$(rec stopsAtMr)/$(rec stopsAtMrReasons)/$(rec carriedCheck)" 'false/[]/null'
+cv "$FPR"
+check "carried validation: a Finding for the PR line with no later Carried fix line stops at mr" "$(rec stopsAtMr)/$(rec stopsAtMrReasons)" 'true/["carried-validation"]'
+cv "$FPR
+$FXA"
+check "carried validation: rerun on any ask: a Carried fix line with no later Carried validation line stops at mr" "$(rec stopsAtMr)/$(rec stopsAtMrReasons)" 'true/["carried-validation"]'
+check "carried validation: rerun on any ask: carriedCheck names that fix" "$(rec carriedCheck)" '{"sha": "aaaaaaa", "since": "aaaaaaa", "status": "none", "fixOwed": true}'
+cv "$FPR
+$FXA
+- Carried validation: aaaaaaa passed: 1, 2, not rerun: none"
+check "carried validation: a passed line lifts the cap and leaves carriedCheck null" "$(rec stopsAtMr)/$(rec stopsAtMrReasons)/$(rec carriedCheck)" 'false/[]/null'
+cv "$FPR
+$FXA
+$FA2"
+check "carried validation: a failed line keeps the cap with status failed and fixOwed true" "$(rec stopsAtMr)/$(cc status)/$(cc fixOwed)" true/failed/true
+cv "$FPR
+$FXA
+- Carried validation: aaaaaaa passed: 1, 2, not rerun: none
+$FA2"
+check "carried validation: a later failed line after a passed line keeps the cap" "$(rec stopsAtMr)/$(cc sha)/$(cc status)" true/aaaaaaa/failed
+cv "$FPR
+$FXA
+- Carried validation: aaaaaaa looked fine"
+check "carried validation: a malformed Carried validation line keeps the cap with status none" "$(rec stopsAtMr)/$(cc sha)/$(cc status)" true/aaaaaaa/none
+cv "$FPR
+$FXA
+$FA2
+$VFT"
+check "carried validation: fix exit: a failed line and its Carried validation failed on finding with no later fix keep the cap with fixOwed false" \
+  "$(rec stopsAtMr)/$(cc sha)/$(cc fixOwed)" true/aaaaaaa/false
+cv "$FPR
+$FXA
+$FA2
+$VFT
+$FXB"
+check "carried validation: fix exit: a later Carried fix line for that finding sets carriedCheck to the new sha since the failed sha" \
+  "$(rec stopsAtMr)/$(cc sha)/$(cc since)" true/bbbbbbb/aaaaaaa
+cv "$FPR
+$FXA
+$FA2
+$VFT
+$FXB
+- Carried validation: bbbbbbb passed: 1, 2, not rerun: none"
+check "carried validation: fix exit: a passed line for the new sha lifts the cap" "$(rec stopsAtMr)/$(rec carriedCheck)" false/null
+cv "$FPR
+$FXA
+$FA2
+$VFT
+$FXB
+- Carried validation: bbbbbbb failed: 2, not rerun: 1"
+check "carried validation: fix exit: a second failed line keeps the cap with fixOwed false" "$(rec stopsAtMr)/$(cc status)/$(cc fixOwed)" true/failed/false
+cv "$FPR
+$FXA
+$FA2
+$VFT
+$FXB
+- Carried validation: bbbbbbb passed: 1, 2, not rerun: none
+- Finding for the PR: src/b.py: Other widget [important, score 0.7, final 0.7]: breaks
+- Carried fix: ccccccc for src/b.py: Other widget
+- Carried validation: ccccccc failed: 2, not rerun: 1"
+check "carried validation: fix exit: a later carried fix that fails once after a settled failure chain keeps fixOwed true" "$(cc sha)/$(cc status)/$(cc fixOwed)" ccccccc/failed/true
+cv "$FPR
+$FXA
+- Carried validation: aaaaaaa failed: 2, 3, not rerun: 1
+- Validation step accepted: 2 (the host was down)
+- Validation step accepted: 3 (the host was down)"
+check "carried validation: user exit: a Validation step accepted line for each failed step lifts the cap" "$(rec stopsAtMr)/$(rec carriedCheck)" false/null
+cv "$FPR
+$FXA
+- Carried validation: aaaaaaa failed: 2, 3, not rerun: 1
+- Validation step accepted: 2 (the host was down)"
+check "carried validation: user exit: an accepted line for only some failed steps keeps the cap" "$(rec stopsAtMr)/$(cc sha)" true/aaaaaaa
+cv "$FPR
+$FXA
+$FA2
+- Finding did not matter: src/a.py: Null widget"
+check "carried validation: no third exit: a Finding did not matter line for the failed key keeps the cap" "$(rec stopsAtMr)/$(cc sha)" true/aaaaaaa
+cv "$FPR
+$FXA
+- Carried validation: ccccccc passed: 1, 2, not rerun: none"
+check "carried validation: no third exit: a passed line that names another sha keeps the cap" "$(rec stopsAtMr)/$(cc sha)" true/aaaaaaa
+merged_fixture
+cv "$FPR
+$FXA" cleanup
+check "carried validation: the closing cleanup ask sets no carried-validation reason" "$(rec stopsAtMrReasons)/$(rec carriedCheck)" '[]/null'
+srx
+PFX1="${SR_WT1#"$SR_PROJECTS"/}/"
+SR_BASE_SEATS="$SR_SEATS"
+SR_SEATS="$SR_BASE_SEATS
+- Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
+- shop: Carried fix: aaaaaaa for src/a.py: Null widget"
+srnote
+op ship
+check "carried validation: a several-repos note stops every record at mr" "$(jf '[r["stopsAtMr"] for r in d["records"]]')" '[true, true]'
+check "carried validation: several repos: carriedCheck reads only the lines of the record's own name" "$(cc sha 0)/$(rec carriedCheck 1)" aaaaaaa/null
+SR_SEATS="$SR_SEATS
+- shop: Carried validation: aaaaaaa passed: 1, not rerun: none"
+srnote
+op ship
+check "carried validation: several repos: a prefixed Carried fix and a later prefixed passed line lift the cap on every record" \
+  "$(jf '[r["stopsAtMrReasons"] for r in d["records"]]')" '[[], []]'
+SR_SEATS="$SR_BASE_SEATS
+- Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
+- shop: Carried fix: aaaaaaa for src/a.py: Null widget
+- shop: Carried validation: aaaaaaa failed: 2, not rerun: none
+- Validation step accepted: 2 (the host was down)"
+srnote
+op ship
+check "carried validation: several repos: a prefixed failed line and the user's accepted line lift the cap on every record" \
+  "$(jf '[r["stopsAtMrReasons"] for r in d["records"]]')" '[[], []]'
+SR_SEATS="$SR_BASE_SEATS
+- Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
+- other: Carried fix: aaaaaaa for src/a.py: Null widget"
+srnote
+op ship
+check "carried validation: several repos: a Carried fix line under an unknown name matches no key and keeps the cap" \
+  "$(jf '[r["stopsAtMr"] for r in d["records"]]')" '[true, true]'
+PFX2="${SR_WT2#"$SR_PROJECTS"/}/"
+SR_SEATS="$SR_BASE_SEATS
+- Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
+- shop: Carried fix: aaaaaaa for src/a.py: Null widget
+- shop: Carried validation: aaaaaaa failed: 2, not rerun: none
+- Finding for the PR: ${PFX1}src/a.py: Carried validation failed on aaaaaaa [validation, score 1, final 1]: steps 2: the suite failed
+- Finding for the PR: ${PFX2}src/b.py: Other widget [important, score 0.7, final 0.7]: breaks
+- payments: Carried fix: ccccccc for src/b.py: Other widget
+- payments: Carried validation: ccccccc failed: 1, not rerun: none"
+srnote
+op ship
+check "carried validation: several repos: one repo's failure-fix finding leaves another repo's fixOwed true" "$(cc fixOwed 0)/$(cc fixOwed 1)" false/true
+mdx nested
+SR_SEATS="Seat: worktree $SR_WT1
+- shop: Carried fix: aaaaaaa for src/a.py: Null widget"
+srnote
+op ship
+check "carried validation: a note with modules and an unsettled carried fix lists both reasons" "$(rec stopsAtMrReasons 1)" '["modules", "carried-validation"]'
+
 # form:
 mk
 op ship --bogus
 check "form: an unknown flag gives USAGE" "$OC/$CODE" USAGE/2
 op ship
-check "form: the JSON record holds every field" "$(jf 'sorted(set(["name", "result", "root", "main", "worktree", "branch", "head", "host", "repoHeader", "remotePath", "defaultBranch", "baseBranch", "reviewer", "reviewComment", "reviewBot", "reviewStatuses", "noCiConfig", "noPostMergeCi", "ciScripts", "template", "templateText", "tagTrigger", "startAt", "mr", "mergedSha", "tagName", "recordedSha", "merged", "stopsAtMr", "paths", "dropped"]) - set(d["records"][0]))')" '[]'
+check "form: the JSON record holds every field" "$(jf 'sorted(set(["name", "result", "root", "main", "worktree", "branch", "head", "host", "repoHeader", "remotePath", "defaultBranch", "baseBranch", "reviewer", "reviewComment", "reviewBot", "reviewStatuses", "noCiConfig", "noPostMergeCi", "ciScripts", "template", "templateText", "tagTrigger", "startAt", "mr", "mergedSha", "tagName", "recordedSha", "merged", "stopsAtMr", "paths", "dropped", "stopsAtMrReasons", "carriedCheck"]) - set(d["records"][0]))')" '[]'
 check "form: the JSON top level holds every field" "$(jf 'sorted(set(["outcome", "exit", "detail", "records", "planName", "several", "repoName", "repoRoot", "flowOutcome"]) - set(d))')" '[]'
 check "form: the record's head is a full sha" "$(jf 'len(d["records"][0]["head"]) == 40')" true
 FMT=text
 op ship
 FMT=json
 check "form: the text form prints the status line and one tab-separated line per record" \
-  "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 31 2"
+  "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 33 2"
 outcomes="$(python3 -I "$OPEN" --outcomes)"
 check "form: every --outcomes line reads open <CODE> <exit>" "$(printf '%s\n' "$outcomes" | grep -cvE '^open [A-Z_]+ [0-9]+$')" 0
-check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 26
+check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 27
+has "form: --outcomes lists HELD_OPEN" "$outcomes" "open HELD_OPEN 33"
 echo '[]' > "$F/pr/$(printf '%s' "$BR" | tr '/' '_')"
 ex ENV "form: a gh stub printing a JSON list gives ENV" ship
 lacks "form: that ENV prints no traceback" "$(cat "$T/err")" Traceback

@@ -139,7 +139,7 @@ U = {"type": "uuid"}
 T = {"type": "timestamp", "optional": True}
 
 
-# The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, forms. A recorded permission is never a grant.
+# The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, session, requires, forms. A recorded permission is never a grant.
 KINDS: dict = {
     "reviewed-by-user": {"writers": ["person"], "plan": "required", "repo": "optional", "key": [], "timed": False, "version": 1,
                          "forms": {1: {"shas": {"type": "sha40 list"}}}},
@@ -187,6 +187,13 @@ KINDS: dict = {
     "lead-watch-state": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["lead_session"], "timed": False, "version": 1,
                          "session": "uuid", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
                                                           "self_reset": {"type": "token", "optional": True}, "succession_checked": T}}},
+    # A ruling settles one held finding for execute-flow section 8 and is never a permission. finding is the runner's <file>: <title> key.
+    "run-ruling": {"writers": ["script", "person"], "plan": "required", "repo": "empty", "key": ["run_id", "finding"],
+                   "timed": False, "version": 1, "session": "env",
+                   "requires": {"outcome": {"for-the-pr": ["direction"]}},
+                   "forms": {1: {"run_id": {"type": "token"}, "finding": {"type": "text"},
+                                 "outcome": {"type": "one of", "values": ["did-not-matter", "intentional", "for-the-pr"]},
+                                 "reason": {"type": "text"}, "direction": {"type": "text", "optional": True}}}},
 }
 
 
@@ -479,7 +486,8 @@ def expected(kind, spec):
     form = kind_form(spec)
     shown = ", ".join('"%s": "<%s>"%s' % (f, "one of: " + "|".join(d["values"]) if d["type"] == "one of" else d["type"],
                                           " optional" if d.get("optional") else "") for f, d in form.items())
-    return '%s expects {%s} plan %s repo %s' % (kind, shown, spec["plan"], spec["repo"])
+    needs = "".join(" %s %s requires %s" % (f, v, ", ".join(n)) for f, by in spec.get("requires", {}).items() for v, n in by.items())
+    return '%s expects {%s}%s plan %s repo %s' % (kind, shown, needs, spec["plan"], spec["repo"])
 
 
 def check_scope(kind, plan, repo):
@@ -513,6 +521,9 @@ def check_fact(kind, plan, repo, value):
             raise refuse
     if spec.get("timed") and value["ended_at"] is not None and value["ended_at"] < value["started_at"]:
         raise refuse
+    for f, by in spec.get("requires", {}).items():
+        if isinstance(value.get(f), str) and any(n not in value for n in by.get(value[f], [])):
+            raise refuse
     return spec
 
 
@@ -524,6 +535,8 @@ def put(facts, writer, session, busy_ms):
         if writer not in spec["writers"]:
             raise Refused("REFUSED_WRITER", "%s takes writer %s" % (fact["kind"], " or ".join(spec["writers"])))
         fact_session = fact.get("session", session) or ""
+        if spec.get("session") == "env":
+            fact_session = env_session(fact["kind"], fact_session)
         if spec.get("session") == "required" and not fact_session:
             raise Refused("REFUSED_VALUE", "%s expects --session with the writing session id" % fact["kind"])
         if spec.get("session") == "uuid" and not type_ok("uuid", fact_session):
@@ -543,6 +556,8 @@ def withdraw(plan, kind, keys, repo, reason, writer, session, busy_ms):
         raise Refused("REFUSED_VALUE", "%s takes one --key per key field: %s" % (kind, ", ".join(fields) or "none"))
     if not type_ok("text", reason):
         raise Refused("REFUSED_VALUE", "--reason must be one non-empty line")
+    if spec.get("session") == "env":
+        session = env_session(kind, session)
     if spec.get("session") == "required" and not session:
         raise Refused("REFUSED_VALUE", "%s expects --session with the writing session id" % kind)
     if spec.get("session") == "uuid" and not type_ok("uuid", session):
@@ -575,6 +590,15 @@ def withdraw(plan, kind, keys, repo, reason, writer, session, busy_ms):
         conn.close()
     return insert([(plan, repo, keys[0] if spec.get("timed") else "", kind, spec["version"], key,
                     json.dumps({"reason": reason}, separators=(",", ":")), writer, session, 1)], busy_ms, check_live)
+
+
+def env_session(kind, given):
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        raise Refused("REFUSED_WRITER", "%s needs CLAUDE_CODE_SESSION_ID" % kind)
+    if given and given != sid:
+        raise Refused("REFUSED_WRITER", "%s session %s differs from CLAUDE_CODE_SESSION_ID" % (kind, given))
+    return sid
 
 
 def check_session(session):

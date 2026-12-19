@@ -51,6 +51,8 @@ The `KINDS` list in `state.py` is the one checked list of fact kinds. Each kind 
 - Its repo scope: `required`, `optional` or `empty`. An optional repo scope takes an empty repo on a one-repo note and the repo's path on a several-repos note.
 - Its key fields, in order. The key fields are fields of the value too, and the latest view keeps one row per value of them.
 - Its version and the field form of every version it still accepts.
+- Its session option, when it has one: `required` takes `--session`, `uuid` takes the writing session's full id, and `env` takes the session from `CLAUDE_CODE_SESSION_ID` for every writer, on `put` and `withdraw`, and prints `REFUSED_WRITER` when that variable is unset or a `--session` or stdin `session` differs from it.
+- Its `requires` rules, when it has them: a field that holds a listed value needs the named optional fields too, else `REFUSED_VALUE` with the expected form, which names the rule.
 
 A value with an unknown field, a missing field, a wrong type, or a plan or repo outside the kind's scope prints `REFUSED_VALUE` with the kind's expected form. No kind field is a yes or no answer. A later task adds its kinds to this list with its own suite cases and no layout change. `state.py kinds` lists them.
 
@@ -71,8 +73,11 @@ A value with an unknown field, a missing field, a wrong type, or a plan or repo 
 | `message-receipt` | script | empty | empty | `worker_session`, `message_id` | `worker_session`: uuid, `message_id`: uuid, `received_at`: timestamp, `shape`: one of `user-origin`, `queued-attachment` or `resume-user` |
 | `worker-watch-state` | script | empty | empty | `lead_session`, `worker_session` | `lead_session`: uuid, `worker_session`: uuid, `sig`: text, `since`: timestamp, `pushed_at`: timestamp, optional, `reset`: token, optional, `unread_through`: timestamp, optional, `shape_at`: timestamp, optional |
 | `lead-watch-state` | hook, script | empty | empty | `lead_session` | `lead_session`: uuid, `unowned`: uuid list, optional, `self_reset`: token, optional, `succession_checked`: timestamp, optional |
+| `run-ruling` | script, person | required | empty | `run_id`, `finding` | `run_id`: token, `finding`: text, `outcome`: one of `did-not-matter`, `intentional` or `for-the-pr`, `reason`: text, `direction`: text, optional, required when `outcome` is `for-the-pr` |
 
 Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id. The six worker kinds carry the kind option `session: uuid`, so each requires the writing session as a full lowercase uuid. [context-worker-records.md](context-worker-records.md) holds who writes each worker kind and how the records are read.
+
+A `run-ruling` fact settles one held finding of one execute run. `finding` is the runner's `<file>: <title>` key, with the repo's root prefix on a several-repos note, so the repo scope stays empty. The lead writes its own ruling with `--writer script`, and the user's words go in through `--by-user`. The kind carries `session: env`, so both rows carry the session from the environment. Its one reader is `run-rulings.py`, which execute-flow section 8 runs. No site writes both a fact and a note sentence for it, so it has no dual-write row.
 
 The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins. The plan-guide flow outcome rule holds the same table, and `verify.sh` holds the two equal both ways. A `flow-outcome` fact carries the run id when the flow has one.
 
@@ -114,7 +119,7 @@ A person kind records something the user said. The lead records one only on the 
 
 ## Permission sources
 
-A recorded permission, a person kind or a worker kind is never a permission source. No script reads `merge-permission-recorded` as a grant, no guard, grant or permission check reads `worker-entry`, `lead-succession`, `message-sent`, `message-receipt`, `worker-watch-state` or `lead-watch-state`, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library, and the worker kinds and `worker-records.py` out of the guard and every lib it sources. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
+A recorded permission, a person kind or a worker kind is never a permission source. No script reads `merge-permission-recorded` as a grant, no guard, grant or permission check reads `worker-entry`, `lead-succession`, `message-sent`, `message-receipt`, `worker-watch-state` or `lead-watch-state`, a `run-ruling` fact settles one held finding and no grant, merge, ceiling or cap reads it, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library, and the worker kinds and `worker-records.py` out of the guard and every lib it sources. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
 
 ## Concurrent writers
 
@@ -230,6 +235,8 @@ Later tasks move these categories of run facts into the state file. The test kin
 - `put` checks the value through `check_fact` before the writer, and the session last. So a writer case needs a valid value, and on a worker kind the full-id session check prints `REFUSED_VALUE` with `<kind> expects --session with the writing session's full id` only after the writer check passes. `withdraw` runs the same session check after its writer, key and reason checks.
 - The CLI `--writer` takes only `script` and `hook`, so `--writer person` prints `USAGE` with exit 2 before `put` runs. A person writer comes only through `--by-user`, and on a kind that takes no person writer the writer check prints `REFUSED_WRITER` before the session check.
 - `slug_re()` loads `validate-plan.py` each time it runs, and the `plan name or -` value check calls it for each value it checks.
+- `verify.sh` reads the worker-entry types with a `sed` that matches only a `"type": {"type": "one of", "values": [...]},` line, so a one-of field named `type` in any other kind would join that list. A new one-of field takes another name, as the run-ruling `outcome` field does.
+- `check_fact()` checks a kind's `requires` rules last, after every field and type check, and `expected()` shows each rule in the expected form as ` <field> <value> requires <fields>`.
 
 ## Related docs
 

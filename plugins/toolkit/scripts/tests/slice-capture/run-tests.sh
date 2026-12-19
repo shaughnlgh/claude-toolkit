@@ -117,6 +117,43 @@ run --scratch "$(scratch)" --base HEAD --root "$B" --repo "$B/left" --repo-base 
 { [ "$RC" -eq 2 ] && grep -q '^slice-capture: ' "$T/err"; } && ok "a --repo-base with a bad sha exits 2" || no "bad repo-base sha (rc=$RC): $(cat "$T/err")"
 
 OUT="$SINGLE"
+SRC_HASH="$(shasum -a 256 "$R/src.txt" | cut -c1-12)"
+{ [ "$(field '[e["path"] for e in d["pathHashes"]] == d["paths"]')" = "True" ] && [ "$(field '[e["hash12"] for e in d["pathHashes"] if e["path"] == "src.txt"]')" = "['$SRC_HASH']" ]; } \
+  && ok "pathHashes lists one hash per path in paths order, the hash of the file's content" || no "pathHashes per path (src $SRC_HASH): $OUT"
+
+H="$T/hashes"; repo "$H"; printf 'keep\n' > "$H/gone.txt"; git -C "$H" add -A; git -C "$H" commit -qm gone --no-verify; rm "$H/gone.txt"
+run --scratch "$(scratch)" --base HEAD --root "$H"
+[ "$(field 'd["pathHashes"]')" = "[{'path': 'gone.txt', 'hash12': 'absent'}]" ] && ok "pathHashes gives a deleted file the hash absent" || no "pathHashes deleted (rc=$RC): $OUT $(cat "$T/err")"
+
+S="$T/since"; repo "$S"; printf 'other\n' > "$S/other.txt"; git -C "$S" add -A; git -C "$S" commit -qm other --no-verify
+printf 'first\n' >> "$S/src.txt"; printf 'moved\n' >> "$S/other.txt"
+run --scratch "$(scratch)" --base HEAD --root "$S"; printf '%s\n' "$OUT" > "$T/since-1.json"
+printf 'second\n' >> "$S/src.txt"
+run --scratch "$(scratch)" --base HEAD --root "$S" --since "$T/since-1.json"
+[ "$(field 'd["changedSince"]')" = "['src.txt']" ] && ok "--since lists a path whose content changed" || no "--since changed (rc=$RC): $OUT $(cat "$T/err")"
+
+git -C "$S" checkout -q -- other.txt
+run --scratch "$(scratch)" --base HEAD --root "$S" --since "$T/since-1.json"
+[ "$(field 'd["changedSince"]')" = "['other.txt', 'src.txt']" ] && ok "--since lists a path that went back to the base" || no "--since back to base (rc=$RC): $OUT $(cat "$T/err")"
+
+printf '%s\n' "$OUT" > "$T/since-2.json"
+run --scratch "$(scratch)" --base HEAD --root "$S" --since "$T/since-2.json"
+[ "$(field 'd["changedSince"]')" = "[]" ] && ok "--since lists nothing for an unchanged tree" || no "--since unchanged (rc=$RC): $OUT $(cat "$T/err")"
+
+run --scratch "$(scratch)" --base HEAD --root "$S" --since "$T/no-such.json"
+{ [ "$RC" -eq 2 ] && grep -q '^slice-capture: --since ' "$T/err"; } && ok "--since refuses a missing file" || no "--since missing (rc=$RC): $(cat "$T/err")"
+
+printf '{"paths": []}\n' > "$T/since-bad.json"
+run --scratch "$(scratch)" --base HEAD --root "$S" --since "$T/since-bad.json"
+{ [ "$RC" -eq 2 ] && grep -q '^slice-capture: --since ' "$T/err"; } && ok "--since refuses a malformed file" || no "--since malformed (rc=$RC): $(cat "$T/err")"
+
+run --scratch "$(scratch)" --base HEAD --root "$P" --repo "$P/app" --repo "$P/web"; printf '%s\n' "$OUT" > "$T/since-multi.json"
+printf 'web-more\n' >> "$P/web/src.txt"
+run --scratch "$(scratch)" --base HEAD --root "$P" --repo "$P/app" --repo "$P/web" --since "$T/since-multi.json"
+{ [ "$(field '[e["path"] for e in d["pathHashes"]]')" = "['web/src.txt', 'web/new.txt']" ] && [ "$(field 'd["changedSince"]')" = "['web/src.txt']" ]; } \
+  && ok "several repos keep the root prefix on pathHashes and changedSince" || no "several repos pathHashes and --since (rc=$RC): $OUT $(cat "$T/err")"
+
+OUT="$SINGLE"
 [ "$(field '"parts" in d')" = "False" ] && ok "a run with no --repo prints no parts key" || no "parts key present: $OUT"
 
 echo

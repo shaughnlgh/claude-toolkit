@@ -14,7 +14,7 @@ source_refs:
 
 # Script status lines
 
-Every toolkit script added from `state.py` on follows this pattern, and so does the skill, template, doctrine or command text that calls it. The script prints what happened as a code, and the calling text keeps one short instruction per code, so a model acts on a code and never on its reading of a sentence. `state.py` and `ship-opening.py` follow the pattern, and [scripts.md](../scripts.md) holds their tables.
+Every toolkit script added from `state.py` on follows this pattern, and so does the skill, template, doctrine or command text that calls it. The script prints what happened as a code, and the calling text keeps one short instruction per code, so a model acts on a code and never on its reading of a sentence. `state.py`, `ship-opening.py` and `run-rulings.py` follow the pattern, and [scripts.md](../scripts.md) holds their tables.
 
 ## The status line
 
@@ -57,6 +57,8 @@ The check reads top-level files only. A file under `scripts/lib/` or `scripts/de
 The match rule: a file calls `<script> <subcommand>` when the script's file name, one space and a subcommand from its outcomes list appear with no letter, digit, `_`, `.` or `-` right before the name and no letter, digit, `_` or `-` right after the subcommand. A path prefix such as `<plugin-root>/scripts/` or an interpreter such as `python3 -I` before the name does not change the match. For a script with no subcommands, any mention of its file name is a call. A placeholder such as `<subcommand>` or a flag such as `--outcomes` after the name names no subcommand, so it holds the file to no code.
 
 For each call, the calling file holds every outcome code of that call except `USAGE` and `ENV` as a backticked code on exactly one line, the code's instruction line. A code on no line or on two lines fails the check. Two calls of the same subcommand in one file share their instruction lines. A path written as `<plugin-root>/scripts/<name>`, `${CLAUDE_PLUGIN_ROOT}/scripts/<name>` or `plugins/toolkit/scripts/<name>` in a scanned file names a file that exists, so a misspelt script path fails too.
+
+A code that the calls of two scripts share in one file counts once across both calls, so one instruction line serves both, as `NOTE_UNREADABLE` and `STATE_UNREADABLE` do for `ship-opening.py open` and `run-rulings.py read` in the `ship-flow` skill. `state.py put` and `state.py withdraw` print the same nine codes besides `USAGE` and `ENV`, so a file that calls both carries one line per code. The check is generic, so a new call site needs no `verify.sh` edit. A new code in a script's `--outcomes`, or a new call site, fails `verify.sh` until each code sits on exactly one line of every file that calls the script.
 
 Every call site of a `state.py` subcommand whose outcomes list holds `NEEDS_SETUP`, which is each writing subcommand and `get`, `where` and `backup`, carries one `NEEDS_SETUP` line that tells the user to run `/toolkit:setup`. The one exception is `commands/setup.md` itself, whose `NEEDS_SETUP` line names the two ways out of an upgrade that failed again: the previous plugin version first, and `state.py set-aside` only on a separate yes. For a file that `where` reports SQLite cannot read, the same line offers `set-aside` alone.
 

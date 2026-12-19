@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Prints an execute-runner Workflow run's checkpoint from its journal. Usage: run-checkpoint.py [--from <label>] [--tree-hash <hash12>] [--replay <out.js> --plan <planName> --repo-root <path>] -- <folder>..., absolute run folders oldest first.
-# Exit 1: --replay refused, a --from label with no recorded stage, a --tree-hash the newest run's diff:blocked capture does not hold, or a folder that is not <slug>/<session id>/subagents/workflows/<runId> under ~/.claude/projects. Exit 2: --replay without --plan and --repo-root, --replay with --from but no --tree-hash, a malformed --from or --tree-hash, an unreadable journal or summary, a non-JSON line before the last, or an entry missing a field read here. Exit 3: the newest run may still be live.
+# Exit 1: --replay refused, a --from label with no recorded stage or one naming the verify:untested child, a --tree-hash the newest run's diff:blocked capture does not hold, or a folder that is not <slug>/<session id>/subagents/workflows/<runId> under ~/.claude/projects. Exit 2: --replay without --plan and --repo-root, --replay with --from but no --tree-hash, a malformed --from or --tree-hash, an unreadable journal or summary, a non-JSON line before the last, or an entry missing a field read here. Exit 3: the newest run may still be live.
 import argparse
 import datetime
 import hashlib
@@ -117,16 +117,21 @@ def is_capture(s):
 def cut(stages, label):
     if label == "plan:index":
         fail("no recorded stage plan:index to resume from", 1)
+    if label.startswith("review:untested:"):
+        fail("the verify:untested child is not a resume point", 1)
+    # A cut at review keeps the runner stages before the first review-mr child and only that child's results, so only its agents that died, or kid, run again.
+    # The fix round after such a cut runs live, so the runner stops replaying and the verify:untested child, which runs later, gets no replay and would leave its results unused.
+    at = next((i for i, s in enumerate(stages) if s["child"]), None)
+    end = next((i for i, s in enumerate(stages) if at is not None and i > at and not s["child"]), len(stages))
+    first = stages[at:end] if at is not None else []
     kid = label[len("review:"):] if label.startswith("review:") else None
     # A review-mr reviewer's own label begins review:, so the label as printed also names that child.
-    if kid and not any(s["child"] and s["label"] == kid for s in stages):
+    if kid and not any(s["child"] and s["label"] == kid for s in first):
         kid = label
-    # A cut at review keeps the runner stages before review-mr and every child result, so only the child agents that died, or kid, run again.
     if label == "review" or kid:
-        at = next((i for i, s in enumerate(stages) if s["child"]), None)
-        if at is None or (kid and not any(s["child"] and s["label"] == kid for s in stages)):
+        if at is None or (kid and not any(s["child"] and s["label"] == kid for s in first)):
             fail("no recorded stage %s to resume from" % label, 1)
-        kept = [s for s in stages[at:] if s["child"] and s["result"] is not None and s["label"] != kid]
+        kept = [s for s in first if s["child"] and s["result"] is not None and s["label"] != kid]
         return stages[:at] + kept
     at = next((i for i, s in enumerate(stages) if not s["child"] and s["label"] == label), None)
     if at is None:

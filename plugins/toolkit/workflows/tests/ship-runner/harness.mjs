@@ -351,6 +351,8 @@ const FINDING_NAME = 'src/a.js: Null widget'
 const CARRY = { ...ARGS, carriedFindings: [FINDING] }
 const CARRY_VERIFY = { dir: '/repo', command: 'bash tests/run.sh', failing: ['old check'], testDirs: ['tests/'] }
 const CARRY_V = { ...CARRY, carriedVerify: CARRY_VERIFY }
+const DIRECTION = 'Move the wake guard into src/b.js and call it from src/a.js before the spawn.'
+const DIRECTED = { ...ARGS, carriedFindings: [{ ...FINDING, direction: DIRECTION }] }
 const VERIFY_CMD = "cd '/repo' && bash tests/run.sh"
 const carriedFixOf = (changedPaths) => ({ 'carried:fix': { sha: F, pushed: true, changedPaths, ...ok } })
 const recheckOf = (resolved, verify = { exitCode: 0, failing: [] }) => ({ 'carried:recheck': { findings: [{ file: FINDING.file, title: FINDING.title, resolved, evidence: 'The exporter returns early on a null widget.' }], verify, ...ok } })
@@ -931,6 +933,45 @@ const cases = [
   ['carried findings under ceiling none run no carried stage', async () => {
     const { prompts } = await run({}, { ...CARRY, ceiling: 'none', mr: PR })
     return same(labels(prompts), ['prep:state'])
+  }],
+  ['a direction reaches the carried:fix prompt whole', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    return prompts['carried:fix'].includes(`- ${FINDING_NAME}: DIRECTION: ${DIRECTION} (this fix may change any of the plan's paths: src/a.js, src/b.js)`)
+  }],
+  ['the path check lets a fix with a direction change another plan path', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/b.js']), ...fixPathsOf([F, ['src/a.js', 'src/b.js']]) }, DIRECTED)
+    return same({ blocked: result.blocked, merged: result.merged }, { blocked: [], merged: { sha: M, kind: 'merge' } })
+  }],
+  ['the path check lets a fix with no direction change another plan path too, because only the prompt limits it to the named files', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/b.js']), ...fixPathsOf([F, ['src/a.js', 'src/b.js']]) }, CARRY)
+    return same(result.blocked, [])
+  }],
+  ['a direction of exactly 1000 characters reaches the carried:fix prompt', async () => {
+    const long = 'x'.repeat(1000)
+    const { prompts } = await run(CARRIED_RUN, { ...DIRECTED, carriedFindings: DIRECTED.carriedFindings.map((f) => ({ ...f, direction: long })) })
+    return prompts['carried:fix'].includes(`DIRECTION: ${long} (`)
+  }],
+  ['a directed fix that changes a path outside the plan paths still blocks, direction', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/c.js']) }, DIRECTED)
+    return same(result.blocked, ["The implementer carried:fix changed src/c.js, outside the plan's paths and the test files under the carried test directories, or on a hands-off path."])
+  }],
+  ['a direction with a newline throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: 'a\nb' }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['a direction over 1000 characters throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: 'x'.repeat(1001) }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['an empty direction throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: '' }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['a finding with no direction keeps the files-named rule in the carried:fix prompt', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY)
+    const p = prompts['carried:fix']
+    return same({ named: p.includes('with the smallest change inside the files the findings name.'), other: p.includes('Edit no other file.'), directed: p.includes('DIRECTION') }, { named: true, other: true, directed: false })
+  }],
+  ['a directed finding carried:fix prompt holds neither the files-named rule nor Edit no other file, direction', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    const p = prompts['carried:fix']
+    return same({ named: p.includes('inside the files the findings name'), other: p.includes('Edit no other file.'), limits: p.includes('Edit no file outside those limits.') }, { named: false, other: false, limits: true })
+  }],
+  ['a directed finding carried:recheck prompt names the plan paths, direction', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    const p = prompts['carried:recheck']
+    return same({ read: p.includes("for a finding with a DIRECTION, each of the plan's paths that the fix commit changed"), paths: p.includes("any of the plan's paths: src/a.js, src/b.js") }, { read: true, paths: true })
   }],
   ['a pending pipeline blocks', async () => {
     const { result } = await run({ 'pipeline:watch:1': watchOf('pending', C) })

@@ -35,6 +35,13 @@ source_refs:
 - A frontmatter key that a rule checks must be in `VALIDATED_KEYS` in `validate-plan.py`. The parser consumes the indented block of any other key opaquely, so a check on that key never sees a list. For a key in the set, a bare `key:` parses as an empty string and an indented list under it parses as a list, which `check_run_options` reports as `must be a single value, not a list`.
 - `MODEL_RE` and `EFFORTS` in `validate-plan.py` mirror the model value regex and the effort set in `scripts/resolve-models.sh`, where `inherit` is handled before the effort check. No check compares them, so a change to one must be made in the other.
 
+## Covers, held and carried lines
+
+- `parse_covers_line` in `validate-plan.py` returns `(entries, error)` and checks, in order, an empty line, an empty entry, a glob character, an absolute entry, a `.` or `..` segment, whitespace inside an entry, and then a duplicate entry. `check_covers` runs only on unfenced lines of the Validation Steps section, and refuses a second `Covers:` line after a step start, a `###` heading or a `N.` or `N)` line at column 0. `plan-index.py` loads `validate-plan.py` through `importlib` for this parser, and `validate-plan.py` never loads `plan-index.py`, because it sits in the ship opening's `COPY_SET` and the copy holds no `plan-index.py`.
+- `SETTLE_RE` counts only `Finding fixed:`, `Finding intentional:`, `Finding did not matter:` and `Finding for the PR:` as settle lines, so `Finding refuted:`, `Finding unreproduced:` and `Finding untested:` never settle a `Finding held:` line.
+- `carried_pending(body, prefixes, name)` reads only unfenced lines under Plan Changes During Execution. Only the latest `Carried validation:` line of a repo name can settle its fixes: a `passed` line, or a `failed` line with a later `Validation step accepted: <n> (` line for each step it names. That line settles the last `Carried fix:` of its sha and every earlier fix, and shas compare by prefix in both directions. A malformed `Carried validation: <sha> ...` line, one that `CARRIED_VAL_ANY_RE` matches and the full pattern does not, still counts as the latest line and settles nothing.
+- A `Finding for the PR: <file>: Carried validation failed on <short sha>` line spends the one fix exit only when it belongs to this repo, by its `<name>: ` lead or its root prefix, and no settled carried validation follows it.
+
 ## Testing a section rule
 
 - A fixture set for a "line in a section" rule needs a positive case, a grandfathered case, and three shapes that target one code path each: the line under the wrong section, the line only inside a fence, and the bare form beside the bullet form.

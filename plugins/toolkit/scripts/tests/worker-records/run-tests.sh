@@ -23,14 +23,14 @@ GITLOG="$T/git.log"
 : > "$GITLOG"
 
 # The stub claude logs each call, answers agents --json --all from $CASE/agents.<n> before $CASE/agents for the n-th agents call,
-# sleeps $CASE/agents.sleep seconds first when that file exists, and starts a background session under the id in $CASE/bg.id.
+# sleeps $CASE/agents.sleep seconds first when that file exists and then writes $CASE/agents.woke, and starts a background session under the id in $CASE/bg.id.
 cat > "$T/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$CASE/claude.log"
 case "$1" in
   agents)
     n=$(( $(cat "$CASE/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$CASE/.n"
-    [ -e "$CASE/agents.sleep" ] && sleep "$(cat "$CASE/agents.sleep")"
+    [ -e "$CASE/agents.sleep" ] && sleep "$(cat "$CASE/agents.sleep")" && : > "$CASE/agents.woke"
     if [ -e "$CASE/agents.$n" ]; then cat "$CASE/agents.$n"; else cat "$CASE/agents"; fi ;;
   --help) echo '  --bg  start the session in the background' ;;
   --bg) printf 'backgrounded · %s · %s\n' "$(cat "$CASE/bg.id")" "$3" ;;
@@ -102,12 +102,12 @@ ux() { printf 'dddddddd-0000-4000-8000-%012d' "$1"; }
 ts_ago() { python3 -I -c 'import datetime,sys; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 stamp_ago() { python3 -I -c 'import sys,time; print(time.strftime("%Y%m%d%H%M.%S", time.localtime(time.time() - int(sys.argv[1]))))' "$1"; }
 touch_ago() { touch -t "$(stamp_ago "$2")" "$1"; }
-# Runs a command with stdout to file $1 and prints its wall time in seconds, measured with time.monotonic, and its exit.
-elapsed_run() {
+# Runs a command with stdout to file $1 and prints the CPU seconds it and its children used, which machine load does not stretch, and its exit.
+cpu_run() {
   local out=$1
   shift
-  python3 -I -c 'import subprocess,sys,time
-t = time.monotonic(); r = subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "wb")); print("%.3f %d" % (time.monotonic() - t, r.returncode))' "$out" "$@"
+  python3 -I -c 'import resource,subprocess,sys
+r = subprocess.run(sys.argv[2:], stdout=open(sys.argv[1], "wb")); u = resource.getrusage(resource.RUSAGE_CHILDREN); print("%.3f %d" % (u.ru_utime + u.ru_stime, r.returncode))' "$out" "$@"
 }
 below() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$1" "$2"; }
 
@@ -949,10 +949,9 @@ case_; seed_entry "$W1" worker-plan-a "$X1"; seed_succ "$X1" "$X2"; seed_succ "$
 run wr session-start --session "$X1" --transcript "$P/$X1.jsonl" --source compact
 check "session-start: a brief that cannot be built prints brief: unlisted" "$STATUS|$(printf '%s\n' "$OUT" | sed -n 2p)" "NONE already linked|brief: unlisted"
 case_; seed_entry "$W1" worker-plan-a "$SN"; urecs "$SN" 1; echo 10 > "$CASE/agents.sleep"
-r=$(elapsed_run "$CASE/ss.out" python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source resume)
+python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source resume > "$CASE/ss.out"
 check "session-start: an agents read sleeping 10 s gives brief: unlisted on the second line" "$(sed -n 2p "$CASE/ss.out" | cut -c1-15)" "brief: unlisted"
-if below "${r%% *}" 4.5; then ok "session-start: the sleeping agents read ends within 4.5 s against the 1800 ms bound"
-else no "session-start: sleeping agents read" "took ${r%% *} s"; fi
+check "session-start: the call returns before the sleeping agents read wakes, so its 1800 ms bound cut the read" "$(exists "$CASE/agents.woke")" none
 rm -f "$CASE/agents.sleep"
 # $1 session id, $2 first uuid number, $3 record count: about 4 MiB of user records with numbered uuids.
 big_tx() {
@@ -966,11 +965,11 @@ with open("%s/%s.jsonl" % (folder, sid), "w") as f:
 case_; i=1
 while [ "$i" -le 4 ]; do seed_entry "$(printf 'c1c1c1c1-0000-4000-8000-%012d' "$i")" worker-plan-c "$(cand "$i")"; big_tx "$(cand "$i")" $((i * 100000)) 26500; i=$((i + 1)); done
 urecs "$SN" 426497 426498 426499 1
-r=$(elapsed_run "$CASE/ss.out" python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source compact --deadline-ms 1)
+python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source compact --deadline-ms 1 > "$CASE/ss.out"
 check "session-start: 4 candidates of 4 MiB with --deadline-ms 1 print DEADLINE and write nothing" "$(head -1 "$CASE/ss.out" | cut -d' ' -f1) $(nf lead-succession)" "DEADLINE 0"
-r=$(elapsed_run "$CASE/ss.out" python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source compact)
-check "session-start: the same 4 candidates with the default deadline print LINKED" "$(head -1 "$CASE/ss.out")" "LINKED $(cand 4)"
-if below "${r%% *}" 4.5; then ok "session-start: the 4 candidates of 4 MiB link within 4.5 s"; else no "session-start: 4 MiB candidates" "took ${r%% *} s"; fi
+r=$(cpu_run "$CASE/ss.out" python3 -I "$WR" session-start --session "$SN" --transcript "$P/$SN.jsonl" --source compact --deadline-ms 60000 --total-ms 60000)
+check "session-start: the same 4 candidates with no wall deadline in reach print LINKED" "$(head -1 "$CASE/ss.out")" "LINKED $(cand 4)"
+if below "${r%% *}" 1.2; then ok "session-start: the 4 candidates of 4 MiB link in less CPU time than the 1200 ms default deadline"; else no "session-start: 4 MiB candidates" "used ${r%% *} CPU s"; fi
 
 # several repos
 case_

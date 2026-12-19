@@ -13,6 +13,8 @@ Date: 2026-11-10
 
 Status: Accepted
 
+Amended by [0039](0039-lower-bar-paths-and-one-test-for-untested-findings.md), which replaces the fixed 0.6 in the cap split with each finding's own bar, so a code finding on a lower-bar path splits at 0.3.
+
 ## Context
 
 The execute flow reran a blocked plan with no limit, and each fresh run ran every implementer, validation and panel again. The runner bounded fix rounds per run, never per plan. A blocked run had no path but a full rerun: a completed blocked run replayed whole returns the same blocked list, and a `resumeFromRunId` resume replays the cached `plan:index` with its old sha256, so a note write between runs stops every resumed worker on the plan note sha check.

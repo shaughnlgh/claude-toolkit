@@ -1,14 +1,15 @@
 export const meta = {
   name: 'execute-runner',
-  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then runs it through a baseline check, one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, or from the diffBases entry of each repo when repos is set, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
+  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then runs it through a baseline check, one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported, on an unblocked run one verify-only review-mr child that tests each cold read, no-verdict and corroborated finding once, at most 16, and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, or from the diffBases entry of each repo when repos is set, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
   phases: [
     { title: 'Prep', detail: 'a verifier indexes the plan note by path, with repos one implementer per top-level root writes and removes one file as the edit check, then a verifier records the branch, the tree status and the baseline verify result' },
     { title: 'Implement', detail: 'one implementer per Implementation Step, in order' },
-    { title: 'Verify', detail: 'verifier runs the Validation Steps, one implementer fix round on a failure' },
+    { title: 'Verify', detail: 'verifier captures the tree and runs every Validation Step that is not [once], one implementer fix round on a failure, then reruns only the steps a changed path reaches and carries the rest' },
     { title: 'Red team', detail: 'verifier captures the diff, the review-mr child runs the panel chosen by changed path and two cold dimensions' },
     { title: 'Fix', detail: 'one round over the confirmed findings, verifier rechecks, bounded by maxFixRounds and fixBudget. Under nits fix the nits ride round 1 and start it alone outside a seat run, and a seat run starts no round for nits alone' },
-    { title: 'Cold read', detail: 'verifier recaptures the diff, one cold code-reviewer reads it' },
-    { title: 'Doc pass', detail: 'implementer runs the Doc Update Pass, verifier revalidates and captures the post-doc diff' },
+    { title: 'Cold read', detail: 'verifier recaptures the diff, one cold code-reviewer reads it, then on an unblocked run the verify-only review-mr child tests each cold read, no-verdict and corroborated finding once' },
+    { title: 'Doc pass', detail: 'implementer runs the Doc Update Pass, verifier captures the post-doc diff and reruns each step with no real result on that tree' },
+    { title: 'Once', detail: 'verifier runs each [once] step that no earlier run of the plan ran, once, on the final tree' },
     { title: 'Remember', detail: 'implementer routes the durable facts, only when nothing blocked' },
     { title: 'Finish', detail: 'on a blocked run outside a seat run, a verifier captures the tree once as the blocked tree' },
   ],
@@ -24,7 +25,7 @@ if (typeof a === 'string') {
 if (REPLAY && a) a = { ...REPLAY.args, scratchDir: a.scratchDir, ...(a.fixBudget != null ? { fixBudget: a.fixBudget } : {}) }
 const REQUIRED = ['planName', 'repoRoot', 'repoName', 'planPath', 'recallHits', 'scratchDir', 'pluginRoot', 'vaultRoot']
 if (!a || REQUIRED.some((k) => typeof a[k] !== 'string' || !a[k])) {
-  throw new Error('execute-runner requires args: {planName, repoRoot, repoName, planPath, recallHits, scratchDir, pluginRoot, vaultRoot, knownEvidence?, verifyCommand?, baselineFailing?, priorChangedPaths?, maxFixRounds?, fixBudget?, reviewRules?, reviewMr?, inWorktree?, models, e2e?, nits?, seatRun?, diffBase?, repos?, diffBases?, seatSync?, seatCommitRoots?}')
+  throw new Error('execute-runner requires args: {planName, repoRoot, repoName, planPath, recallHits, scratchDir, pluginRoot, vaultRoot, knownEvidence?, verifyCommand?, baselineFailing?, priorChangedPaths?, maxFixRounds?, fixBudget?, reviewRules?, reviewMr?, inWorktree?, models, e2e?, nits?, seatRun?, diffBase?, repos?, diffBases?, seatSync?, seatCommitRoots?, onceRan?}')
 }
 if (a.maxFixRounds != null && !(Number.isInteger(a.maxFixRounds) && a.maxFixRounds >= 0)) {
   throw new Error(`execute-runner maxFixRounds must be a non-negative integer, got ${JSON.stringify(a.maxFixRounds)}`)
@@ -36,6 +37,7 @@ if (a.reviewRules != null && typeof a.reviewRules !== 'string') throw new Error(
 const isStrList = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string')
 if (a.baselineFailing != null && !isStrList(a.baselineFailing)) throw new Error(`execute-runner baselineFailing must be an array of strings when given, got ${JSON.stringify(a.baselineFailing)}`)
 if (a.priorChangedPaths != null && !isStrList(a.priorChangedPaths)) throw new Error(`execute-runner priorChangedPaths must be an array of strings when given, got ${JSON.stringify(a.priorChangedPaths)}`)
+if (a.onceRan != null && !isStrList(a.onceRan)) throw new Error(`execute-runner onceRan must be an array of strings when given, got ${JSON.stringify(a.onceRan)}`)
 if (a.inWorktree != null && typeof a.inWorktree !== 'boolean') throw new Error(`execute-runner inWorktree must be a boolean when given, got ${JSON.stringify(a.inWorktree)}`)
 const isModelEntry = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => (k === 'model' || k === 'effort') && typeof x === 'string')
 if (!a.models || typeof a.models !== 'object' || Array.isArray(a.models) || !Object.keys(a.models).length || !Object.values(a.models).every(isModelEntry)) throw new Error(`execute-runner requires models: the agents object scripts/resolve-models.sh prints. execute-runner models must map agent names to {model, effort} objects, got ${JSON.stringify(a.models)}`)
@@ -149,9 +151,10 @@ const sectionsIn = (lines, outside, name) => {
 const rulesLines = REVIEW_RULES.split('\n')
 const bullets = (text) => text.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('- '))
   .map((l) => l.slice(2).trim().split(/\s/)[0].replace(/^[`'"]+/, '').replace(/[`'".,:;]+$/, '')).filter(Boolean)
-// A several-repos run joins each repo's REVIEW.md under a line REVIEW.md of <name>:, so its High-risk paths apply under that repo's root only.
-const extraHighRisk = { any: [], scoped: [] }
-if (REVIEW_RULES) {
+// A several-repos run joins each repo's REVIEW.md under a line REVIEW.md of <name>:, so a section's paths apply under that repo's root only.
+const pathsUnder = (heading) => {
+  const out = { any: [], scoped: [] }
+  if (!REVIEW_RULES) return out
   const parts = [{ prefix: null, lines: [] }]
   for (const line of rulesLines) {
     const m = MULTI ? /^REVIEW\.md of (.+):$/.exec(line.trim()) : null
@@ -160,11 +163,16 @@ if (REVIEW_RULES) {
     else parts[parts.length - 1].lines.push(line)
   }
   for (const p of parts) {
-    const found = bullets(sectionsIn(p.lines, outsideFence(p.lines), 'High-risk paths'))
-    if (p.prefix === null) extraHighRisk.any.push(...found)
-    else extraHighRisk.scoped.push(...found.map((b) => p.prefix + b))
+    const found = bullets(sectionsIn(p.lines, outsideFence(p.lines), heading))
+    if (p.prefix === null) out.any.push(...found)
+    else out.scoped.push(...found.map((b) => p.prefix + b))
   }
+  return out
 }
+const extraHighRisk = pathsUnder('High-risk paths')
+const lowerBar = pathsUnder('Lower-bar paths')
+// review-mr takes only distinct repo-relative entries, so an absolute bullet is left out.
+const LOWER_BAR_PATHS = [...new Set(MULTI ? lowerBar.scoped.concat(PREFIXES.flatMap((x) => lowerBar.any.map((e) => x + e))) : lowerBar.any)].filter((p) => !p.startsWith('/'))
 const firstLine = (s) => String(s || '').split('\n')[0].trim().replace(/\.$/, '')
 const str = { type: 'string' }
 const num = { type: 'number' }
@@ -177,10 +185,12 @@ const SHA256 = /^[0-9a-f]{64}$/
 const E2E_MARK = /^(?:[0-9]+[.)]\s+)?\[e2e\]/
 // plan-index.py's SHOTS_MARK, so a relayed shots flag that the heading does not carry fails the index check.
 const SHOTS_MARK = /^(?:[0-9]+[.)]\s+)?\[e2e\]\s*\[shots\]/
+// plan-index.py's ONCE_MARK, so a relayed once flag that the heading does not carry fails the index check.
+const ONCE_MARK = /^(?:[0-9]+[.)]\s+)?(?:\[e2e\]\s*(?:\[shots\]\s*)?)?\[once\]/
 const PLAN_INDEX = obj({ error: str, sha256: str,
   sections: list(obj({ name: str, line: num })),
   implementationSteps: list(obj({ heading: str, line: num })),
-  validationSteps: list(obj({ heading: str, line: num, e2e: bool, shots: bool })) })
+  validationSteps: list(obj({ heading: str, line: num, e2e: bool, shots: bool, once: bool, covers: strList, coversError: str })) })
 let replaying = REPLAY !== null
 let lastLabel = null
 // Returns the next recorded result for a label until the first label with none left, then calls agent() for that call and every later one.
@@ -208,7 +218,7 @@ phase('Prep')
 lastLabel = 'plan:index'
 const planIndex = await agent(`Run exactly this command and nothing else, and change no file:
 bash ${a.pluginRoot}/scripts/vault-fs.sh index '${PLAN_REL}'
-It prints one JSON object. Return its sha256, sections, implementationSteps and validationSteps as printed, every string character for character and every number unchanged, and error as an empty string. Return shots as false for a Validation Step whose printed entry has no shots key. If the command exits non-zero or prints no JSON object, return error as its output, sha256 as an empty string and every list empty. Return raw structured data only.`,
+It prints one JSON object. Return its sha256, sections, implementationSteps and validationSteps as printed, every string character for character and every number unchanged, and error as an empty string. Return shots and once as false, covers as an empty list and coversError as an empty string for a Validation Step whose printed entry has no such key. If the command exits non-zero or prints no JSON object, return error as its output, sha256 as an empty string and every list empty. Return raw structured data only.`,
   { label: 'plan:index', phase: 'Prep', schema: PLAN_INDEX, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
 // The index relays start lines only, so a slipped one fails this order check or an anchor a worker checks before it acts.
 const indexProblem = ((ix) => {
@@ -227,6 +237,7 @@ const indexProblem = ((ix) => {
     : !rising(ix.validationSteps) || !inside(ix.validationSteps, 'Validation Steps') ? 'a Validation Step line falls outside its section or out of order'
     : ix.validationSteps.some((s) => s.e2e !== E2E_MARK.test(s.heading)) ? 'a Validation Step e2e flag does not match its heading'
     : ix.validationSteps.some((s) => s.shots === true && !SHOTS_MARK.test(s.heading)) ? 'a Validation Step shots flag does not match its heading'
+    : ix.validationSteps.some((s) => (s.once === true) !== ONCE_MARK.test(s.heading)) ? 'a Validation Step once flag does not match its heading'
     : ''
   return why ? `The plan index for ${a.planPath} is inconsistent: ${why}` : null
 })(planIndex)
@@ -255,7 +266,9 @@ const planBlock = (title, name) => {
   return block(title, r ? pointer(r) : '')
 }
 const implItems = ix.implementationSteps.length ? stepRanges(ix.implementationSteps, 'Implementation Steps') : []
-const validationParsed = ix.validationSteps.length ? stepRanges(ix.validationSteps, 'Validation Steps') : []
+const validationParsed = ix.validationSteps.length ? stepRanges(ix.validationSteps, 'Validation Steps')
+  .map((s, i) => ({ ...s, n: i + 1, once: s.once === true, covers: isStrList(s.covers) ? s.covers : [], coversError: s.coversError || '' })) : []
+const onceSteps = validationParsed.filter((s) => s.once).map((s) => s.n)
 const hasValidation = validationParsed.length > 0
 const e2eSteps = validationParsed.map((s, i) => (s.e2e ? i + 1 : 0)).filter(Boolean)
 const shotSteps = validationParsed.map((s, i) => (s.shots === true ? i + 1 : 0)).filter(Boolean)
@@ -270,9 +283,11 @@ const E2E_RULE = E2E_OUTCOME && e2eSteps.length ? `End-to-end STEPs: ${e2eSteps.
 const SEAT_STACK = MULTI ? 'The running local stack serves the main checkouts under REPOS, and serves each module from its installed copy in the project\'s main checkout. No worker edits an installed copy, and a module fix goes to that module\'s root under REPOS. ' : `The running local stack serves ${a.repoRoot}. `
 const SEAT_RUN_RULE = SEAT_RUN ? `${SEAT_STACK}Run every STEP against it${E2E_RULE ? ' apart from the end-to-end STEPs named above' : ', the end-to-end STEPs included'}, and report manual only for a step that needs a human. An end-to-end STEP is never pre-existing. ` : ''
 const SEAT_SYNC_RULE = SEAT_RUN && SEAT_SYNC.length ? `Before the first STEP, run each of these sync commands in order, each as its own Bash call, and run them no other time:\n${SEAT_SYNC.map((x) => `cd '${x.dir}' && ${x.command}`).join('\n')}\nThey write the installed module files by design, so running them edits no file of the slice. If one exits non-zero, run no STEP and return every STEP as fail with the sync output as evidence. ` : ''
-const settleE2E = (v) => (v ? { ...v, results: v.results.map((r, i) => {
-  const s = { ...r, screenshots: isStop(r) ? [] : shotsOf(r, i + 1) }
-  if (!e2eSteps.includes(i + 1) || isStop(r)) return s
+// ns holds the step number of each result in order.
+const settleE2E = (v, ns) => (v ? { ...v, results: v.results.map((r, i) => {
+  const n = ns[i] || 0
+  const s = { ...r, screenshots: isStop(r) ? [] : shotsOf(r, n) }
+  if (!e2eSteps.includes(n) || isStop(r)) return s
   if (E2E_OUTCOME) return { ...s, ...E2E_OUTCOME, screenshots: [] }
   return SEAT_RUN && s.status === 'pre-existing' ? { ...s, status: 'fail' } : s
 }) } : v)
@@ -280,11 +295,10 @@ const validationCount = validationParsed.length
 // An e2e step that runs for real gets its own verifier, because one verifier over many e2e steps can run out its context.
 const SPLIT = !E2E_OUTCOME && e2eSteps.length > 0
 const blockOf = (ns) => ns.map((n) => `STEP ${n}:\n${pointer(validationParsed[n - 1])}`).join('\n\n')
-const groupsOf = (label) => {
-  const all = validationParsed.map((_, i) => i + 1)
-  if (!SPLIT) return [[label, all]]
+const groupsOf = (label, ns) => {
+  if (!SPLIT) return ns.length ? [[label, ns]] : []
   const out = []
-  for (const n of all) {
+  for (const n of ns) {
     const last = out[out.length - 1]
     if (e2eSteps.includes(n)) out.push([`${label}:e2e:${n}`, [n]])
     else if (last && !last[0].includes(':e2e:')) last[1].push(n)
@@ -318,19 +332,31 @@ const TAG = { type: 'string', enum: ['important', 'nit', 'pre-existing'] }
 const clamp = (n) => Math.min(1, Math.max(0, Number(n) || 0))
 const round2 = (n) => Math.round(clamp(n) * 100) / 100
 const scoreOf = (f) => round2(0.5 * clamp(f.impact) + 0.3 * clamp(f.likelihood) + 0.2 * clamp(f.confidence))
-const cited = (f) => typeof f.citation === 'string' && f.citation.trim().length > 0
 const THRESHOLD = 0.6
+const LOWER_BAR = 0.3
+const UNTESTED_CAP = 16
+const isDoc = (f) => typeof f.file === 'string' && (/(^|\/)docs\//.test(f.file) || f.file.endsWith('.md'))
+const onLower = (file) => typeof file === 'string' && LOWER_BAR_PATHS.some((e) => file === e || (e.endsWith('/') && file.startsWith(e)))
+const barOf = (f) => (isDoc(f) ? 0 : onLower(f.file) ? LOWER_BAR : THRESHOLD)
+// A confirmed finding is held and fixed against its own bar, and a doc finding's bar of 0 holds at THRESHOLD.
+const holdBar = (f) => (typeof f.bar === 'number' && f.bar > 0 ? f.bar : THRESHOLD)
+const lineOfF = (f) => (Number.isInteger(f.line) ? f.line : Number((/:(\d+)/.exec(f.citation || '') || [])[1]) || null)
+const near = (x, y) => x.file === y.file && x.dimension !== y.dimension && lineOfF(x) !== null && lineOfF(y) !== null && Math.abs(lineOfF(x) - lineOfF(y)) <= 3
+const withCorroboration = (all) => all.map((f) => ({ ...f, corroboratedBy: [...new Set(all.filter((g) => g !== f && near(f, g)).map((g) => g.dimension))] }))
 
 const BASELINE = obj({ branch: str, status: strList, verify: obj({ command: str, exitCode: num, failing: strList }) })
 const STEP = obj({ changedPaths: strList, deviations: strList, checksRun: strList, result: str, blockers: strList, topicMaterial: str })
 const FIX = obj({ ...STEP.properties, skipped: list(obj({ key: str, step: str })) })
-const VALIDATION = obj({ results: list(obj({ step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList })) })
-const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
+const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList }
+const VALIDATION = obj({ results: list(obj(RESULT)) })
+// The first pass also relays each step's Covers line as read and its entries missing from the tree.
+const VALIDATION_FIRST = obj({ results: list(obj({ ...RESULT, coversSeen: str, coversMissing: strList })) })
+const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, pathHashes: list(obj({ path: str, hash12: str })), ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
 const EDIT_CHECK = obj({ written: bool, removed: bool, refusal: str })
 const RECHECK = obj({ results: list(obj({ file: str, title: str, resolved: bool, evidence: str })) })
 const COLD = { type: 'object', properties: { findings: list({ type: 'object',
-  properties: { file: str, title: str, issue: str, fix: str, tag: TAG, impact: unit, likelihood: unit, confidence: unit, citation: str, verified: bool },
-  required: ['file', 'title', 'issue', 'fix', 'tag', 'impact', 'likelihood', 'confidence', 'verified'] }) }, required: ['findings'] }
+  properties: { file: str, title: str, issue: str, fix: str, tag: TAG, impact: unit, likelihood: unit, confidence: unit, citation: str },
+  required: ['file', 'title', 'issue', 'fix', 'tag', 'impact', 'likelihood', 'confidence'] }) }, required: ['findings'] }
 const DOCPASS = obj({ docsUpdated: strList, deferred: strList, distributed: strList, changedPaths: strList, blockers: strList, topicMaterial: str })
 const REMEMBER = obj({ proposals: list(obj({ path: str, action: str, scratch: str, factsFrom: strList })), topicsUpdated: strList, rememberLine: str, blockers: strList })
 const key = (f) => `${f.file}: ${f.title}`
@@ -363,7 +389,7 @@ const EXTERNAL_PROMPT = 'You are CodeRabbit, Copilot, or a senior engineer on an
 const REPO_FLAGS = (a.repos || []).map((r) => ` --repo '${r.root}'${SEAT_RUN ? ` --repo-base '${r.root}=${a.diffBases[r.root]}'` : ''}`).join('')
 const CAPTURE_PROMPT = `Run exactly this command and nothing else, and change no file:
 python3 ${a.pluginRoot}/scripts/slice-capture.py --scratch '${S}' --base ${DIFF_BASE} --root '${a.repoRoot}'${REPO_FLAGS}
-It prints one JSON object. Return its diffPath, hash12, empty and paths${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths empty. Return raw structured data only. ${GIT_RULE}`
+It prints one JSON object. Return its diffPath, hash12, empty, paths and pathHashes${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths and pathHashes empty. Return raw structured data only. ${GIT_RULE}`
 const SHARED = `${CONTEXT}
 
 ${planRead(STOP)}
@@ -396,8 +422,11 @@ let panelRule = 'standing'
 let fixed = []
 let keptForSteps = []
 let open = []
-let coldResidual = null
-let coldUnverified = null
+let held = []
+let cold = null
+let untestedReview = null
+let contextBlock = null
+const tested = { confirmed: [], refuted: [], unreproduced: [], untested: [], preExisting: [] }
 let fixAttempts = 0
 let docPass = null
 let remember = null
@@ -406,6 +435,13 @@ let diffFinal = null
 let diffPost = null
 let blockedAt = null
 let blockedTree = null
+// last[n] = { label, capture, result }: step n's last real result and the tree capture it ran on.
+const last = {}
+// The capture taken after the last worker stage that ran before the red team, so a later path change is validation output.
+let workTree = null
+const passes = []
+const undeclared = new Map()
+const onceRanSteps = []
 
 const halt = (sentence) => {
   if (!blocked.length) blockedAt = lastLabel
@@ -432,16 +468,70 @@ const implementBrief = (i) => [planBlock('OBJECTIVE', 'Objective'), planBlock('C
   planBlock('VALIDATION STEPS', 'Validation Steps'), planBlock('RISKS', 'Risks'), planBlock('PLAN CHANGES DURING EXECUTION', 'Plan Changes During Execution'), block('STEPS', stepMap(i)), block('YOUR STEP', pointer(implItems[i])), changedBlock('ALREADY CHANGED')].join('\n\n')
 const failingOf = (v) => v.results.filter((r) => r.status === 'fail')
 const lineOf = (r) => `${firstLine(r.step)}: ${r.evidence}`
+const EARLIER = 'ran in an earlier run of this plan'
+// A carried result never counts as a pass of the tree, and a once step that an earlier run ran is the only not-run entry allPass accepts.
 const setValidation = (v, runs) => {
+  const real = v.results.filter((r) => !r.carriedFrom)
   validation = {
     results: v.results,
     runs,
-    allPass: v.results.length > 0 && v.results.every((r) => r.status === 'pass'),
-    manualChecks: v.results.filter((r) => r.status === 'manual').map(lineOf),
-    preExisting: v.results.filter((r) => r.status === 'pre-existing').map(lineOf),
-    deferred: v.results.filter((r) => r.status === 'deferred').map((r) => firstLine(r.step)),
+    allPass: v.results.length > 0 && v.results.every((r) => (r.status === 'pass' && !r.carriedFrom) || (r.status === 'not-run' && r.evidence === EARLIER)),
+    manualChecks: real.filter((r) => r.status === 'manual').map(lineOf),
+    preExisting: real.filter((r) => r.status === 'pre-existing').map(lineOf),
+    deferred: real.filter((r) => r.status === 'deferred').map((r) => firstLine(r.step)),
+    passes,
   }
 }
+const undeclare = (n, why) => {
+  if (undeclared.has(n)) return
+  undeclared.set(n, why)
+  planChanges.push(`Validation Step ${n} declares no usable Covers line (${why}), so it reruns in every pass.`)
+}
+const usable = (s) => !undeclared.has(s.n)
+// Duplicated in scripts/plan-index.py: workflow scripts share no module.
+const reaches = (covers, changed) => !covers.length || changed.some((p) => covers.some((e) => p === e || (e.endsWith('/') && p.startsWith(e))))
+const hashes = (d) => new Map((d && Array.isArray(d.pathHashes) ? d.pathHashes : []).map((x) => [x.path, x.hash12]))
+// The paths whose content differs between two captures, or null when either lacks pathHashes.
+const changedBetween = (x0, y0) => {
+  if (!x0 || !y0 || !Array.isArray(x0.pathHashes) || !Array.isArray(y0.pathHashes)) return null
+  const x = hashes(x0)
+  const y = hashes(y0)
+  return [...new Set([...x.keys(), ...y.keys()])].filter((p) => x.get(p) !== y.get(p))
+}
+// A step reruns when it has no real result, declares nothing usable, did not pass, or a changed path reaches its Covers line.
+const rerun = (n, now) => {
+  const s = validationParsed[n - 1]
+  const l = last[n]
+  const changedNow = l ? changedBetween(l.capture, now) : null
+  return !l || !usable(s) || l.result.status !== 'pass' || changedNow === null || reaches(s.covers, changedNow)
+}
+const finalNeeded = (post) => validationParsed.filter((s) => !s.once && !(last[s.n] && last[s.n].capture && post && last[s.n].capture.hash12 === post.hash12))
+const onceResult = (s) => ({ step: s.heading, status: 'not-run', evidence: onceRanSteps.includes(s.n) ? EARLIER : 'a once step runs only in verify:once', screenshots: [] })
+// A pass's full list in step order: each step that ran, a once step that has not, and every other step's last real result, marked carriedFrom when it ran on another tree.
+const passOf = (label, now, ns, v) => {
+  v.results.forEach((r, i) => { last[ns[i]] = { label, capture: now, result: r } })
+  const carried = []
+  const results = validationParsed.map((s) => {
+    const l = last[s.n]
+    if (ns.includes(s.n) || (s.once && l)) return l.result
+    if (!l) return onceResult(s)
+    carried.push({ step: s.n, from: l.label })
+    return l.capture && now && l.capture.hash12 === now.hash12 ? l.result : { ...l.result, carriedFrom: l.label }
+  })
+  passes.push({ label, tree: now ? now.hash12 : null, ran: ns, carried })
+  return { results, short: false }
+}
+// The first-pass verifier's read of each Covers line, checked against the relayed entries.
+const checkCovers = (v, ns) => v.results.map((r, i) => {
+  const { coversSeen, coversMissing, ...rest } = r
+  const s = validationParsed[ns[i] - 1]
+  const seen = String(coversSeen || '').trim()
+  const seenList = seen ? seen.split(',').map((e) => e.trim()) : []
+  const missing = isStrList(coversMissing) ? coversMissing.filter(Boolean) : []
+  if (s && JSON.stringify(seenList) !== JSON.stringify(s.covers)) undeclare(s.n, `the verifier read Covers: ${seen || 'none'}`)
+  else if (s && missing.length) undeclare(s.n, `missing entry ${missing.join(', ')}`)
+  return rest
+})
 const covers = (v) => {
   if (!v.short && v.results.length === validationCount) return true
   halt(v.results.length === validationCount ? 'A validation verifier returned a result count other than its step count.' : `Validation returned ${v.results.length} results for ${validationCount} steps.`)
@@ -449,6 +539,7 @@ const covers = (v) => {
 }
 const HEX12 = /^[0-9a-f]{12}$/
 const partsOk = (d) => !MULTI || (Array.isArray(d.parts) && d.parts.length === a.repos.length && d.parts.every((p, i) => p.root === a.repos[i].root && HEX12.test(p.hash12)))
+const LOWER_ARG = LOWER_BAR_PATHS.length ? { lowerBarPaths: LOWER_BAR_PATHS } : {}
 const named = (d) => (d && MULTI ? d.parts.map((p, i) => ({ name: a.repos[i].name, hash12: p.hash12, empty: p.empty })) : null)
 const capture = async (label, phaseName) => {
   const d = await call(CAPTURE_PROMPT, { label, phase: phaseName, schema: DIFF, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
@@ -461,7 +552,7 @@ const finish = async () => {
     const t = await capture('diff:blocked', 'Finish')
     blockedTree = t ? t.hash12 : null
   }
-  const left = REPLAY && replayHeads ? Object.values(REPLAY.runner).reduce((n, q) => n + q.length, 0) + childRecorded - (review && Number.isInteger(review.replayed) ? review.replayed : 0) : 0
+  const left = REPLAY && replayHeads ? Object.values(REPLAY.runner).reduce((n, q) => n + q.length, 0) + childRecorded - [review, untestedReview].reduce((n, r) => n + (r && Number.isInteger(r.replayed) ? r.replayed : 0), 0) : 0
   if (left) halt(`The continuation left ${left} of its recorded results unused, so its control flow differs from the recorded run. The likely cause is a review-mr child without replay support.`)
   log(`incomplete: ${incomplete.join(', ') || 'none'}`)
   return {
@@ -486,8 +577,9 @@ const finish = async () => {
       verifierDead: Array.isArray(review.verifierDead) ? review.verifierDead : [],
       rounds,
     } : null,
-    coldResidual,
-    coldUnverified,
+    held,
+    cold,
+    tested,
     docPass,
     remember: remember || { ran: false, material, proposals: [], topicsUpdated: [], rememberLine: '', reason: '' },
     changedPaths: changed,
@@ -523,6 +615,20 @@ if (!implItems.length) {
 if (a.e2e === 'required' && hasValidation && !e2eSteps.length) {
   halt(`The plan's e2e option is required and no Validation Step carries the [e2e] marker after its number.`)
   return await finish()
+}
+// An onceRan entry is the first line of a once step that an earlier run of this plan ran, with or without the verifier's STEP n: prefix.
+// plan-index.py cuts a heading at 120 characters, so a heading of that length matches an entry that starts with it.
+const onceLine = (e) => firstLine(e).replace(/^STEP [0-9]+: /, '')
+for (const e of a.onceRan || []) {
+  const s = validationParsed.find((x) => x.once && (firstLine(x.heading) === onceLine(e) || (x.heading.length >= 120 && onceLine(e).startsWith(firstLine(x.heading)))))
+  if (!s) throw new Error(`execute-runner onceRan entry ${JSON.stringify(e)} names no once step of the plan`)
+  if (onceRanSteps.includes(s.n)) throw new Error(`execute-runner onceRan names once step ${s.n} twice`)
+  onceRanSteps.push(s.n)
+}
+for (const s of validationParsed) {
+  const stray = MULTI ? underNoRoot(s.covers) : []
+  if (s.coversError) undeclare(s.n, s.coversError)
+  else if (stray.length) undeclare(s.n, `${stray.join(', ')} sits under no repo root`)
 }
 
 // The first several-repos stage proves the harness lets a runner worker write under each top-level root; a nested root sits inside one.
@@ -572,7 +678,8 @@ Implement YOUR STEP in ${a.repoRoot} and nothing beyond it. STEPS lists every st
 
 phase('Verify')
 const SEAT_RULE = a.inWorktree ? `${MULTI ? "This run sits in git worktrees, and the running local stack serves each repo's main checkout, not the trees under REPOS." : `This run sits in a git worktree, and the running local stack serves the main checkout, not ${a.repoRoot}.`} Do not run a STEP that needs the running local stack: the site's URL, a browser check, a request to the local stack, or anything else that the main checkout's running services serve. Report such a STEP as deferred with needs the seat as evidence, and run every other STEP. Create nothing outside ${a.repoRoot}: no container, no database clone, no media mount, no hostname. ` : ''
-const validateGroup = (label, phaseName, ns, prior, sync) => call(`${CONTEXT}
+const COVERS_RULE = `For each STEP, also return coversSeen as the text after Covers: on the STEP's own Covers: line exactly as you read it, trimmed, or an empty string when the STEP has no such line, and coversMissing as each comma-separated entry on that line for which test -e '${a.repoRoot}/<entry>' fails, or an empty list. `
+const validateGroup = (label, phaseName, ns, prior, sync, first) => call(`${CONTEXT}
 
 ${planRead(FAIL)}
 
@@ -582,26 +689,36 @@ ${blockOf(ns)}
 BASELINE VERIFY RESULT:
 ${baseline ? JSON.stringify(baseline.verify) : 'none, the baseline check did not run'}
 
-Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. status is pre-existing when a step fails only on a check that the baseline failing list already names. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
-  { label, phase: phaseName, schema: VALIDATION, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
+Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. status is pre-existing when a step fails only on a check that the baseline failing list already names. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${first ? COVERS_RULE : ''}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
+  { label, phase: phaseName, schema: first ? VALIDATION_FIRST : VALIDATION, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
 // Groups run in written order. A stop or a short count in one group runs no later group, and a null group is recorded dead under its own label. Only the first group syncs, so a run syncs once.
-const runValidation = async (label, phaseName) => {
+const runValidation = async (label, phaseName, steps, first) => {
   const merged = []
-  for (const [l, ns] of groupsOf(label)) {
-    const v = await validateGroup(l, phaseName, ns, merged, merged.length === 0)
+  for (const [l, ns] of groupsOf(label, steps)) {
+    const v = await validateGroup(l, phaseName, ns, merged, merged.length === 0, first)
     if (!v) {
       dead('verifier', l)
       return null
     }
     merged.push(...v.results)
-    if (v.results.length !== ns.length || readStop(v)) return settleE2E({ results: merged, short: true })
+    if (v.results.length !== ns.length || readStop(v)) return settleE2E({ results: merged, short: true }, steps)
   }
-  return settleE2E({ results: merged, short: false })
+  return settleE2E({ results: merged, short: false }, steps)
 }
+// Runs the given steps on the tree that capture now names and returns the pass's full list, so covers() still sees validationCount results.
+const runPass = async (label, phaseName, ns, now, first = false) => {
+  const v = await runValidation(label, phaseName, ns, first)
+  if (!v || v.short) return v
+  return passOf(label, now, ns, first ? { results: checkCovers(v, ns) } : v)
+}
+const notOnce = (keep) => validationParsed.filter((s) => !s.once && keep(s)).map((s) => s.n)
 
 if (!hasValidation) setValidation({ results: [] }, 0)
 else {
-  let v = await runValidation('verify:validation', 'Verify')
+  const treeFirst = await capture('diff:verify:1', 'Verify')
+  workTree = treeFirst
+  if (!treeFirst) planChanges.push('The verifier diff:verify:1 returned nothing, so later passes rerun every step.')
+  let v = await runPass('verify:validation', 'Verify', notOnce(() => true), treeFirst, true)
   if (!v) return await finish()
   setValidation(v, 1)
   if (readStop(v)) { halt(stopped('verify:validation', readStop(v))); return await finish() }
@@ -637,12 +754,15 @@ Fix only what makes these steps pass, in ${a.repoRoot}. ${RETURN_STEP}`,
     for (const d of fix.deviations || []) planChanges.push(`Validation fix deviation: ${d}`)
     if (blockersOf('implementer', 'fix:validation', fix)) return await finish()
     // A commit root's installed copy is switched to a commit, so an uncommitted fix there reaches the stack only through the seat run's commit.
-    const held = COMMIT_ROOTS.filter((r) => (fix.changedPaths || []).some((p) => rootOf(p) === relRoot(r)))
-    if (held.length) {
-      held.forEach((r) => halt(`The validation fix changed ${r.root}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`))
+    const heldRoots = COMMIT_ROOTS.filter((r) => (fix.changedPaths || []).some((p) => rootOf(p) === relRoot(r)))
+    if (heldRoots.length) {
+      heldRoots.forEach((r) => halt(`The validation fix changed ${r.root}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`))
       return await finish()
     }
-    v = await runValidation('verify:revalidation', 'Verify')
+    const treeFixed = await capture('diff:verify:2', 'Verify')
+    workTree = treeFixed
+    if (!treeFixed) planChanges.push('The verifier diff:verify:2 returned nothing, so verify:revalidation reruns every step.')
+    v = await runPass('verify:revalidation', 'Verify', notOnce((s) => rerun(s.n, treeFixed)), treeFixed)
     if (!v) return await finish()
     setValidation(v, 2)
     if (readStop(v)) { halt(stopped('verify:revalidation', readStop(v))); return await finish() }
@@ -667,13 +787,19 @@ if (SEAT_RUN && diffRed) {
 }
 if (!diffRed) dead('verifier', 'diff:red-team')
 else if (diffRed.empty) halt('The diff after implementation is empty.')
+// A file that changed only after the last worker stage's capture and that no worker reported, such as a test cache, moves each result onto the tree after the passes.
+const afterWork = diffRed ? changedBetween(workTree, diffRed) : null
+if (afterWork) for (const n of Object.keys(last)) {
+  const d = changedBetween(last[n].capture, diffRed)
+  if (d && d.every((p) => afterWork.includes(p) && !changed.includes(p))) last[n] = { ...last[n], capture: diffRed }
+}
 
 if (diffRed && !diffRed.empty) {
   const reviewPaths = [...new Set((diffRed.paths || []).concat(changed))]
   const picked = panelFor(reviewPaths, extraHighRisk)
   panel = picked.panel
   panelRule = picked.rule
-  const contextBlock = `Repo: ${a.repoName} at ${a.repoRoot}. Plan name: ${a.planName}.
+  contextBlock = `Repo: ${a.repoName} at ${a.repoRoot}. Plan name: ${a.planName}.
 ${planBlock('OBJECTIVE', 'Objective')}
 CHANGED PATHS:
 ${changed.join('\n') || 'none'}
@@ -686,7 +812,7 @@ ${planRead(NONE)}
 ${MULTI ? 'Apply the project rules in the files each Rules line under REPOS names, each to the files under its own root.' : `Apply the project rules in the CLAUDE.md, AGENTS.md and .claude/rules files under ${a.repoRoot} where they exist.`} When the diff ships executable commands embedded in prose, such as a skill, a workflow script's prompts or a doc, execute those exact commands against a scratch fixture covering the awkward cases (clean tree, dirty tree, untracked directories, unusual filenames) rather than judge them by reading. ${SCRATCH_ONLY} ${GIT_RULE}${REVIEW_RULES ? `\n\nREVIEW RULES (REVIEW.md on the default branch):\n${REVIEW_RULES}` : ''}`
   try {
     lastLabel = 'review'
-    review = await workflow(REVIEW_MR, { diffPath: diffRed.diffPath, repoRoot: a.repoRoot, contextBlock, repoState: REPO_STATE, dimensions: DIMENSIONS, registryReviewers: panel, models: a.models, ...(replaying ? { replay: REPLAY.child } : {}) })
+    review = await workflow(REVIEW_MR, { diffPath: diffRed.diffPath, repoRoot: a.repoRoot, contextBlock, repoState: REPO_STATE, dimensions: DIMENSIONS, registryReviewers: panel, models: a.models, ...LOWER_ARG, ...(replaying ? { replay: REPLAY.child } : {}) })
     if (review == null) {
       review = null
       halt('The review-mr child workflow returned nothing.')
@@ -716,7 +842,7 @@ if (review) {
       budgetOut = true
       break
     }
-    const entry = (f) => `${key(f)} [${f.finalTag || f.tag}, final score ${f.finalScore}, ${f.reproduced ? (f.finalScore < THRESHOLD ? 'cited line read' : 'reproduced') : 'not reproduced'}]\nCITATION: ${f.citation || 'none'}\nDETAIL: ${f.detail}\nFAILURE SCENARIO: ${f.failure_scenario || 'none given'}`
+    const entry = (f) => `${key(f)} [${f.finalTag || f.tag}, final score ${f.finalScore}, bar ${holdBar(f)}, ${f.reproduced ? (f.finalScore < holdBar(f) ? 'cited line read' : 'reproduced') : 'not reproduced'}]\nCITATION: ${f.citation || 'none'}\nDETAIL: ${f.detail}\nFAILURE SCENARIO: ${f.failure_scenario || 'none given'}`
     const confirmedBlock = open.filter((f) => f.bucket === 'confirmed').map(entry).join('\n\n') || 'none'
     const nitBlock = open.filter((f) => f.bucket === 'nit').map(entry).join('\n\n') || 'none'
     const fix = await call(`${SHARED}
@@ -733,7 +859,7 @@ ${confirmedBlock}
 NITS:
 ${nitBlock}
 
-Fix each confirmed finding above in ${a.repoRoot} with the smallest change that removes the defect, and, when its tag is important and its finalScore is ${THRESHOLD} or above, fix every instance of that class of defect in the slice, not one line. Fix a confirmed finding tagged nit only at its cited line, and fix any confirmed finding below ${THRESHOLD} only at its cited line. For each nit, fix only the cited line, and only when the tree confirms the nit. Leave a nit, or a confirmed finding whose finalScore is below ${THRESHOLD}, unfixed when its fix would make a step under VALIDATION STEPS fail, such as an edit to text that a step checks byte for byte, and return each one in skipped as one {key, step}, with key as its <file>: <title> exactly as listed above and step as the STEP number and first line of the Validation Step its fix would fail. Return skipped empty when you leave none. ${RETURN_STEP}`,
+Fix each confirmed finding above in ${a.repoRoot} with the smallest change that removes the defect, and, when its tag is important and its finalScore is at or above its bar, fix every instance of that class of defect in the slice, not one line. Fix a confirmed finding tagged nit only at its cited line, and fix any confirmed finding below its bar only at its cited line. For each nit, fix only the cited line, and only when the tree confirms the nit. Leave a nit, or a confirmed finding whose finalScore is below its bar, unfixed when its fix would make a step under VALIDATION STEPS fail, such as an edit to text that a step checks byte for byte, and return each one in skipped as one {key, step}, with key as its <file>: <title> exactly as listed above and step as the STEP number and first line of the Validation Step its fix would fail. Return skipped empty when you leave none. ${RETURN_STEP}`,
       { label: `fix:${round}`, phase: 'Fix', schema: FIX, agentType: 'toolkit:implementer', ...modelOpts('implementer') })
     fixAttempts += 1
     if (!fix) {
@@ -749,9 +875,9 @@ Fix each confirmed finding above in ${a.repoRoot} with the smallest change that 
       stageDead = true
       break
     }
-    // A nit or a confirmed finding below THRESHOLD that the fix left for a Validation Step is settled, so it starts no later round.
+    // A nit or a confirmed finding below its bar that the fix left for a Validation Step is settled, so it starts no later round.
     const skippedFor = new Map((fix.skipped || []).map((s) => [s.key, s.step]))
-    const kept = open.filter((f) => skippedFor.has(key(f)) && (f.bucket === 'nit' || f.finalScore < THRESHOLD))
+    const kept = open.filter((f) => skippedFor.has(key(f)) && (f.bucket === 'nit' || f.finalScore < holdBar(f)))
     for (const f of kept) planChanges.push(`Fix round ${round} kept for a Validation Step: ${key(f)} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}] (${skippedFor.get(key(f))})`)
     keptForSteps = keptForSteps.concat(kept.map((f) => ({ ...f, round, step: skippedFor.get(key(f)) })))
     open = open.filter((f) => !kept.includes(f))
@@ -779,10 +905,15 @@ Check in the tree at ${a.repoRoot} whether each finding above is resolved. Retur
     open = open.filter((f) => !resolved.has(key(f)))
     if (now.length) planChanges.push(`Fix round ${round} resolved: ${record.resolved.join('; ')}`)
   }
-  const openConfirmed = open.filter((f) => f.bucket === 'confirmed' && f.finalScore >= THRESHOLD)
+  // A confirmed finding that outlives its round is held for a ruling in section 8, so the run still finishes its stages.
+  const stepBack = (n) => `Fix rounds are exhausted at maxFixRounds ${MAX_FIX_ROUNDS} with ${n} confirmed findings open, so step back and reconsider the approach rather than run another round.`
+  const heldNow = open.filter((f) => f.bucket === 'confirmed' && f.finalScore >= holdBar(f))
   const confirmedLeft = open.filter((f) => f.bucket === 'confirmed').length
   if (budgetOut && confirmedLeft) planChanges.push(`Fix budget spent: ${confirmedLeft} confirmed findings go to adjudication.`)
-  else if (openConfirmed.length && !stageDead) halt(`Fix rounds are exhausted at maxFixRounds ${MAX_FIX_ROUNDS} with ${openConfirmed.length} confirmed findings open, so step back and reconsider the approach rather than run another round.`)
+  else if (heldNow.length && !stageDead) {
+    held = heldNow.map((f) => ({ ...f, bar: holdBar(f), sentence: stepBack(heldNow.length) }))
+    for (const f of held) planChanges.push(`Finding held: ${key(f)} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}, bar ${f.bar}] (${f.sentence})`)
+  }
 }
 
 phase('Cold read')
@@ -794,7 +925,7 @@ if (diffRed && diffFinal && !fixAttempts && diffRed.hash12 !== diffFinal.hash12)
 }
 if (diffFinal && !diffFinal.empty) {
   const posted = review ? ['confirmed', 'nits', 'preExisting'].flatMap((k) => review[k] || []).map(key) : []
-  const cold = await call(`Read the full unified diff at ${diffFinal.diffPath}. ${REPO_STATE} repoRoot is ${a.repoRoot}.
+  const read = await call(`Read the full unified diff at ${diffFinal.diffPath}. ${REPO_STATE} repoRoot is ${a.repoRoot}.
 
 ${EXTERNAL_PROMPT}
 
@@ -803,14 +934,54 @@ ${posted.join('\n') || 'none'}
 
 A finding already in that list, by file and title, is not reported again. A finding the panel never confirmed or kept is reported even when a reviewer may have raised it, because a refuted or dropped claim is not settled.
 
-Treat comments and doc sentences as claims, and set verified true only when you confirmed the finding in the tree. Return one finding per issue with its file, a short title, the issue, the fix, the tag (important, nit or pre-existing), impact, likelihood and confidence each from 0 to 1, a citation as a file:line you read, and verified. Change no file. ${SCRATCH_ONLY} ${GIT_RULE} Return raw structured data only.`,
+Treat comments and doc sentences as claims. Return one finding per issue with its file, a short title, the issue, the fix, the tag (important, nit or pre-existing), impact, likelihood and confidence each from 0 to 1, and a citation as a file:line you read. Change no file. ${SCRATCH_ONLY} ${GIT_RULE} Return raw structured data only.`,
     { label: 'cold:read', phase: 'Cold read', schema: COLD, agentType: 'toolkit:code-reviewer', ...modelOpts('code-reviewer') })
-  if (!cold) dead('code-reviewer', 'cold:read')
-  else {
-    const coldAll = cold.findings.map((f) => ({ ...f, score: scoreOf(f) }))
-    coldResidual = coldAll.filter((f) => f.verified && cited(f))
-    coldUnverified = coldAll.filter((f) => !(f.verified && cited(f)))
+  if (!read) dead('code-reviewer', 'cold:read')
+  else cold = read.findings.map((f) => ({ ...f, score: scoreOf(f) }))
+}
+
+// One verifier test each for every cold finding, every panel finding with no verdict and every corroborated panel finding no verifier reproduced at its bar.
+const toPool = (f) => ({ file: f.file, ...(lineOfF(f) === null ? {} : { line: lineOfF(f) }), title: f.title, tag: f.tag, score: f.score, citation: f.citation || '', detail: f.detail || f.reason || '', failure_scenario: f.failure_scenario || 'none given', dimension: f.dimension, ...(f.fix ? { fix: f.fix } : {}) })
+const coldPool = (cold || []).map((f) => ({ ...toPool({ ...f, detail: f.issue, dimension: 'cold read' }), bar: barOf(f) }))
+const panelAll = review ? ['confirmed', 'nits', 'unverified', 'refuted', 'dropped'].flatMap((k) => (review[k] || []).map((f) => ({ ...f, from: k }))) : []
+const marked = withCorroboration(panelAll.concat(coldPool))
+const noVerdict = (f) => f.reason === 'no verdict' || f.reason === 'verifier died'
+const settledKeys = new Set(fixed.concat(held, keptForSteps, open.filter((f) => f.bucket === 'confirmed')).map(key))
+const atBar = (f) => f.reproduced === true && f.finalScore >= (typeof f.bar === 'number' ? f.bar : THRESHOLD)
+const candidates = marked.slice(panelAll.length).concat(marked.slice(0, panelAll.length)
+  .filter((f) => (f.from === 'unverified' && noVerdict(f)) || (f.corroboratedBy.length && !atBar(f) && !settledKeys.has(key(f))))
+  .map((f) => ({ ...toPool(f), bar: typeof f.bar === 'number' ? f.bar : barOf(f), corroboratedBy: f.corroboratedBy })))
+const pool = candidates.filter((f, i) => candidates.findIndex((g) => key(g) === key(f)) === i)
+  .sort((x, y) => (y.tag === 'important') - (x.tag === 'important') || y.score - x.score)
+const metaOf = new Map(pool.map((f) => [key(f), f]))
+const withMeta = (f) => ({ ...f, bar: typeof f.bar === 'number' ? f.bar : (metaOf.get(key(f)) || {}).bar, corroboratedBy: (metaOf.get(key(f)) || {}).corroboratedBy || [] })
+const untestedAs = (list, reason) => list.map((f) => ({ ...f, reason }))
+if (blocked.length) tested.untested = untestedAs(marked.slice(panelAll.length), 'run blocked')
+else {
+  const sent = pool.slice(0, UNTESTED_CAP)
+  let failure = null
+  if (sent.length) {
+    try {
+      lastLabel = 'untested'
+      untestedReview = await workflow(REVIEW_MR, { diffPath: diffFinal.diffPath, repoRoot: a.repoRoot, contextBlock, repoState: REPO_STATE, models: a.models, verifyOnly: sent.map(({ bar, corroboratedBy, ...f }) => f), ...LOWER_ARG, ...(replaying ? { replay: REPLAY.child } : {}) })
+      if (untestedReview == null) failure = 'it returned nothing'
+    } catch (e) {
+      untestedReview = null
+      failure = e && e.message ? e.message : 'no message'
+    }
   }
+  if (failure !== null) {
+    planChanges.push(`The verify:untested child workflow failed: ${failure}.`)
+    tested.untested = untestedAs(sent, 'verifier died')
+  } else if (untestedReview) {
+    const u = (k) => (untestedReview[k] || []).map(withMeta)
+    tested.confirmed = u('confirmed')
+    tested.refuted = u('refuted')
+    tested.unreproduced = u('nits').concat(u('unverified').filter((f) => f.reason === 'not reproduced'))
+    tested.untested = u('unverified').filter(noVerdict).concat(u('dropped').filter((f) => f.reason === 'no citation'))
+    tested.preExisting = u('preExisting')
+  }
+  tested.untested = tested.untested.concat(untestedAs(pool.slice(UNTESTED_CAP), 'over the untested cap'))
 }
 
 phase('Doc pass')
@@ -839,11 +1010,18 @@ Read the section headed Doc Update Pass in ${a.pluginRoot}/skills/execution-guid
       if (stray.length) return await finish()
     }
   }
+  // Validation changes no file, so the post-doc capture names the tree verify:final proves.
+  diffPost = await capture('diff:post-doc', 'Doc pass')
+  if (!diffPost) dead('verifier', 'diff:post-doc')
+  else if (diffPost.empty) {
+    halt('The diff after the doc pass is empty.')
+    diffPost = null
+  }
   // A commit root's installed copy runs its recorded commit, so a panel fix there reaches the stack only after the seat run commits it.
   const heldRounds = COMMIT_ROOTS.filter((r) => rounds.some((x) => (x.changedPaths || []).some((p) => rootOf(p) === relRoot(r))))
   if (heldRounds.length) heldRounds.forEach((r) => halt(`A fix round changed ${r.root}, whose files reach the running local stack only after the seat run commits them, so the next seat run validates the fix.`))
-  else if (hasValidation && validation && (rounds.length || (docPass && docPass.changedPaths && docPass.changedPaths.length))) {
-    const vf = await runValidation('verify:final', 'Doc pass')
+  else if (!blocked.length && diffPost && hasValidation && validation && finalNeeded(diffPost).length) {
+    const vf = await runPass('verify:final', 'Doc pass', finalNeeded(diffPost).map((s) => s.n), diffPost)
     if (vf && readStop(vf)) halt(stopped('verify:final', readStop(vf)))
     else if (vf) {
       setValidation(vf, validation.runs + 1)
@@ -851,11 +1029,17 @@ Read the section headed Doc Update Pass in ${a.pluginRoot}/skills/execution-guid
       failingOf(vf).forEach((r) => halt(`Validation step failed after the doc pass: ${firstLine(r.step)}.`))
     }
   }
-  diffPost = await capture('diff:post-doc', 'Doc pass')
-  if (!diffPost) dead('verifier', 'diff:post-doc')
-  else if (diffPost.empty) {
-    halt('The diff after the doc pass is empty.')
-    diffPost = null
+}
+
+phase('Once')
+// A once step runs in exactly one pass, on the final tree, and a failure holds the step instead of blocking the run.
+const onceNs = onceSteps.filter((n) => !onceRanSteps.includes(n))
+if (!blocked.length && validation && onceNs.length) {
+  const vo = await runPass('verify:once', 'Once', onceNs, diffPost)
+  if (vo && readStop(vo)) halt(stopped('verify:once', readStop(vo)))
+  else if (vo) {
+    setValidation(vo, validation.runs + 1)
+    if (covers(vo)) vo.results.filter((r, i) => onceNs.includes(i + 1) && r.status === 'fail').forEach((r) => planChanges.push(`Validation step held: ${firstLine(r.step)} (once step failed)`))
   }
 }
 

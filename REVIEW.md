@@ -1,6 +1,6 @@
 # Review rules
 
-The execute runner reads the High-risk paths section as one path per bullet. Write paths plain.
+The execute runner reads the High-risk paths and Lower-bar paths sections as one path per bullet. Write paths plain, and end a Lower-bar directory with `/`, because a Lower-bar entry without one matches only that exact file.
 
 ## What failure looks like here
 
@@ -14,7 +14,7 @@ The execute runner reads the High-risk paths section as one path per bullet. Wri
 - Every finding cites a file:line you read. A claim inferred from a name alone is not a finding.
 - A command embedded in prose is code: run it against a scratch fixture before judging it.
 - A finding on a path under Paths to skip is refuted with the reason skipped path.
-- Below 0.6, a code finding's reproduction is the cited line as read, and the fix prompt labels it `cited line read`, not `reproduced`.
+- Below its bar (0.6, or 0.3 on a Lower-bar path), a code finding's reproduction is the cited line as read, and the fix prompt labels it `cited line read`, not `reproduced`.
 
 ## Nit cap
 
@@ -34,6 +34,19 @@ The execute runner reads the High-risk paths section as one path per bullet. Wri
 - .github/
 - verify.sh
 - REVIEW.md
+
+## Lower-bar paths
+
+- plugins/toolkit/hooks/
+- plugins/toolkit/scripts/worker-spawn.sh
+- plugins/toolkit/scripts/worker-remove.sh
+- plugins/toolkit/scripts/worker-records.py
+- plugins/toolkit/scripts/state.py
+- .github/
+- plugins/toolkit/workflows/ship-runner.js
+- plugins/toolkit/scripts/git-ro.sh
+- plugins/toolkit/scripts/vault-fs.sh
+- plugins/toolkit/scripts/run-rulings.py
 
 ## Always check
 
