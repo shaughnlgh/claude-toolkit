@@ -137,6 +137,7 @@ def main():
     out = bytearray()
     paths = []
     path_hashes = []
+    untracked_shown = []
     parts = []
     for repo, prefix, nested, base in repos:
         flags = ["--src-prefix=a/" + prefix, "--dst-prefix=b/" + prefix] if multi else []
@@ -149,7 +150,9 @@ def main():
                 seg += git(repo, "diff", "--no-index", *flags, "--", "/dev/null", f, ok=(0, 1))
         out += seg
         shown = listed(git(repo, "-c", "core.quotePath=false", "diff", base, "--name-only", *tracked), prefix)
-        shown += listed(git(repo, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "--", *spec), prefix)
+        new = listed(git(repo, "-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "--", *spec), prefix)
+        shown += new
+        untracked_shown += new
         # The quoted names in shown cannot be opened, so the hashes read the same two lists in their -z form, which git prints in the same order.
         raw = raw_names(git(repo, "diff", base, "--name-only", "-z", *tracked)) + raw_names(untracked)
         if len(raw) != len(shown):
@@ -166,7 +169,7 @@ def main():
         os.replace(tmp, diff_path)
     except OSError as e:
         fail("could not write the diff under " + scratch + ": " + str(e))
-    result = {"diffPath": diff_path, "hash12": hash12, "empty": not out, "paths": paths, "pathHashes": path_hashes}
+    result = {"diffPath": diff_path, "hash12": hash12, "empty": not out, "paths": paths, "untracked": untracked_shown, "pathHashes": path_hashes}
     if since is not None:
         now = {e["path"]: e["hash12"] for e in path_hashes}
         result["changedSince"] = sorted(p for p in set(since) | set(now) if since.get(p) != now.get(p))

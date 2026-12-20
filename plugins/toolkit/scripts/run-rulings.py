@@ -122,7 +122,9 @@ def refusal(row, mode, me, lead, succ, entries):
             return "not-on-lead-chain"
         # A worker session on the path to the lead never carries the lead's authority.
         return "worker-on-lead-chain" if any(s in entries for s in chain[:max(chain.index(lead), 1)]) else None
-    return None if row["writer"] == "person" else "not-person"
+    if row["writer"] != "person":
+        return "not-person"
+    return None if row["session"] == me else "other-session"
 
 
 def rulings(plan, run):

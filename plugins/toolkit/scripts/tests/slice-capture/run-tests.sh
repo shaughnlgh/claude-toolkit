@@ -121,6 +121,9 @@ SRC_HASH="$(shasum -a 256 "$R/src.txt" | cut -c1-12)"
 { [ "$(field '[e["path"] for e in d["pathHashes"]] == d["paths"]')" = "True" ] && [ "$(field '[e["hash12"] for e in d["pathHashes"] if e["path"] == "src.txt"]')" = "['$SRC_HASH']" ]; } \
   && ok "pathHashes lists one hash per path in paths order, the hash of the file's content" || no "pathHashes per path (src $SRC_HASH): $OUT"
 
+{ [ "$(field '"has space.txt" in d["untracked"] and "café.txt" in d["untracked"]')" = "True" ] && [ "$(field '"src.txt" in d["untracked"]')" = "False" ] && [ "$(field 'set(d["untracked"]) <= set(d["paths"])')" = "True" ]; } \
+  && ok "untracked lists the untracked paths in their paths form and leaves out a changed tracked file" || no "untracked single root: $OUT"
+
 H="$T/hashes"; repo "$H"; printf 'keep\n' > "$H/gone.txt"; git -C "$H" add -A; git -C "$H" commit -qm gone --no-verify; rm "$H/gone.txt"
 run --scratch "$(scratch)" --base HEAD --root "$H"
 [ "$(field 'd["pathHashes"]')" = "[{'path': 'gone.txt', 'hash12': 'absent'}]" ] && ok "pathHashes gives a deleted file the hash absent" || no "pathHashes deleted (rc=$RC): $OUT $(cat "$T/err")"
@@ -152,6 +155,8 @@ printf 'web-more\n' >> "$P/web/src.txt"
 run --scratch "$(scratch)" --base HEAD --root "$P" --repo "$P/app" --repo "$P/web" --since "$T/since-multi.json"
 { [ "$(field '[e["path"] for e in d["pathHashes"]]')" = "['web/src.txt', 'web/new.txt']" ] && [ "$(field 'd["changedSince"]')" = "['web/src.txt']" ]; } \
   && ok "several repos keep the root prefix on pathHashes and changedSince" || no "several repos pathHashes and --since (rc=$RC): $OUT $(cat "$T/err")"
+
+[ "$(field 'd["untracked"]')" = "['web/new.txt']" ] && ok "several repos keep the root prefix on untracked" || no "several repos untracked (rc=$RC): $OUT"
 
 OUT="$SINGLE"
 [ "$(field '"parts" in d')" = "False" ] && ok "a run with no --repo prints no parts key" || no "parts key present: $OUT"

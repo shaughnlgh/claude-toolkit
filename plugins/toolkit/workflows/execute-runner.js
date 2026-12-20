@@ -351,7 +351,7 @@ const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'ma
 const VALIDATION = obj({ results: list(obj(RESULT)) })
 // The first pass also relays each step's Covers line as read and its entries missing from the tree.
 const VALIDATION_FIRST = obj({ results: list(obj({ ...RESULT, coversSeen: str, coversMissing: strList })) })
-const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, pathHashes: list(obj({ path: str, hash12: str })), ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
+const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, untracked: strList, pathHashes: list(obj({ path: str, hash12: str })), ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
 const EDIT_CHECK = obj({ written: bool, removed: bool, refusal: str })
 const RECHECK = obj({ results: list(obj({ file: str, title: str, resolved: bool, evidence: str })) })
 const COLD = { type: 'object', properties: { findings: list({ type: 'object',
@@ -389,7 +389,7 @@ const EXTERNAL_PROMPT = 'You are CodeRabbit, Copilot, or a senior engineer on an
 const REPO_FLAGS = (a.repos || []).map((r) => ` --repo '${r.root}'${SEAT_RUN ? ` --repo-base '${r.root}=${a.diffBases[r.root]}'` : ''}`).join('')
 const CAPTURE_PROMPT = `Run exactly this command and nothing else, and change no file:
 python3 ${a.pluginRoot}/scripts/slice-capture.py --scratch '${S}' --base ${DIFF_BASE} --root '${a.repoRoot}'${REPO_FLAGS}
-It prints one JSON object. Return its diffPath, hash12, empty, paths and pathHashes${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths and pathHashes empty. Return raw structured data only. ${GIT_RULE}`
+It prints one JSON object. Return its diffPath, hash12, empty, paths, untracked and pathHashes${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths, untracked and pathHashes empty. Return raw structured data only. ${GIT_RULE}`
 const SHARED = `${CONTEXT}
 
 ${planRead(STOP)}
@@ -787,11 +787,12 @@ if (SEAT_RUN && diffRed) {
 }
 if (!diffRed) dead('verifier', 'diff:red-team')
 else if (diffRed.empty) halt('The diff after implementation is empty.')
-// A file that changed only after the last worker stage's capture and that no worker reported, such as a test cache, moves each result onto the tree after the passes.
+// A result moves onto the tree after the passes only when every path changed since it ran is untracked there, changed after the last worker stage's capture and reported by no worker, such as a test cache.
 const afterWork = diffRed ? changedBetween(workTree, diffRed) : null
+const lateUntracked = diffRed && Array.isArray(diffRed.untracked) ? diffRed.untracked : []
 if (afterWork) for (const n of Object.keys(last)) {
   const d = changedBetween(last[n].capture, diffRed)
-  if (d && d.every((p) => afterWork.includes(p) && !changed.includes(p))) last[n] = { ...last[n], capture: diffRed }
+  if (d && d.every((p) => afterWork.includes(p) && !changed.includes(p) && lateUntracked.includes(p))) last[n] = { ...last[n], capture: diffRed }
 }
 
 if (diffRed && !diffRed.empty) {

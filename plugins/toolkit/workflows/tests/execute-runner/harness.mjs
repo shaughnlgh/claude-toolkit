@@ -286,7 +286,7 @@ const SEEN = ['src/a.js', 'docs/', '']
 const coverRes = (n, status = 'pass', extra = {}) => ({ step: COVER_STEPS[n - 1], status, evidence: `step ${n}: ${status}`, screenshots: [], ...extra })
 const firstOf = (statuses, seen = SEEN, missing = [[], [], []]) => ({ results: statuses.map((st, i) => coverRes(i + 1, st, { coversSeen: seen[i], coversMissing: missing[i] })) })
 const ALL_PASS = { results: COVER_STEPS.map((_, i) => coverRes(i + 1)) }
-const hashedOf = (hash12, pairs) => ({ ...diffOf(hash12, false, pairs.map(([p]) => p)), pathHashes: pairs.map(([path, h]) => ({ path, hash12: h })) })
+const hashedOf = (hash12, pairs, untracked) => ({ ...diffOf(hash12, false, pairs.map(([p]) => p)), pathHashes: pairs.map(([path, h]) => ({ path, hash12: h })), ...(untracked ? { untracked } : {}) })
 const TREE_1 = hashedOf('111111111111', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001']])
 const TREE_B = hashedOf('222222222222', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000002']])
 const TREE_A = hashedOf('333333333333', [['src/a.js', 'a00000000002'], ['src/b.js', 'b00000000001']])
@@ -601,7 +601,7 @@ const cases = [
   }],
   ['capture schema requires paths and remember schema requires blockers', async () => {
     const { agents } = await run(FULL_RUN)
-    return same({ diff: agents['diff:red-team'].schema.required, remember: agents['remember:pass'].schema.required.includes('blockers') }, { diff: ['diffPath', 'hash12', 'empty', 'paths', 'pathHashes'], remember: true })
+    return same({ diff: agents['diff:red-team'].schema.required, remember: agents['remember:pass'].schema.required.includes('blockers') }, { diff: ['diffPath', 'hash12', 'empty', 'paths', 'untracked', 'pathHashes'], remember: true })
   }],
   ['child call carries the diff path, repo, context rules, repoState, dimensions and panel', async () => {
     const { calls } = await run()
@@ -2305,9 +2305,19 @@ const cases = [
     return long.length > 120 && !error && !('verify:once' in prompts)
   }],
   ['covers: an untracked file a Validation Step wrote, such as a test cache, does not start verify:final', async () => {
-    const red = hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['.phpunit.result.cache', 'c00000000001']])
+    const red = hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['.phpunit.result.cache', 'c00000000001']], ['.phpunit.result.cache'])
     const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
     return !('verify:final' in prompts)
+  }],
+  ['covers: a tracked file a Validation Step changed that no worker reported still starts verify:final', async () => {
+    const red = hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['tests/fixtures/rows.json', 'f00000000001']], [])
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same('verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, [1, 2, 3])
+  }],
+  ['covers: a capture with no untracked list carries no earlier result onto the later tree', async () => {
+    const red = hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['.phpunit.result.cache', 'c00000000001']])
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same('verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, [1, 2, 3])
   }],
   ['covers: a path a worker changed after the passes still starts verify:final', async () => {
     const red = hashedOf('444444444444', [['src/a.js', 'a00000000002'], ['src/b.js', 'b00000000001']])

@@ -132,7 +132,7 @@ read_ "$W"; line_ok "a row from a later session on the lead chain settles" "SETT
 case_; wentry "$W" "$L"; rule "$L" --by-user "$K1" did-not-matter "the user said so"
 read_ "$W"; line_ok "a person row the lead wrote on the user's words settles" "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}person${TAB}$S${TAB}the user said so"
 case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$X" --by-user "$K1" intentional "by design"
-read_ "$L"; line_ok "a person row from another session settles in a session that is not a worker with its own entry" "SETTLED${TAB}$K1${TAB}intentional${TAB}person${TAB}33333333${TAB}by design"
+read_ "$L"; line_ok "other-session: a person row from another session settles nothing in a session that is not a worker with its own entry" "OPEN${TAB}$K1${TAB}other-session"
 case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "first"; rule "$L" "--writer script" "$K1" intentional "second"
 read_ "$W"; line_ok "the latest of two rows for one finding settles" "SETTLED${TAB}$K1${TAB}intentional${TAB}script${TAB}$S${TAB}second"
 case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
@@ -172,6 +172,13 @@ read_ "$W2" --key "$K1"; line_ok "--key from a ship worker that claimed its spaw
 case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$SESS"$'\n'"  - date: 2026-12-18"$'\n'"    summary: \"worker-ship-p1: in progress\""$'\n'"    id:"$'\n'"    name: \"worker-ship-p1\""
 wentry "$W2" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
 read_ "$W2" --key "$K1"; line_ok "--key from a ship worker whose spawn placeholder entry is unclaimed prints worker-record-missing" "OPEN${TAB}$K1${TAB}worker-record-missing"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$X" --by-user "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$L" --key "$K1"
+{ has "OPEN${TAB}$K1${TAB}other-session" && ! printf '%s' "$OUT" | grep -qF "move the check into the guard"; } \
+  && ok "--key other-session: a for-the-pr person row from another session in a session that is not a worker prints OPEN with no direction" || no "--key other-session" "$OUT"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$L" --by-user "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$L" --key "$K1"; line_ok "--key mode: a for-the-pr person row stamped with the calling session in a session that is not a worker prints SETTLED with its direction" \
+  "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}person${TAB}$S${TAB}move the check into the guard"
 
 # Mode and wake cases
 case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'lead closing step')"; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"

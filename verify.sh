@@ -817,7 +817,7 @@ suite_ok "run-checkpoint behavior suite" "$out" 74
 
 echo "== slice-capture =="
 out="$(bash "$P/scripts/tests/slice-capture/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "slice-capture behavior suite" "$out" 30
+suite_ok "slice-capture behavior suite" "$out" 32
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
@@ -915,7 +915,7 @@ if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n
 both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch/run-tests.sh" 118
 both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
 both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
-both_bash "run-rulings behavior suite" suite_run "$P/scripts/tests/run-rulings/run-tests.sh" 54
+both_bash "run-rulings behavior suite" suite_run "$P/scripts/tests/run-rulings/run-tests.sh" 56
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
@@ -936,7 +936,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 474
+  suite_ok "execute-runner control-flow suite" "$out" 476
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
