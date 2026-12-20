@@ -817,7 +817,7 @@ suite_ok "run-checkpoint behavior suite" "$out" 74
 
 echo "== slice-capture =="
 out="$(bash "$P/scripts/tests/slice-capture/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "slice-capture behavior suite" "$out" 32
+suite_ok "slice-capture behavior suite" "$out" 30
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"

@@ -351,7 +351,7 @@ const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'ma
 const VALIDATION = obj({ results: list(obj(RESULT)) })
 // The first pass also relays each step's Covers line as read and its entries missing from the tree.
 const VALIDATION_FIRST = obj({ results: list(obj({ ...RESULT, coversSeen: str, coversMissing: strList })) })
-const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, untracked: strList, pathHashes: list(obj({ path: str, hash12: str })), ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
+const DIFF = obj({ diffPath: str, hash12: str, empty: bool, paths: strList, pathHashes: list(obj({ path: str, hash12: str })), ...(MULTI ? { parts: list(obj({ root: str, hash12: str, empty: bool })) } : {}) })
 const EDIT_CHECK = obj({ written: bool, removed: bool, refusal: str })
 const RECHECK = obj({ results: list(obj({ file: str, title: str, resolved: bool, evidence: str })) })
 const COLD = { type: 'object', properties: { findings: list({ type: 'object',
@@ -389,7 +389,7 @@ const EXTERNAL_PROMPT = 'You are CodeRabbit, Copilot, or a senior engineer on an
 const REPO_FLAGS = (a.repos || []).map((r) => ` --repo '${r.root}'${SEAT_RUN ? ` --repo-base '${r.root}=${a.diffBases[r.root]}'` : ''}`).join('')
 const CAPTURE_PROMPT = `Run exactly this command and nothing else, and change no file:
 python3 ${a.pluginRoot}/scripts/slice-capture.py --scratch '${S}' --base ${DIFF_BASE} --root '${a.repoRoot}'${REPO_FLAGS}
-It prints one JSON object. Return its diffPath, hash12, empty, paths, untracked and pathHashes${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths, untracked and pathHashes empty. Return raw structured data only. ${GIT_RULE}`
+It prints one JSON object. Return its diffPath, hash12, empty, paths and pathHashes${a.repos ? ' and parts' : ''} as printed, every string character for character. If the command exits non-zero or prints no JSON object, return diffPath and hash12 as empty strings, empty as true and paths and pathHashes empty. Return raw structured data only. ${GIT_RULE}`
 const SHARED = `${CONTEXT}
 
 ${planRead(STOP)}
@@ -437,8 +437,6 @@ let blockedAt = null
 let blockedTree = null
 // last[n] = { label, capture, result }: step n's last real result and the tree capture it ran on.
 const last = {}
-// The capture taken after the last worker stage that ran before the red team, so a later path change is validation output.
-let workTree = null
 const passes = []
 const undeclared = new Map()
 const onceRanSteps = []
@@ -716,7 +714,6 @@ const notOnce = (keep) => validationParsed.filter((s) => !s.once && keep(s)).map
 if (!hasValidation) setValidation({ results: [] }, 0)
 else {
   const treeFirst = await capture('diff:verify:1', 'Verify')
-  workTree = treeFirst
   if (!treeFirst) planChanges.push('The verifier diff:verify:1 returned nothing, so later passes rerun every step.')
   let v = await runPass('verify:validation', 'Verify', notOnce(() => true), treeFirst, true)
   if (!v) return await finish()
@@ -760,7 +757,6 @@ Fix only what makes these steps pass, in ${a.repoRoot}. ${RETURN_STEP}`,
       return await finish()
     }
     const treeFixed = await capture('diff:verify:2', 'Verify')
-    workTree = treeFixed
     if (!treeFixed) planChanges.push('The verifier diff:verify:2 returned nothing, so verify:revalidation reruns every step.')
     v = await runPass('verify:revalidation', 'Verify', notOnce((s) => rerun(s.n, treeFixed)), treeFixed)
     if (!v) return await finish()
@@ -787,13 +783,6 @@ if (SEAT_RUN && diffRed) {
 }
 if (!diffRed) dead('verifier', 'diff:red-team')
 else if (diffRed.empty) halt('The diff after implementation is empty.')
-// A result moves onto the tree after the passes only when every path changed since it ran is untracked there, changed after the last worker stage's capture and reported by no worker, such as a test cache.
-const afterWork = diffRed ? changedBetween(workTree, diffRed) : null
-const lateUntracked = diffRed && Array.isArray(diffRed.untracked) ? diffRed.untracked : []
-if (afterWork) for (const n of Object.keys(last)) {
-  const d = changedBetween(last[n].capture, diffRed)
-  if (d && d.every((p) => afterWork.includes(p) && !changed.includes(p) && lateUntracked.includes(p))) last[n] = { ...last[n], capture: diffRed }
-}
 
 if (diffRed && !diffRed.empty) {
   const reviewPaths = [...new Set((diffRed.paths || []).concat(changed))]
