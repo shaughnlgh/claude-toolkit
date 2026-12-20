@@ -29,7 +29,7 @@ The lead's step after the user says a plan is merged or abandoned. Its stop item
 
 ### Covers line
 
-The body line `Covers: <path>, <path>` in a Validation Step, naming the repo files, or directories ending in `/`, whose change makes the step rerun in a middle validation pass. A step without one reruns in every pass. See [ADR 0038](decisions/0038-validation-steps-declare-what-they-cover.md).
+The body line `Covers: <path>, <path>` in a Validation Step, naming the repo files, or directories ending in `/`, whose change makes the step rerun in a middle validation pass. A step without one reruns in every middle pass, and in the last pass only when it has no real result on the final tree. See [ADR 0038](decisions/0038-validation-steps-declare-what-they-cover.md).
 
 ### Draft MR
 

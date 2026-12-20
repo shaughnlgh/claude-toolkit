@@ -178,9 +178,9 @@ const AGENT_TYPES = { 'cold:read': 'toolkit:code-reviewer', 'diff:final': V, 'di
 const PHASES = { 'cold:read': 'Cold read', 'diff:final': 'Cold read', 'diff:post-doc': 'Doc pass', 'diff:red-team': 'Red team', 'diff:verify:1': 'Verify', 'diff:verify:2': 'Verify', 'doc:pass': 'Doc pass', 'fix:1': 'Fix', 'fix:validation': 'Verify', 'implement:1': 'Implement', 'implement:2': 'Implement', 'implement:3': 'Implement', 'plan:index': 'Prep', 'prep:baseline': 'Prep', 'recheck:1': 'Fix', 'remember:pass': 'Remember', 'verify:final': 'Doc pass', 'verify:once': 'Once', 'verify:revalidation': 'Verify', 'verify:validation': 'Verify' }
 const RETURN_KEYS = ['baseline', 'steps', 'validation', 'review', 'held', 'cold', 'tested', 'docPass', 'remember', 'changedPaths', 'planChanges', 'diffHashes', 'diffPaths', 'diffFiles', 'diffParts', 'blocked', 'incomplete', 'blockedAt', 'blockedTree', 'fixRounds']
 const REVIEW_KEYS = ['panel', 'panelRule', 'dimensions', 'confirmed', 'nits', 'preExisting', 'fixed', 'open', 'keptForSteps', 'refuted', 'unverified', 'dropped', 'openQuestions', 'dead', 'verifierDead', 'rounds']
-const STEP_BACK = (n, rounds = 1) => `Fix rounds are exhausted at maxFixRounds ${rounds} with ${n} confirmed findings open, so step back and reconsider the approach rather than run another round.`
-// The planChanges line of a held finding at the given open count, maxFixRounds and bar.
-const heldLine = (f, n = 1, rounds = 1, bar = 0.6) => `Finding held: ${f.file}: ${f.title} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}, bar ${bar}] (${STEP_BACK(n, rounds)})`
+const STEP_BACK = (n, total, rounds = 1) => `Fix rounds are exhausted at maxFixRounds ${rounds} with ${n} of ${total} open findings confirmed at or above their bar, so step back and reconsider the approach rather than run another round.`
+// The planChanges line of a held finding at the given held count, open count, maxFixRounds and bar.
+const heldLine = (f, n = 1, total = 1, rounds = 1, bar = 0.6) => `Finding held: ${f.file}: ${f.title} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}, bar ${bar}] (${STEP_BACK(n, total, rounds)})`
 const INCONSISTENT = `The plan index for ${PLAN_PATH} is inconsistent:`
 const changedLine = (text) => `The plan note changed mid-run: sha256 <the printed value>, expected ${indexOf(text).sha256}.`
 const MISMATCH_LINE = 'The plan index does not match the plan note at line <its number>, which begins <its first words>.'
@@ -300,7 +300,7 @@ const COVER_ONCE = '4. [once] Export one paid widget.'
 const COVER_ONCE_PLAN = plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/a.js', COVER_STEPS[1], '   Covers: docs/', COVER_STEPS[2], COVER_ONCE])
 // Stops the run right after verify:revalidation, so validation holds that pass.
 const AFTER_REVALIDATION = { 'diff:red-team': null }
-const undeclaredLine = (n, why) => `Validation Step ${n} declares no usable Covers line (${why}), so it reruns in every pass.`
+const undeclaredLine = (n, why) => `Validation Step ${n} declares no usable Covers line (${why}), so every middle pass reruns it, and the last pass reruns it only when it has no real result on the final tree.`
 const ONCE_HELD = 'Validation step held: 3. [once] Export one paid widget (once step failed)'
 const onceResults = (prompts) => ['verify:validation', 'verify:final', 'verify:once'].map((k) => (k in prompts ? stepsIn(prompts[k]) : null))
 const PWA_DIR = 'shop-pwa/.claude/worktrees/widget-export/src/'
@@ -324,6 +324,7 @@ const childOf = (byTitle) => (w) => {
   return out
 }
 const REAL = { verdict: 'real', reproduction: 'traced the call', reproduced: true, finalScore: 0.6 }
+const confirmedLine = (k, tag, score, final, bar = 0.6) => `Finding confirmed: ${k} [${tag}, score ${score}, final ${final}, bar ${bar}] (verify:untested)`
 
 const cases = [
   ['missing arg key throws', async () => {
@@ -477,16 +478,16 @@ const cases = [
   }],
   ['a held entry carries its bar and the step-back sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]) })
-    return same([result.held[0].bar, result.held[0].sentence], [0.6, STEP_BACK(1)])
+    return same([result.held[0].bar, result.held[0].sentence], [0.6, STEP_BACK(1, 1)])
   }],
   ['a held entry at or above its own bar below 0.6 is held at that bar', async () => {
     const low = finding('src/a.js', 'Lower bar', { finalScore: 0.4, bar: 0.3 })
     const { result } = await run({ 'workflow:review-mr': reviewOf([low]) })
-    return result.planChanges.includes(heldLine(low, 1, 1, 0.3))
+    return result.planChanges.includes(heldLine(low, 1, 1, 1, 0.3))
   }],
   ['maxFixRounds 0 runs no fix:1 and the confirmed finding is held with no round run', async () => {
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]) }, { ...ARGS, maxFixRounds: 0 })
-    return same({ fix: 'fix:1' in prompts, held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 0)), blocked: result.blocked }, { fix: false, held: [key(F1)], line: true, blocked: [] })
+    return same({ fix: 'fix:1' in prompts, held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 1, 0)), blocked: result.blocked }, { fix: false, held: [key(F1)], line: true, blocked: [] })
   }],
   ['a clean run returns held empty', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1) })
@@ -1012,7 +1013,7 @@ const cases = [
   }],
   ['a confirmed finding and a nit left open count only the confirmed one in the held step-back sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1], { nits: [N1] }) })
-    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1)), blocked: result.blocked }, { held: [key(F1)], line: true, blocked: [] })
+    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 2)), blocked: result.blocked }, { held: [key(F1)], line: true, blocked: [] })
   }],
   ['an open confirmed finding at exactly 0.6 is held, not a halt', async () => {
     const at = finding('src/a.js', 'At the bar', { finalScore: 0.6 })
@@ -1026,7 +1027,11 @@ const cases = [
   }],
   ['the held step-back count excludes open confirmed findings below 0.6', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1, L1]), 'recheck:1': resolvedOf() })
-    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1)), open: result.review.open.length }, { held: [key(F1)], line: true, open: 2 })
+    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 2)), open: result.review.open.length }, { held: [key(F1)], line: true, open: 2 })
+  }],
+  ['the held step-back sentence counts the open findings at or above their bar out of every open finding', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1, F2, W1], { nits: [N1] }) })
+    return same({ held: result.held.map(key), sentence: result.held[0].sentence }, { held: [key(F1), key(F2)], sentence: 'Fix rounds are exhausted at maxFixRounds 1 with 2 of 4 open findings confirmed at or above their bar, so step back and reconsider the approach rather than run another round.' })
   }],
   ['a not-reproduced unverified entry passes through with its reason and adds no blocked sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [unreproduced('src/e.js', 'Race on the export lock')] }) })
@@ -2012,6 +2017,12 @@ const cases = [
     const { result } = await run({}, { ...ARGS, plan: plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/*.js', COVER_STEPS[1]]) })
     return result.planChanges.includes(undeclaredLine(1, "glob character in 'src/*.js'"))
   }],
+  ['covers: verify:final carries an undeclared step whose last real result is on the final tree', async () => {
+    const text = plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/*.js', COVER_STEPS[1], '   Covers: docs/', COVER_STEPS[2], '   Covers: src/c.js'])
+    const first = firstOf(['pass', 'fail', 'pass'], ['src/*.js', 'docs/', 'src/c.js'])
+    const { result, prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': first, 'diff:verify:2': TREE_B, 'verify:revalidation': ALL_PASS, 'diff:post-doc': TREE_B, 'verify:final': ALL_PASS }, { ...ARGS, plan: text })
+    return same({ line: result.planChanges.includes(undeclaredLine(1, "glob character in 'src/*.js'")), revalidation: stepsIn(prompts['verify:revalidation']), final: stepsIn(prompts['verify:final']) }, { line: true, revalidation: [1, 2], final: [3] })
+  }],
   ['several repos: a covers entry under no root makes the step undeclared', async () => {
     const { result } = await run(MULTI_RUN, { ...MULTI_ARGS, plan: plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: other/src/', COVER_STEPS[1]]) })
     return result.planChanges.includes(undeclaredLine(1, 'other/src/ sits under no repo root'))
@@ -2249,6 +2260,30 @@ const cases = [
   ['untested: a below-bar confirmed finding still open after its round is not sent again', async () => {
     const { calls } = await run({ 'workflow:review-mr': reviewOf([W1]), 'cold:read': coldOf(true) })
     return same(sentKeys(calls), ['src/a.js: title 0'])
+  }],
+  ['untested: a cold finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const coldF = coldAt('Undo drops the last row', { impact: 0.9, likelihood: 0.7, confidence: 0.7 })
+    const child = childOf({ [coldF.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.72 }] })
+    const { result } = await run({ 'cold:read': { findings: [coldF] }, 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(coldF), 'important', 0.8, 0.72)], held: [] })
+  }],
+  ['untested: a corroborated panel finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 12, 'silent-failure-hunter')
+    const child = childOf({ [a1.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.7 }] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }), 'workflow:untested': child }, { ...ARGS, nits: 'skip' })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(a1), 'important', 0.68, 0.7)], held: [] })
+  }],
+  ['untested: a no-verdict panel finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const nv = { ...unreproduced('src/e.js', 'Lock never released'), reason: 'no verdict' }
+    const child = childOf({ [nv.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.66, reason: undefined }] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [nv] }), 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(nv), 'important', 0.68, 0.66)], held: [] })
+  }],
+  ['untested: a refuted or unreproduced finding gets no Finding confirmed line', async () => {
+    const child = childOf({ 'title 0': ['refuted', { reason: 'The guard exists.' }], 'title 1': ['unverified', { reason: 'not reproduced' }] })
+    const { result } = await run({ 'cold:read': { findings: [coldAt('title 0'), coldAt('title 1')] }, 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), refuted: result.tested.refuted.length, unreproduced: result.tested.unreproduced.length }, { lines: [], refuted: 1, unreproduced: 1 })
   }],
   ['verify:once: a once step that never ran keeps allPass false', async () => {
     const { result } = await run({ 'verify:once': null }, { ...ARGS, plan: ONCE_PLAN })

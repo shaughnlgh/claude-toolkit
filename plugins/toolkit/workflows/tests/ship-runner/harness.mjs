@@ -353,7 +353,12 @@ const CARRY_VERIFY = { dir: '/repo', command: 'bash tests/run.sh', failing: ['ol
 const CARRY_V = { ...CARRY, carriedVerify: CARRY_VERIFY }
 const DIRECTION = 'Move the wake guard into src/b.js and call it from src/a.js before the spawn.'
 const DIRECTED = { ...ARGS, carriedFindings: [{ ...FINDING, direction: DIRECTION }] }
-const VERIFY_CMD = "cd '/repo' && bash tests/run.sh"
+const VERIFY_BASE = `/scratch/carried-verify-${F}`
+const VERIFY_LAUNCH = `bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && bash tests/run.sh); echo $? > ${VERIFY_BASE}.rc; } </dev/null > ${VERIFY_BASE}.log 2>&1 & echo $! > ${VERIFY_BASE}.pid'`
+const VERIFY_WAIT = `for i in $(seq 30); do test -s ${VERIFY_BASE}.rc && break; sleep 5; done; test -s ${VERIFY_BASE}.rc && cat ${VERIFY_BASE}.rc || echo running`
+const VERIFY_KILL = `kill -- -"$(cat ${VERIFY_BASE}.pid)"`
+const VERIFY_TAIL = `tail -n 3 ${VERIFY_BASE}.log`
+const BOUND_ENTRY = 'The verify command passed its 45-minute wait bound. Last log lines: npm test | 3 passing | still running'
 const carriedFixOf = (changedPaths) => ({ 'carried:fix': { sha: F, pushed: true, changedPaths, ...ok } })
 const recheckOf = (resolved, verify = { exitCode: 0, failing: [] }) => ({ 'carried:recheck': { findings: [{ file: FINDING.file, title: FINDING.title, resolved, evidence: 'The exporter returns early on a null widget.' }], verify, ...ok } })
 const fixPathsOf = (...entries) => ({ 'merge:paths': { fixPaths: entries.map(([sha, paths]) => ({ sha, paths })), ...ok } })
@@ -879,10 +884,42 @@ const cases = [
     const { result } = await run({ ...CARRIED_RUN, ...BOT_THREAD, ...fixPathsOf([F, ['src/a.js']], [E, ['tests/a.test.js']]) }, CARRY_V)
     return same(result.blocked, [`The merge was refused because the fix commit ${E} changed tests/a.test.js, outside the plan's paths or on a hands-off path, and the merge command is ${MERGE_CMD(E)}.`])
   }],
-  ['the recheck prompt runs the carriedVerify command with stdin from /dev/null', async () => {
+  ['the recheck prompt starts the carriedVerify command in the background with stdin from /dev/null and allows each wait command', async () => {
     const { prompts } = await run(CARRIED_RUN, CARRY_V)
     const p = prompts['carried:recheck']
-    return same({ rule: p.includes(rule(`git show ${F}, and ${VERIFY_CMD}`)), stdin: p.includes(`Then run ${VERIFY_CMD} once, as one Bash call with stdin from /dev/null`) }, { rule: true, stdin: true })
+    return same({ rule: p.includes(rule(`git show ${F}, ${VERIFY_LAUNCH}, ${VERIFY_WAIT}, ${VERIFY_KILL}, and ${VERIFY_TAIL}`)), launch: p.includes(`Start it with one ordinary Bash call, exactly as shown: ${VERIFY_LAUNCH}.`) }, { rule: true, launch: true })
+  }],
+  ['the recheck launch empties the old exit code file before the verify command starts', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    return prompts['carried:recheck'].includes(`bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && bash tests/run.sh);`)
+  }],
+  ['the recheck prompt forbids the background tool parameter and ending the turn before the result', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ param: p.includes("Never use the Bash tool's run_in_background parameter."), turn: p.includes('Never end your turn on a poll or while the command still runs, and return the result only after the wait ends.') }, { param: true, turn: true })
+  }],
+  ['the recheck prompt names the 45-minute bound and the exitCode 124 failed result with the last log lines', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ wait: p.includes(`run ${VERIFY_WAIT} as one Bash call with the timeout parameter set to 600000`), calls: p.includes('at most 18 wait calls in all, which is 45 minutes'), bound: p.includes(`then run ${VERIFY_TAIL}, and return verify with exitCode 124 and failing as exactly one entry, the text The verify command passed its 45-minute wait bound. Last log lines: followed by those three lines joined with " | ". That is a failed result, never a pass.`) }, { wait: true, calls: true, bound: true })
+  }],
+  ['the recheck wait call loops about 150 seconds and the prompt allows at most 18 wait calls', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ loop: p.includes(`run for i in $(seq 30); do test -s ${VERIFY_BASE}.rc && break; sleep 5; done;`), seconds: p.includes('or running after about 150 seconds'), calls: p.includes('at most 18 wait calls in all, which is 45 minutes'), moved: p.includes('If a wait call is moved to the background anyway, do not wait on it or end the turn, run the next wait call in the foreground.') }, { loop: true, seconds: true, calls: true, moved: true })
+  }],
+  ['the recheck prompt stops the verify command only by the PID file under the scratch folder', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return p.includes(`stop the command only with ${VERIFY_KILL}, never any other way`)
+  }],
+  ['a carriedVerify command with a single quote stays inside the launch quoting', async () => {
+    const { prompts } = await run(CARRIED_RUN, { ...CARRY, carriedVerify: { ...CARRY_VERIFY, command: "grep -q 'ok' out.txt" } })
+    return prompts['carried:recheck'].includes(`bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && grep -q '\\''ok'\\'' out.txt); echo $? > ${VERIFY_BASE}.rc; }`)
+  }],
+  ['a recheck past the wait bound blocks with the bound entry in the blocked sentence', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...recheckOf(true, { exitCode: 124, failing: [BOUND_ENTRY] }) }, CARRY_V)
+    return same(result.blocked, [`The carried fix commit ${F} fails the verify command: ${BOUND_ENTRY}.`])
   }],
   ['a carriedVerify run that fails only on a baseline check merges', async () => {
     const { result } = await run({ ...CARRIED_RUN, ...recheckOf(true, { exitCode: 1, failing: ['old check'] }) }, CARRY_V)

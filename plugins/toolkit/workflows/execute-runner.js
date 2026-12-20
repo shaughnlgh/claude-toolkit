@@ -485,7 +485,7 @@ const setValidation = (v, runs) => {
 const undeclare = (n, why) => {
   if (undeclared.has(n)) return
   undeclared.set(n, why)
-  planChanges.push(`Validation Step ${n} declares no usable Covers line (${why}), so it reruns in every pass.`)
+  planChanges.push(`Validation Step ${n} declares no usable Covers line (${why}), so every middle pass reruns it, and the last pass reruns it only when it has no real result on the final tree.`)
 }
 const usable = (s) => !undeclared.has(s.n)
 // Duplicated in scripts/plan-index.py: workflow scripts share no module.
@@ -906,7 +906,7 @@ Check in the tree at ${a.repoRoot} whether each finding above is resolved. Retur
     if (now.length) planChanges.push(`Fix round ${round} resolved: ${record.resolved.join('; ')}`)
   }
   // A confirmed finding that outlives its round is held for a ruling in section 8, so the run still finishes its stages.
-  const stepBack = (n) => `Fix rounds are exhausted at maxFixRounds ${MAX_FIX_ROUNDS} with ${n} confirmed findings open, so step back and reconsider the approach rather than run another round.`
+  const stepBack = (n) => `Fix rounds are exhausted at maxFixRounds ${MAX_FIX_ROUNDS} with ${n} of ${open.length} open findings confirmed at or above their bar, so step back and reconsider the approach rather than run another round.`
   const heldNow = open.filter((f) => f.bucket === 'confirmed' && f.finalScore >= holdBar(f))
   const confirmedLeft = open.filter((f) => f.bucket === 'confirmed').length
   if (budgetOut && confirmedLeft) planChanges.push(`Fix budget spent: ${confirmedLeft} confirmed findings go to adjudication.`)
@@ -976,6 +976,8 @@ else {
   } else if (untestedReview) {
     const u = (k) => (untestedReview[k] || []).map(withMeta)
     tested.confirmed = u('confirmed')
+    // A confirmed entry takes Fix now in section 8 while a round is left, so it gets its own line and no held entry.
+    for (const f of tested.confirmed) planChanges.push(`Finding confirmed: ${key(f)} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}, bar ${f.bar}] (verify:untested)`)
     tested.refuted = u('refuted')
     tested.unreproduced = u('nits').concat(u('unverified').filter((f) => f.reason === 'not reproduced'))
     tested.untested = u('unverified').filter(noVerdict).concat(u('dropped').filter((f) => f.reason === 'no citation'))

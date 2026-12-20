@@ -129,6 +129,12 @@ run "83 Covers lines with file and directory entries validate" "$FX/2026-12-18-c
 run "84 a Covers line inside a fence is ignored" "$FX/2026-12-18-covers/plan - covers-fenced.md" 0 "OK:"
 run "85 two Covers lines in one step are a violation" "$FX/2026-12-18-covers/plan - covers-two.md" 1 "two Covers lines in one step"
 run "86 two held lines for one key and one settle line under a finished summary validate" "$FX/2026-12-18-held/plan - held-twice.md" 0 "OK:"
+run "87 a finished summary with an unsettled important confirmed finding is a violation" "$FX/2026-12-20-confirmed/plan - confirmed-finished.md" 1 "while 1 confirmed findings are unsettled: src/a.py: Null widget"
+run "88 a confirmed finding settled by a later Finding fixed: line validates" "$FX/2026-12-20-confirmed/plan - confirmed-fixed.md" 0 "OK:"
+run "89 a confirmed finding settled by a later Finding for the PR: line validates" "$FX/2026-12-20-confirmed/plan - confirmed-for-the-pr.md" 0 "OK:"
+run "90 a confirmed finding followed by its held line fails through the held check" "$FX/2026-12-20-confirmed/plan - confirmed-held.md" 1 "while 1 held findings are open: src/a.py: Null widget"
+run "91 a nit-tagged confirmed finding under a finished summary validates" "$FX/2026-12-20-confirmed/plan - confirmed-nit.md" 0 "OK:"
+run "92 an adjudicating summary with an unsettled confirmed finding validates" "$FX/2026-12-20-confirmed/plan - confirmed-adjudicating.md" 0 "OK:"
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

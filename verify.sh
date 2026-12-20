@@ -799,7 +799,7 @@ rm -rf "$onh"
 
 echo "== Plan validator =="
 out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "plan-validator fixture suite" "$out" 85
+suite_ok "plan-validator fixture suite" "$out" 91
 out="$(bash "$P/scripts/tests/validate-brief/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "brief-validator fixture suite" "$out" 21
 
@@ -936,7 +936,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 468
+  suite_ok "execute-runner control-flow suite" "$out" 474
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
@@ -944,7 +944,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 727
+  suite_ok "ship-runner control-flow suite" "$out" 734
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -963,7 +963,7 @@ suite_ok "post-mr-comments token-guard suite" "$out" 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 311
+both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 310
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
 ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"

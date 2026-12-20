@@ -213,6 +213,7 @@ def section(body, heading):
 
 KEY_TAIL = r"(?P<key>.+) \[[^\[\],]+, score "
 HELD_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding held: " + KEY_TAIL)
+CONFIRMED_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding confirmed: " + KEY_TAIL)
 SETTLE_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding (?:fixed|intentional|did not matter|for the PR): (?P<rest>.+?)\s*$")
 
 
@@ -239,6 +240,27 @@ def open_held(body) -> list:
         if m:
             if m.group("key") not in keys:
                 keys.append(m.group("key"))
+            continue
+        m = SETTLE_RE.match(line)
+        k = settle_key(m.group("rest"), keys) if m else None
+        if k:
+            keys.remove(k)
+    return keys
+
+
+def open_confirmed(body) -> list:
+    # An important confirmed line opens its key, and a later settle line or a held line for it closes it, since open_held then tracks it.
+    keys = []
+    for line in change_lines(body):
+        m = CONFIRMED_RE.match(line)
+        if m:
+            if line[m.end("key"):].startswith(" [important, ") and m.group("key") not in keys:
+                keys.append(m.group("key"))
+            continue
+        m = HELD_RE.match(line)
+        if m:
+            if m.group("key") in keys:
+                keys.remove(m.group("key"))
             continue
         m = SETTLE_RE.match(line)
         k = settle_key(m.group("rest"), keys) if m else None
@@ -519,9 +541,13 @@ def main():
                     violations.append(f"sessions entry {idx}: duplicate session id {sid!r}")
                 seen_ids.add(sid)
         last = sessions[-1] if sessions and isinstance(sessions[-1], dict) else {}
-        held = open_held(body) if str(last.get("summary") or "").startswith("execute-flow finished:") else []
+        finished = str(last.get("summary") or "").startswith("execute-flow finished:")
+        held = open_held(body) if finished else []
         if held:
             violations.append(f"the last summary begins execute-flow finished: while {len(held)} held findings are open: {', '.join(held)}")
+        confirmed = open_confirmed(body) if finished else []
+        if confirmed:
+            violations.append(f"the last summary begins execute-flow finished: while {len(confirmed)} confirmed findings are unsettled: {', '.join(confirmed)}")
 
     # -- modules / repos (validated only when present) --
     modules = fm.get("modules")

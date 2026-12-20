@@ -200,6 +200,17 @@ const HANDS_OFF = [...CI_CONFIG, ...(a.protectedPaths ?? []).map(repoPath)]
 const handsOff = (p) => HANDS_OFF.some((c) => (c.endsWith('/') ? p.startsWith(c) : p === c))
 const HANDS_OFF_TEXT = HANDS_OFF.map((c) => (c.endsWith('/') ? `under ${c}` : c)).join(', not ')
 const TEST_DIRS = (CV && CV.testDirs) || []
+// Claude Code moves a foreground Bash call to the background after 180 seconds and a workflow agent that ends its turn is never resumed, so a long command runs detached and the agent waits on it in bounded calls.
+const backgroundWait = (name, dir, command, label, field) => {
+  const base = `${S}/${name}`
+  const script = `set -m; : > ${base}.rc; { (cd "${dir.replace(/["$`\\]/g, '\\$&')}" && ${command}); echo $? > ${base}.rc; } </dev/null > ${base}.log 2>&1 & echo $! > ${base}.pid`
+  const launch = `bash -c '${script.replace(/'/g, "'\\''")}'`
+  const wait = `for i in $(seq 30); do test -s ${base}.rc && break; sleep 5; done; test -s ${base}.rc && cat ${base}.rc || echo running`
+  const kill = `kill -- -"$(cat ${base}.pid)"`
+  const tail = `tail -n 3 ${base}.log`
+  const text = `${label} can run longer than one Bash call, so run it in the background and wait for it. Start it with one ordinary Bash call, exactly as shown: ${launch}. Never use the Bash tool's run_in_background parameter. Then wait in the foreground: run ${wait} as one Bash call with the timeout parameter set to 600000. It prints the exit code as soon as ${base}.rc is non-empty, or running after about 150 seconds. While it prints running, run the same wait call again, at most 18 wait calls in all, which is 45 minutes. If a wait call is moved to the background anyway, do not wait on it or end the turn, run the next wait call in the foreground. Never end your turn on a poll or while the command still runs, and return the result only after the wait ends. If the eighteenth wait call prints running, stop the command only with ${kill}, never any other way, then run ${tail}, and return ${field} with exitCode 124 and failing as exactly one entry, the text ${label} passed its 45-minute wait bound. Last log lines: followed by those three lines joined with " | ". That is a failed result, never a pass. Otherwise take the exit code the wait call printed, and read ${base}.log with the Read tool for the failing check names. A non-zero exit is a result, not a blocker.`
+  return { cmds: `${launch}, ${wait}, ${kill}, and ${tail}`, text }
+}
 const freshFailures = (v) => (v.failing || []).filter((n) => !(CV.failing || []).includes(n))
 const verifyFails = (v) => v.exitCode !== 0 && (!(v.failing || []).length || freshFailures(v).length > 0)
 // A test file names test, tests or spec as a token set off by . _ or - or as a capitalised suffix before the extension, or sits in a tests, test or __tests__ directory.
@@ -832,9 +843,9 @@ In ${a.repoRoot}, ${DIRECTED ? `fix every finding above: build what each DIRECTI
     blocked.push(`The implementer carried:fix changed ${bad.join(', ')}, outside the plan's paths and the test files under the carried test directories, or on a hands-off path.`)
     return
   }
-  const VERIFY_CMD = CV ? `cd '${CV.dir}' && ${CV.command}` : ''
-  const RECHECK_CMDS = `git show ${headSha}${CV ? `, and ${VERIFY_CMD}` : ''}`
-  const verifyStep = CV ? ` Then run ${VERIFY_CMD} once, as one Bash call with stdin from /dev/null and the timeout parameter set to 600000. A non-zero exit is a result, not a blocker.` : ''
+  const W = CV ? backgroundWait(`carried-verify-${headSha}`, CV.dir, CV.command, 'The verify command', 'verify') : null
+  const RECHECK_CMDS = `git show ${headSha}${W ? `, ${W.cmds}` : ''}`
+  const verifyStep = W ? ` Then run the verify command. ${W.text}` : ''
   const verifyReturn = CV ? ', verify as {exitCode, failing} with exitCode as that command\'s exit code and failing as the name of each check its output reports as failed, or an empty list' : ''
   const r = await run('verifier', 'carried:recheck', 'Carried', RECHECK, `${CONTEXT}
 
