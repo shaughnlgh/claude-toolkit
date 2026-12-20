@@ -65,7 +65,7 @@ A skill whose name ends in `-guide`, the manual a session follows by hand. `plan
 
 ### Hold
 
-The state of a confirmed finding at or above its bar that is still open after its one fix round. The execute run records a `Finding held:` line and finishes its stages, and the finding stays unsettled until a [ruling](#ruling), the cap split, or the ship run's fix under a for-the-pr ruling settles it. See [ADR 0037](decisions/0037-held-findings-settle-by-ruling.md).
+The state of a confirmed finding at or above its hold bar, its `bar` when that is above 0, else 0.6, so a doc finding's bar of 0 holds at 0.6, that is still open after its one fix round. The execute run records a `Finding held:` line and finishes its stages, and the finding stays unsettled until a [ruling](#ruling), the cap split, or the ship run's fix under a for-the-pr ruling settles it. See [ADR 0037](decisions/0037-held-findings-settle-by-ruling.md).
 
 ### Investigate
 

@@ -485,6 +485,12 @@ const cases = [
     const { result } = await run({ 'workflow:review-mr': reviewOf([low]) })
     return result.planChanges.includes(heldLine(low, 1, 1, 1, 0.3))
   }],
+  ['a doc finding with bar 0 holds at 0.6: final 0.4 stays out of held and final 0.7 is held at bar 0.6', async () => {
+    const below = finding('docs/widgets.md', 'Stale export step', { finalScore: 0.4, bar: 0 })
+    const above = finding('docs/widgets.md', 'Wrong export flag', { finalScore: 0.7, bar: 0 })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([below, above]) })
+    return same(result.held.map((f) => [key(f), f.bar]), [[key(above), 0.6]])
+  }],
   ['maxFixRounds 0 runs no fix:1 and the confirmed finding is held with no round run', async () => {
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]) }, { ...ARGS, maxFixRounds: 0 })
     return same({ fix: 'fix:1' in prompts, held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 1, 0)), blocked: result.blocked }, { fix: false, held: [key(F1)], line: true, blocked: [] })
