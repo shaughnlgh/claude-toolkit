@@ -345,7 +345,24 @@ const cases = [
   }],
   ['baselineFailing replaces the failing list the validation prompt shows', async () => {
     const { result, prompts } = await run({}, { ...ARGS, baselineFailing: ['lint'] })
-    return same({ shown: prompts['verify:validation'].includes('"failing":["lint"]'), failing: result.baseline.verify.failing }, { shown: true, failing: ['lint'] })
+    const p = prompts['verify:validation']
+    return same({ shown: p.includes('PRE-EXISTING CHECKS:\nNo baseline ran before the build. An earlier run of this plan recorded these checks as failing: lint. Report as fail every step with a failing check that this list does not name, and name each failing check in its evidence. status is pre-existing when a step fails only on a check this list names.\n\nRun each STEP'), unscoped: p.includes('Report every step with a failing check as fail'), permits: p.includes('status is pre-existing when a step fails only on a check this list names.'), none: p.includes('No step is pre-existing.'), failing: result.baseline.verify.failing }, { shown: true, unscoped: false, permits: true, none: false, failing: ['lint'] })
+  }],
+  ['prep:baseline names the verify command and runs no verify or test command', async () => {
+    // The instruction paragraph only, because the REPOS block quotes a repo's hooks text.
+    const runs = (p) => p.split('\n\n').pop().split(/(?<=\.)\s+/).filter((s) => /\brun\b[^.]*\b(verify|test)\b/i.test(s) && !s.startsWith('Do not run'))
+    const found = (await run()).prompts['prep:baseline']
+    const given = (await run({}, { ...ARGS, verifyCommand: 'npm run check' })).prompts['prep:baseline']
+    const multi = (await run(MULTI_RUN, MULTI_ARGS)).prompts['prep:baseline']
+    return same({ runs: [found, given, multi].map(runs), named: given.includes('npm run check'), told: [found, given].map((p) => p.includes('Do not run the verify command or any test.')), multiTold: multi.includes('Do not run any verify or test command.') }, { runs: [[], [], []], named: true, told: [true, true], multiTold: true })
+  }],
+  ['the baseline result carries no verify run: exitCode -1 and an empty failing list without baselineFailing', async () => {
+    const { result } = await run({ 'prep:baseline': { ...DEFAULTS['prep:baseline'], verify: { command: 'npm test', exitCode: 1, failing: ['lint'] } } })
+    return same(result.baseline.verify, { command: 'npm test', exitCode: -1, failing: [] })
+  }],
+  ['without baselineFailing the validation prompt says no baseline ran, carries no baseline dump and never calls one passed or clean', async () => {
+    const p = (await run({ 'prep:baseline': { ...DEFAULTS['prep:baseline'], verify: { command: 'npm test', exitCode: 0, failing: [] } } })).prompts['verify:validation']
+    return same({ told: p.includes('PRE-EXISTING CHECKS:\nNo baseline ran before the build. Report every step with a failing check as fail, and name each failing check in its evidence.'), dump: /"(command|exitCode|failing)":/.test(p), passed: /baseline (passed|was clean|is clean)|clean baseline/i.test(p), none: p.includes('No step is pre-existing.') }, { told: true, dump: false, passed: false, none: true })
   }],
   ['priorChangedPaths as a string throws', async () => {
     const { error } = await run({}, { ...ARGS, priorChangedPaths: 'src/z.js' })
@@ -389,9 +406,31 @@ const cases = [
     const { result, calls } = await run({ 'verify:validation': FAIL, 'verify:revalidation': FAIL })
     return same({ blocked: result.blocked, child: calls.length }, { blocked: ['Validation step failed after one fix: 1. Run the unit tests.'], child: 0 })
   }],
-  ['pre-existing step runs no fix and does not block', async () => {
-    const { result, prompts } = await run({ 'verify:validation': validationOf('pre-existing') })
+  ['a pre-existing step on a check baselineFailing names runs no fix and does not block', async () => {
+    const { result, prompts } = await run({ 'verify:validation': validationOf('pre-existing') }, { ...ARGS, baselineFailing: ['unit tests'] })
     return same({ fix: 'fix:validation' in prompts, blocked: result.blocked, preExisting: result.validation.preExisting }, { fix: false, blocked: [], preExisting: ['1. Run the unit tests: unit tests: pre-existing'] })
+  }],
+  ['without baselineFailing a step reported pre-existing turns into fail and goes to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': validationOf('pre-existing') })
+    return 'fix:validation' in prompts && prompts['fix:validation'].includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
+  }],
+  ['without baselineFailing a step verify:revalidation reports pre-existing turns into fail and blocks after one fix', async () => {
+    const { result } = await run({ 'verify:validation': FAIL, 'verify:revalidation': validationOf('pre-existing') })
+    return same(result.blocked, ['Validation step failed after one fix: 1. Run the unit tests.'])
+  }],
+  ['fix:validation takes a slice-caused failure whose fix lies in an unlisted file with no rule limiting edits to listed files', async () => {
+    const renamed = { results: [{ ...FAIL.results[0], evidence: 'tests/legacy.test.js still calls exportRows, which src/a.js renamed' }, FAIL.results[1]] }
+    const { prompts } = await run({ 'verify:validation': renamed }, { ...ARGS, plan: SECTIONED_PLAN })
+    const p = prompts['fix:validation'] || ''
+    return same({ files: p.includes(`AFFECTED FILES:\n${sectionAt(SECTIONED_PLAN, 'Affected Files', 'Plan Changes During Execution')}`), evidence: p.includes('EVIDENCE: tests/legacy.test.js still calls exportRows'), byCause: p.includes('Fix a failing check whose cause lies in the files under AFFECTED FILES or the paths under CHANGED PATHS, and edit whatever file that fix needs, such as a test that still calls a renamed name.'), limited: p.includes('only in the files under AFFECTED FILES') }, { files: true, evidence: true, byCause: true, limited: false })
+  }],
+  ['fix:validation names a check whose cause lies outside AFFECTED FILES and CHANGED PATHS in blockers and treats doubt as outside', async () => {
+    const p = (await run({ 'verify:validation': FAIL })).prompts['fix:validation']
+    return p.includes(`Fix only what makes these steps pass, in ${ARGS.repoRoot}. Fix a failing check whose cause lies in the files under AFFECTED FILES or the paths under CHANGED PATHS, and edit whatever file that fix needs, such as a test that still calls a renamed name. When the cause of a failing check lies outside them, change nothing for that check, name it in blockers in one sentence, and go on with the other checks, so a step with two such checks names both. Naming an outside check does not stop the step. If you cannot tell where the cause of a failing check lies, treat it as outside them and name it in blockers, so doubt never becomes an edit of unrelated code. Return changedPaths as`)
+  }],
+  ['a fix:validation blocker naming a check outside AFFECTED FILES and CHANGED PATHS blocks the run before revalidation', async () => {
+    const { result, prompts } = await run({ 'verify:validation': FAIL, 'fix:validation': stepOf(['src/a.js'], { blockers: ['lint: the cause lies outside AFFECTED FILES and CHANGED PATHS'] }) })
+    return same({ blocked: result.blocked, reval: 'verify:revalidation' in prompts }, { blocked: ['The implementer fix:validation reported blockers: lint: the cause lies outside AFFECTED FILES and CHANGED PATHS'], reval: false })
   }],
   ['manual step lands in manualChecks and does not block', async () => {
     const { result } = await run({ 'verify:validation': validationOf('manual') })
@@ -758,9 +797,9 @@ const cases = [
     const { prompts } = await run({}, { ...ARGS, plan: PAREN_PLAN })
     return same(implementLabels(prompts), ['implement:1', 'implement:2'])
   }],
-  ['the stdin rule reaches the baseline and every validation run', async () => {
+  ['the stdin rule reaches every validation run and not the baseline', async () => {
     const { prompts } = await run(FULL_RUN)
-    return same(labelsWhere(prompts, (p) => p.includes(STDIN_RULE)), ['prep:baseline', 'verify:final', 'verify:revalidation', 'verify:validation'])
+    return same(labelsWhere(prompts, (p) => p.includes(STDIN_RULE)), ['verify:final', 'verify:revalidation', 'verify:validation'])
   }],
   ['empty diff:post-doc blocks, nulls postDoc and skips remember:pass', async () => {
     const { result, prompts } = await run({ 'diff:post-doc': diffOf('e3b0c44298fc', true) })
@@ -1179,13 +1218,21 @@ const cases = [
     const p = prompts['verify:validation']
     return same({ labels: implementLabels(prompts), never: p.includes('An end-to-end STEP is never pre-existing'), seat: p.includes('needs the seat') }, { labels: [], never: true, seat: false })
   }],
-  ['a seat run replaces the baseline failing list with the empty baselineFailing', async () => {
+  ['a seat run with an empty baselineFailing runs and shows no failing list', async () => {
     const { result, prompts } = await run({ 'prep:baseline': { ...DEFAULTS['prep:baseline'], verify: { command: 'npm test', exitCode: 1, failing: ['lint'] } } }, SEAT_ARGS)
-    return same({ shown: prompts['verify:validation'].includes('"failing":[]'), failing: result.baseline.verify.failing }, { shown: true, failing: [] })
+    return same({ shown: prompts['verify:validation'].includes('No step is pre-existing.'), failing: result.baseline.verify.failing }, { shown: true, failing: [] })
   }],
   ['a seat run sends a pre-existing end-to-end step to fix:validation', async () => {
     const { prompts } = await run({ 'verify:validation': e2eValidationOf('pre-existing') }, SEAT_ARGS)
     return prompts['fix:validation'].includes(`FAILING VALIDATION STEPS:\n${E2E_STEP}\nEVIDENCE: widget page: pre-existing`)
+  }],
+  ['a seat run whose baselineFailing names a check still sends a pre-existing end-to-end step to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': e2eValidationOf('pre-existing') }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
+    return (prompts['fix:validation'] || '').includes(`FAILING VALIDATION STEPS:\n${E2E_STEP}\nEVIDENCE: widget page: pre-existing`)
+  }],
+  ['a seat run with an empty baselineFailing turns an unmarked pre-existing step into fail and sends it to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': { results: [resultOf('pre-existing'), { step: E2E_STEP, status: 'pass', evidence: 'widget page: pass' }] } }, SEAT_ARGS)
+    return (prompts['fix:validation'] || '').includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
   }],
   ['a seat run captures the diff from diffBase, not HEAD', async () => {
     const { prompts } = await run({}, SEAT_ARGS)
@@ -1233,8 +1280,8 @@ const cases = [
     const { result, prompts } = await run({}, { ...ARGS, plan: E2E_PLAN, e2e: 'required' })
     return same({ blocked: result.blocked, ran: 'prep:baseline' in prompts }, { blocked: [], ran: true })
   }],
-  ['a seat run keeps an unmarked pre-existing step pre-existing and runs no validation fix', async () => {
-    const { result, prompts } = await run({ 'verify:validation': { results: [resultOf('pre-existing'), { step: E2E_STEP, status: 'pass', evidence: 'widget page: pass' }] } }, SEAT_ARGS)
+  ['a seat run keeps an unmarked pre-existing step on a check baselineFailing names pre-existing and runs no validation fix', async () => {
+    const { result, prompts } = await run({ 'verify:validation': { results: [resultOf('pre-existing'), { step: E2E_STEP, status: 'pass', evidence: 'widget page: pass' }] } }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
     return same({ fix: 'fix:validation' in prompts, preExisting: result.validation.preExisting }, { fix: false, preExisting: ['1. Run the unit tests: unit tests: pre-existing'] })
   }],
   ['a worktree run keeps the verifier status of a step that names [e2e] mid-heading', async () => {
@@ -1745,10 +1792,10 @@ const cases = [
     const { prompts } = await run(MULTI_RUN, MULTI_ARGS)
     return same({ step: prompts['implement:1'].includes('Return changedPaths as paths relative to /projects,'), doc: prompts['doc:pass'].includes('changedPaths as every path you changed, as paths relative to /projects,') }, { step: true, doc: true })
   }],
-  ['several repos: the baseline runs in each root and folds the results', async () => {
+  ['several repos: the baseline reads each root and folds the results', async () => {
     const { prompts } = await run(MULTI_RUN, MULTI_ARGS)
     const p = prompts['prep:baseline']
-    return same({ each: p.includes('In each root under REPOS, run git branch --show-current'), cmd: p.includes(`verify with command as the cd '<root>' && <command> parts you ran joined by " ; "`), branch: p.includes('branch as <name>=<branch> pairs') }, { each: true, cmd: true, branch: true })
+    return same({ each: p.includes('In each root under REPOS, run git branch --show-current'), cmd: p.includes(`verify with command as the cd '<root>' && <command> parts you found joined by " ; "`), branch: p.includes('branch as <name>=<branch> pairs') }, { each: true, cmd: true, branch: true })
   }],
   ['several repos in worktrees: the seat rule names each main checkout and the trees under REPOS', async () => {
     const { prompts } = await run(MULTI_RUN, { ...MULTI_ARGS, inWorktree: true })
