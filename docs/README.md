@@ -68,6 +68,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0037`](decisions/0037-held-findings-settle-by-ruling.md): Held findings settle by ruling.
 - [`0038`](decisions/0038-validation-steps-declare-what-they-cover.md): Validation Steps declare what they cover.
 - [`0039`](decisions/0039-lower-bar-paths-and-one-test-for-untested-findings.md): Lower-bar paths and one test for untested findings.
+- [`0040`](decisions/0040-the-lead-reads-its-next-step-from-a-script.md): The lead reads its next step from a script. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0027`](decisions/0027-brief-note-is-the-leads-desk.md).
 
 ## Context notes
 

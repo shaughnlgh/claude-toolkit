@@ -28,6 +28,8 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `merge-conflict-overview.py` | Overview + side-by-side of git conflict markers | Read-only — never edits, stages, or commits |
 | `validate-plan.py` | Validates a plan note against the plan-guide contract | Read-only — never edits the note; no network, no config, stdlib only |
 | `validate-brief.py` | Validates a brief note's shape, lists the open brief notes of a project, and prints a brief's text above the lead's notes | Read-only, never edits a note; no network, no config, stdlib only |
+| `lead-next.py` | Prints the lead's one next step for each status line of one call of a worker script, the condition it holds under and its reason | Advice only: never starts, stops, removes, merges or grants. Stdlib only, runs no git, reads worker facts only through `worker-records.py status --format json`, reads a watch exit from Claude Code's task output file without changing it, and deletes only its own `lead-next.in` input file in the calling session's scratchpad |
+| `brief-items.py` | Writes or replaces one Items line of a brief note, with the worker field read from the worker records | Stdlib only, runs no git, resolves the vault root by the rule `vault-fs.sh` uses, refuses a path outside `Projects/` under that root, a symlink and a note that is not a desk note, writes the note only through a temporary file beside it and a rename, and writes nothing when the note changed between its read and the check before the rename |
 | `plan-index.py` | Indexes a plan note for the execute runner: its sha256, the line of every section heading, and each step's heading and start line, and per Validation Step its `e2e`, `shots` and `once` flags, its `covers` entries and any `coversError`, and with `--changed <file> [--prefix <root prefix>]` its `reached` flag for the paths that file lists, one per line or NUL-separated | Read-only, stdlib only, loads `validate-plan.py` beside it for the Covers parser, prints one JSON object with no section text, exits 1 on a file that is not UTF-8 and 2 on a usage error, such as a `--changed` line that is absolute, holds a `..` segment or is C-quoted |
 | `run-checkpoint.py` | Prints an execute-runner Workflow run's checkpoint from its journal, and with `--replay` writes a runner copy that replays the recorded results | Reads only the run folders it is given and their run summaries, refuses a folder that is not a run folder under `~/.claude/projects`, stdlib only, writes only the `--replay` copy, and refuses a replay of a run that may still be live, died inside a stage that edits the tree, whose run summary lacks the args or the `const REPLAY = null` line, whose recorded `pluginRoot` is gone, or that another plan or checkout recorded, and with `--tree-hash` refuses a tree that changed since the run blocked |
 | `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, a content hash per path, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
@@ -573,6 +575,101 @@ Exit codes: `0` valid, `1` shape violation(s) (each printed as `VIOLATION: ...`)
 **Modes:** `--desk <project dir>` prints the path of each desk note under the directory whose `status` is `open`, one per line, in sorted order, so the lead's desk is one command. A brief note that iCloud has evicted to a `.brief - <name>.md.icloud` placeholder has no readable status, so `--desk` names it on stderr with `validate-brief.py: not downloaded, so the desk cannot read its status: <path>` and still exits 0. `--text` prints the brief text above the `## Lead's notes` heading, which is what `plan-flow` reads as the brief.
 
 Tests: `bash plugins/toolkit/scripts/tests/validate-brief/run-tests.sh` (21 behavior cases over fixture notes and desks).
+
+## lead-next.py
+
+Reads the status lines of one call of `worker-spawn.sh`, `worker-spawn.sh --wake`, `worker-watch.sh wait`, `worker-records.py status` or `adopt`, or `worker-remove.sh`, and prints one block per line with the action the lead takes, the condition it holds under and its reason. It advises and never acts: it starts, stops, removes, merges and grants nothing, and the orchestration doctrine's Spawn, Ownership and watch, Wake rule, Worker status and Stop and removal bullets point at it for their outcomes. [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md) records the decision.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source watch --task <task id> --scratchpad <scratchpad> [--exit <n>] [--repeat]
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source spawn|wake|watch|status|adopt|remove --exit <n> --scratchpad <scratchpad> [--repeat]
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" --outcomes [advise]
+```
+
+Input forms:
+
+- Watch exit: `--task <id>` reads `<session dir>/tasks/<id>.output`, the file where Claude Code keeps a background Bash call's stdout and stderr, with `<session dir>` the parent of `--scratchpad`. The file ends with a trailer, `[exited with code <n>]` or `[killed]`, that gives the exit, so `--exit` is optional and, when given, must match it. The script reads the file and never changes it. This layout is Claude Code's own and is not documented.
+- Any other call: the lead writes the lines the call printed to `<scratchpad>/lead-next.in` with the Write tool and passes `--exit`. A leading `Exit code <n>` line, the Bash tool's wrapper, is dropped, and refused when it differs from `--exit`. Once a scan of the arguments, run before the version check and the argument parse, finds the one valid `--scratchpad` of this session, the script deletes `lead-next.in` on every exit, USAGE and ENV_OLD included, so a skipped Write gives USAGE and never advice on the previous event's lines. A symlink or a folder at that path is refused and left in place.
+- `--repeat` marks the second call of a pair: a second `BUSY` from status, a second watch exit 3 and a second `REFUSED` from removal each get their own advice.
+
+Output: the first line is `<outcome> <n> blocks, <m> unmatched`. Each block follows as three lines, `line:` with the input line or a synthetic label, `do:` with the action and `why:` with the reason. The last line is `lines <n> blocks <n>`, the count of input lines read and of the blocks that answer them, so the lead can compare it with the tool output it was shown and write the file again when a line has no block. A watch exit 0 adds a `(watch exit 0)` block that re-arms the watch first, a killed watch adds a `(watch killed)` block, and a call with no output gets a `(no output at exit <n>)` block.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `ADVISED` | 0 | every block has advice |
+| `USAGE` | 2 | a bad argument, an input or task file that is missing, symlinked, oversized or cannot be opened, a task file with no trailer, or an exit that differs from the trailer or the wrapper |
+| `ENV` | 3 | a stat of the input file failed, or a read failed after a file opened |
+| `UNMATCHED` | 10 | at least one line matched no row, and the other blocks stand |
+| `NO_RECORD` | 11 | an `IDLE`, `NOSTART` or worker `LIMIT` line names a short id that status does not list yet, and the other blocks stand |
+| `RECORDS_UNREAD` | 12 | a line needs the worker's record and `worker-records.py status` gave neither STATUS nor PARTIAL, and the other blocks stand |
+| `NO_EVENT` | 13 | a watch input at exit 0 holds no event line, so the line names the re-arm and the Write path |
+| `ENV_OLD` | 18 | Python below 3.9 |
+
+The first line carries the worst block's outcome, in the order UNMATCHED, RECORDS_UNREAD, NO_RECORD, then ADVISED. Each block stands alone: an unmatched, unrecorded or unread block quotes its line, gives no action on any worker it names and says in its `why:` that the other blocks stand, and the lead carries out each `do:` line whose condition holds whatever the first line reads.
+
+Refusals: `--task` is for `--source watch` only and takes 1 to 32 letters and digits, `--exit` is required without `--task` and is a whole number from 0 to 255, and `--scratchpad` must be given once as a folder named `scratchpad` inside a folder named for the lead's full session id, the id in `CLAUDE_CODE_SESSION_ID` when that is set. Each flag is refused when given twice. The input file and the task file are read without following a symlink and only up to 64 KiB. Every USAGE of a call that carries `--task` names `lead-next.in` as the fallback, so a lost task file costs one Write and never an event.
+
+Lines it reads, keyed on source, first word and exit together, because the same word carries different exits across scripts:
+
+| Source | Lines |
+|---|---|
+| `spawn` | `CWD`, `STARTED` and `READY` at 0, `NOBG` 12, `NOMODE` 13, `UNRECORDED` 14, `INMAIN` 15 with its stderr preamble, `UNTRUSTED` 16, `SEATED` 18, `error:` at 2, 3 and 14, `pending:` at 0, and `warning:`, `Scratchpad moved:` and `Scratchpad carry failed:` at any exit, whose advice says no worker started at an exit other than 0 and 14 |
+| `wake` | `WOKEN` and `COPIED` at 0, `NOBG` 12, `UNRECORDED` 14, `UNTRUSTED` 16, `NOTLEAD`, `UNKNOWN` and `NOTOWNED` at 17, `error:` at 2, 3 and 14, and `pending:` at 0 |
+| `watch` | the events `NEEDS`, `PUSH`, `UNREAD`, `SHAPE`, `IDLE`, `NOSTART`, `GONE`, `UNOWNED` and `LIMIT`, the lead's own `LIMIT self` included, at 0, `BOUND` 10, `NONE` 11, `RUNNING` 12, `error:` at 2 and 3, `warning:` at any exit, and no output at 130, the exit a signal gives, which re-arms like a killed watch |
+| `status` | each code of `worker-records.py --outcomes status` at its exit, and at 0 or 14 the `worker:`, `linked:`, `pending:`, `note:`, `records:`, `outside:`, `outside-entry:` and `unrecorded:` lines |
+| `adopt` | each code of `worker-records.py --outcomes adopt` at its exit, and `linked:` at 0 |
+| `remove` | `REMOVED` 0, `REFUSED` 11, `UNKNOWN` 12, `NOTOWNED` 13, `UNRECORDED` 14, and `error:` at 2 and 3 |
+
+The script runs `worker-records.py status --format json` once, and only when an `IDLE`, `NOSTART` or worker `LIMIT` line needs the worker's type, name or plan. It cannot read a worker's report, so the advice for an `IDLE` or `NOSTART` worker states its conditions. A plan worker's advice names no removal before the user approves or drops the plan. For an execute, build or ship worker the `do:` line sends the lead to the orchestration Seat bullet first, then names the continue case, then any other blocked reason, then a question and no message, and names the `worker-remove.sh` command last. A worker whose name ends in `-seat` or `-seat-2` to `-seat-9` gets no remove command, because the Seat bullet decides its removal.
+
+Tests: `bash plugins/toolkit/scripts/tests/lead-next/run-tests.sh` (267 behavior cases that run the script for real against a lead session folder with a scratchpad and a tasks folder, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. Its drift cases read every status word from `worker-records.py --outcomes` and from `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh`, read the `--wake` words of `worker-spawn.sh` under `wake` and its other words under `spawn`, and fail when a word has no row at its exit. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
+
+## brief-items.py
+
+Writes or replaces one Items line of a brief note, the `- <item> | <direction> | <worker or -> | <plan note link or -> | <state>` bullet under `### Items` in the lead's notes, with the worker field read from the worker records. Crawl's Items passages point at it.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/brief-items.py" write --note 'Projects/<repo>/<folder>/brief - <name>.md' --item <text> --direction plan|execute|wayfinder|investigate|- --plan <planName>|- --state <text> [--scratchpad <scratchpad>] [--worker <8hex>]
+python3 -I "$PLUGIN_ROOT/scripts/brief-items.py" --outcomes [write]
+```
+
+Output: `WROTE added <item>`, `WROTE replaced <item>` or `SAME <item>`, then `line:` with the Items line.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `WROTE` | 0 | the line was added or replaced |
+| `SAME` | 0 | the note already holds that exact line, and nothing was written |
+| `USAGE` | 2 | a bad argument, or a line that would break the note's shape |
+| `ENV` | 3 | the vault config cannot be read or names a root that is not a folder, or a file step failed |
+| `NO_VAULT` | 10 | no vault config |
+| `BAD_PATH` | 11 | `--note` breaks the path rule, or the note is a symlink, not a regular file or outside the vault root |
+| `NO_NOTE` | 12 | the note does not exist |
+| `EVICTED` | 13 | iCloud has evicted the note to a `.<file name>.icloud` placeholder |
+| `NOT_DESK` | 14 | the note is not UTF-8, fails `validate-brief.py`, has no `brief:` key or does not hold one `## Lead's notes` heading |
+| `DUPLICATE_ITEM` | 15 | two Items lines already name the item |
+| `RECORDS_UNREAD` | 16 | `worker-records.py status` gave neither STATUS nor PARTIAL, or lists no live worker with the `--worker` short id, and nothing was written |
+| `NOTE_CHANGED` | 17 | the note changed while the call ran, and nothing was written |
+| `ENV_OLD` | 18 | Python below 3.9 |
+
+Vault root: the script finds the config through `vault_config_file` in `hooks/lib/vault-config.sh`, `~/.claude/toolkit-vault.json` and then `~/.claude/obsidian-sync.json`, and takes the root as the real path of `vault_path` joined with `root_folder`, with no `~` expansion, the rule `vault-fs.sh` uses. A change to one rule must change both, and the suite's root rule cases, which run both scripts on each form of the config, fail when they part.
+
+Path rule: `--note` is vault-relative, starts with `Projects/`, holds no empty, `.` or `..` part and no control character, and ends in a `brief - <name>.md` file name. The note's folder must resolve under the vault root, and the note must be a regular file there and not a symlink.
+
+Fields: `--item` and `--state` are each non-empty, with no ` | ` and no control character, at most 300 and 8000 characters. `--direction` is one of the directions `validate-brief.py` accepts. `--plan` is `-` or a plan slug by `state.py`'s rule, and a plan gives the plan field `[[plan - <planName>]]`. A line whose item text matches an existing Items line replaces it, and any other line goes after the last Items bullet.
+
+Worker field: `-` with `--plan -` and no `--worker`. Otherwise the script runs `worker-records.py status --scratchpad <scratchpad> --format json`, with `--plan <planName>` for a plan, and takes the name of the last `worker` row, the plan's newest live entry, or with `--worker <8hex>` the row with that short id. With no such row the field is `-` for a plan, and a `--worker` call answers RECORDS_UNREAD and writes nothing, so a later write for an item whose worker the lead removed leaves out `--worker` and gives `-`. `--worker` is for `--plan -` only, so an investigate worker started with `--plan -` still gets its name in the field, and `--scratchpad` is required with a plan or `--worker`.
+
+Atomic write: the script writes the new note to `.<note file name>.<pid>.brief-items.tmp` beside the note, a name that does not end in `.md`, with exclusive create and the note's mode, and syncs it. It then hashes the note again and, when the note changed since its read, removes the temporary file and answers NOTE_CHANGED, else it renames the temporary file over the note. A crash leaves the note whole and at most one temporary file.
+
+Tests: `bash plugins/toolkit/scripts/tests/brief-items/run-tests.sh` (63 behavior cases that run the script for real with a temporary HOME whose vault config points at a temporary vault, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
 
 ## topic-recall.py
 

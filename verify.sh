@@ -104,6 +104,7 @@ if [ -x /bin/bash ]; then
   for f in scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh hooks/session-start.sh hooks/message-sent.sh hooks/lib/session-scratchpad.sh \
            scripts/tests/worker-records/real-use.sh scripts/tests/lib/suite.sh scripts/tests/state/run-tests.sh scripts/tests/worker-records/run-tests.sh \
            scripts/tests/worker-spawn/run-tests.sh scripts/tests/worker-watch/run-tests.sh scripts/tests/worker-remove/run-tests.sh \
+           scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
            hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh; do
     bp="$(/bin/bash -n "$P/$f" 2>&1)" && ok "/bin/bash parses $f" || no "/bin/bash cannot parse $f: $bp"
   done
@@ -213,6 +214,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          skills/ship-flow/SKILL.md \
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
          scripts/ship-opening.py scripts/lib/observe.py \
+         scripts/lead-next.py scripts/brief-items.py scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
          scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/worker-records.py scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh hooks/message-sent.sh hooks/lib/merge-grant.sh \
          templates/worker-plan.md templates/worker-execute.md templates/worker-ship.md templates/worker-investigate.md templates/worker-build.md; do
   [ -f "$P/$f" ] && ok "present: $f" || no "MISSING: $f"
@@ -435,6 +437,16 @@ or_miss=""
 for t in 'worker-remove.sh' 'claude stop' 'claude rm' 'worker-records.py status' '--discard-unpushed' 'accepted only once the user approves the plan or drops it' '--hold' 'NOSTART' 'second exit 3 in a row' "the user's permission, given in advance" 'templates/worker-<type>.md'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" || or_miss="${or_miss} '${t}'"; done
 for t in 'MAX_WORKING' 'Stop <name> now?'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" && or_miss="${or_miss} still holds '${t}'"; done
 [ -z "$or_miss" ] && ok "orchestration removes accepted worker sessions through worker-remove.sh, which runs claude stop and claude rm, names the worker-records.py status call, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
+ln_miss=""
+for b in 'Spawn' 'Ownership and watch' 'Wake rule' 'Worker status' 'Stop and removal'; do grep -E "^- ${b}\." "$P/doctrine/orchestration.md" | grep -qF 'lead-next.py advise' || ln_miss="${ln_miss} ${b}:'lead-next.py advise'"; done
+ln_sp="$(grep -E '^- Spawn\.' "$P/doctrine/orchestration.md")"
+for t in 'lead-next.in' 'lines <n> blocks <n>' 'Seat bullet'; do [[ "$ln_sp" == *"$t"* ]] || ln_miss="${ln_miss} Spawn:'${t}'"; done
+ln_ow="$(grep -E '^- Ownership and watch\.' "$P/doctrine/orchestration.md")"
+for t in '--task' 'automatic continue' 'is not resumed' 'five_hour' 'settled'; do [[ "$ln_ow" == *"$t"* ]] || ln_miss="${ln_miss} Ownership and watch:'${t}'"; done
+grep -qF 'brief-items.py write' "$P/skills/crawl/SKILL.md" || ln_miss="${ln_miss} crawl:'brief-items.py write'"
+ln_adopt="$(grep -rlE 'ADOPTED|LEAD_LIVE|WORKER_NOT_LIVE|ALREADY_OWNED|UNREADABLE|NO_ENTRY' "$P/doctrine")"
+[ -n "$ln_adopt" ] && ln_miss="${ln_miss} adopt codes in:${ln_adopt//$'\n'/ }"
+[ -z "$ln_miss" ] && ok "the five orchestration outcome bullets point at lead-next.py advise, Spawn names its input file, line count and Seat bullet, Ownership and watch keeps --task and its limit, continue and settle rules, crawl names brief-items.py write, and no doctrine file names an adopt-only code other than REFUSED_WRITER" || no "lead-next and brief-items pointers:${ln_miss}"
 tp_terms=('{{worker_name}}' '{{lead_name}}' '{{lead_session_id}}' '{{plan_note}}' '{{task}}' '{{run_options}}' '{{ceiling}}' "is the user's permission, given in advance through the run options" 'make no other commit, push or pull request when you finish' 'AskUserQuestion' 'Stop point:' 'worker-remove.sh' 'Job: your sole purpose is')
 tp_count=0
 for tp_file in "$P"/templates/worker-*.md; do
@@ -468,14 +480,14 @@ if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKI
 ph_ef="$(grep -F 'That entry skips every spawn placeholder entry' "$P/skills/execute-flow/SKILL.md" | head -1)"
 ph_so="$P/scripts/ship-opening.py"
 if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh" | grep -qF ': in progress\"'; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
-if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script and worker-records.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script or worker-records.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
+if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py and brief-items.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py or brief-items.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
 su_miss=""
 for t in 'AskUserQuestion' '(Recommended)' 'yes <name>' 'pending (human)' 'protect-files.sh'; do [[ "$su_rules" == *"$t"* ]] || su_miss="${su_miss} rules:'${t}'"; done
 for t in 'AskUserQuestion' 'yes <name>' 'pending (human)'; do [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} docs:'${t}'"; done
 grep -qF 'yes <name>' "$P/doctrine/git-safety.md" || su_miss="${su_miss} git-safety:'yes <name>'"
-for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
+for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout' 'lead next rule' 'brief items rule' 'Toolkit Scripts lead lines'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
 [ -z "$su_miss" ] && ok "setup's Rules, its doc and git-safety state the yes <name> line, the Rules and doc the question form and the other-session rule, the Rules the file guard confirm, and setup and its doc name the new offers" || no "setup question wording missing:${su_miss}"
 su_old=""
 [[ "$su_rules" == *'Never ask through AskUserQuestion'* ]] && su_old="${su_old} rules:'Never ask through AskUserQuestion'"
@@ -916,6 +928,8 @@ both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch
 both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
 both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
 both_bash "run-rulings behavior suite" suite_run "$P/scripts/tests/run-rulings/run-tests.sh" 56
+both_bash "lead-next behavior suite" suite_run "$P/scripts/tests/lead-next/run-tests.sh" 267
+both_bash "brief-items behavior suite" suite_run "$P/scripts/tests/brief-items/run-tests.sh" 63
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
@@ -1292,8 +1306,8 @@ else
   no "shipped scripts and hooks that name a worker kind, wanted only state.py and worker-records.py (grep exit $wk_rc): $wk_hits"
 fi
 # Permanent: the scripts a lead calls stay outside its git limit. Only worker-spawn.sh runs git, for rev-parse and config --get.
-gf_hits="$(grep -nwE 'git' "$P/scripts/worker-records.py" "$P/scripts/worker-watch.sh" "$P/scripts/worker-remove.sh" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | sed "s|^$P/||" | tr '\n' ' ')"
-[ -z "$gf_hits" ] && ok "worker-records.py, worker-watch.sh and worker-remove.sh hold no git invocation" || no "a git invocation in worker-records.py, worker-watch.sh or worker-remove.sh: $gf_hits"
+gf_hits="$(grep -nwE 'git' "$P/scripts/worker-records.py" "$P/scripts/worker-watch.sh" "$P/scripts/worker-remove.sh" "$P/scripts/lead-next.py" "$P/scripts/brief-items.py" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | sed "s|^$P/||" | tr '\n' ' ')"
+[ -z "$gf_hits" ] && ok "worker-records.py, worker-watch.sh, worker-remove.sh, lead-next.py and brief-items.py hold no git invocation" || no "a git invocation in worker-records.py, worker-watch.sh, worker-remove.sh, lead-next.py or brief-items.py: $gf_hits"
 GIT_CALL='(^|[^[:alnum:]_"./-])git( +(-C +("[^"]*"|[^ ]+)|--git-dir=("[^"]*"|[^ ]+)))* +[a-z-]+( +--[a-z-]+)?'
 gf_subs="$(grep -vE '^[[:space:]]*#' "$P/scripts/worker-spawn.sh" | sed -E 's/[[:space:]]+#[[:space:]].*$//' | grep -oE "$GIT_CALL" | sed -E 's/^.*git( +(-C +("[^"]*"|[^ ]+)|--git-dir=("[^"]*"|[^ ]+)))* +//' | sort -u)"
 gf_bad="$(printf '%s\n' "$gf_subs" | grep -vE '^(rev-parse( .*)?|config --get)$' | tr '\n' ' ')"
