@@ -1,8 +1,8 @@
 export const meta = {
   name: 'execute-runner',
-  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then runs it through a baseline check, one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported, on an unblocked run one verify-only review-mr child that tests each cold read, no-verdict and corroborated finding once, at most 16, and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, or from the diffBases entry of each repo when repos is set, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
+  description: 'Execute flow: indexes an approved plan note by path through one verifier, so each worker reads its own lines after a sha256 and heading check, then names the verify command without running it, runs one implementer per Implementation Step, the Validation Steps with one fix round, the review-mr panel chosen by changed path with one fix round over the confirmed findings, which takes the nits only under nits fix and runs for them alone in round 1 outside a seat run, a cold read told what the panel already reported, on an unblocked run one verify-only review-mr child that tests each cold read, no-verdict and corroborated finding once, at most 16, and, when nothing blocked, the Doc Update Pass and the remember pass, and returns the result for the execute-flow skill to record. With fixBudget, the validation fix round and the panel rounds together start at most that many fix rounds live, and a replayed round costs nothing. The script writes no file itself: its verifiers write the diff captures under scratchDir and the remember worker writes vault notes. No worker runs mutating git in repoRoot. With seatRun, the script runs no Implementation Step, doc pass or remember pass, captures and reviews the diff from diffBase, or from the diffBases entry of each repo when repos is set, and blocks on any captured path outside .claude/worktrees/ that no fix or earlier commit wrote.',
   phases: [
-    { title: 'Prep', detail: 'a verifier indexes the plan note by path, with repos one implementer per top-level root writes and removes one file as the edit check, then a verifier records the branch, the tree status and the baseline verify result' },
+    { title: 'Prep', detail: 'a verifier indexes the plan note by path, with repos one implementer per top-level root writes and removes one file as the edit check, then a verifier records the branch, the tree status and the verify command without running it' },
     { title: 'Implement', detail: 'one implementer per Implementation Step, in order' },
     { title: 'Verify', detail: 'verifier captures the tree and runs every Validation Step that is not [once], one implementer fix round on a failure, then reruns only the steps a changed path reaches and carries the rest' },
     { title: 'Red team', detail: 'verifier captures the diff, the review-mr child runs the panel chosen by changed path and two cold dimensions' },
@@ -46,7 +46,7 @@ if (a.e2e != null && a.e2e !== 'required' && a.e2e !== 'skip') throw new Error(`
 if (a.nits != null && a.nits !== 'fix' && a.nits !== 'skip') throw new Error(`execute-runner nits must be fix or skip when given, got ${JSON.stringify(a.nits)}`)
 if (a.seatRun != null && typeof a.seatRun !== 'boolean') throw new Error(`execute-runner seatRun must be a boolean when given, got ${JSON.stringify(a.seatRun)}`)
 if (a.seatRun && a.inWorktree) throw new Error('execute-runner seatRun and inWorktree cannot both be true')
-if (a.seatRun && !a.baselineFailing) throw new Error('execute-runner seatRun requires baselineFailing, the failing names the worktree run recorded before the slice')
+if (a.seatRun && !a.baselineFailing) throw new Error('execute-runner seatRun requires baselineFailing, the failing names the worktree run carried')
 if (a.seatRun && !a.repos && !(typeof a.diffBase === 'string' && SHA.test(a.diffBase))) throw new Error(`execute-runner seatRun requires diffBase, the commit sha the seat run reviews from, got ${JSON.stringify(a.diffBase)}`)
 if (a.diffBase != null && !a.seatRun) throw new Error('execute-runner diffBase is only valid with seatRun')
 const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
@@ -283,10 +283,12 @@ const E2E_RULE = E2E_OUTCOME && e2eSteps.length ? `End-to-end STEPs: ${e2eSteps.
 const SEAT_STACK = MULTI ? 'The running local stack serves the main checkouts under REPOS, and serves each module from its installed copy in the project\'s main checkout. No worker edits an installed copy, and a module fix goes to that module\'s root under REPOS. ' : `The running local stack serves ${a.repoRoot}. `
 const SEAT_RUN_RULE = SEAT_RUN ? `${SEAT_STACK}Run every STEP against it${E2E_RULE ? ' apart from the end-to-end STEPs named above' : ', the end-to-end STEPs included'}, and report manual only for a step that needs a human. An end-to-end STEP is never pre-existing. ` : ''
 const SEAT_SYNC_RULE = SEAT_RUN && SEAT_SYNC.length ? `Before the first STEP, run each of these sync commands in order, each as its own Bash call, and run them no other time:\n${SEAT_SYNC.map((x) => `cd '${x.dir}' && ${x.command}`).join('\n')}\nThey write the installed module files by design, so running them edits no file of the slice. If one exits non-zero, run no STEP and return every STEP as fail with the sync output as evidence. ` : ''
+// A pre-existing status stands only when the step names at least one failing check and every one is on baselineFailing.
+const onBaseline = (r) => isStrList(r.failingChecks) && r.failingChecks.length > 0 && r.failingChecks.every((c) => (a.baselineFailing || []).includes(c))
 // ns holds the step number of each result in order.
 const settleE2E = (v, ns) => (v ? { ...v, results: v.results.map((r, i) => {
   const n = ns[i] || 0
-  const s = { ...r, screenshots: isStop(r) ? [] : shotsOf(r, n) }
+  const s = { ...r, status: r.status === 'pre-existing' && !onBaseline(r) ? 'fail' : r.status, screenshots: isStop(r) ? [] : shotsOf(r, n) }
   if (!e2eSteps.includes(n) || isStop(r)) return s
   if (E2E_OUTCOME) return { ...s, ...E2E_OUTCOME, screenshots: [] }
   return SEAT_RUN && s.status === 'pre-existing' ? { ...s, status: 'fail' } : s
@@ -347,7 +349,7 @@ const withCorroboration = (all) => all.map((f) => ({ ...f, corroboratedBy: [...n
 const BASELINE = obj({ branch: str, status: strList, verify: obj({ command: str, exitCode: num, failing: strList }) })
 const STEP = obj({ changedPaths: strList, deviations: strList, checksRun: strList, result: str, blockers: strList, topicMaterial: str })
 const FIX = obj({ ...STEP.properties, skipped: list(obj({ key: str, step: str })) })
-const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList }
+const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList, failingChecks: strList }
 const VALIDATION = obj({ results: list(obj(RESULT)) })
 // The first pass also relays each step's Covers line as read and its entries missing from the tree.
 const VALIDATION_FIRST = obj({ results: list(obj({ ...RESULT, coversSeen: str, coversMissing: strList })) })
@@ -641,18 +643,18 @@ for (const r of EDIT_ROOTS) {
 }
 
 const verifyLine = a.verifyCommand
-  ? `run the verify command ${a.verifyCommand}${MULTI ? ` from ${a.repoRoot}` : ''}`
-  : MULTI ? 'find and run that repo\'s verify or test command from its AGENTS.md, CLAUDE.md, VERIFY.md or package manifest. If you find none in any root, run none, set command to none and exitCode to -1, and set failing to the one sentence No verify command was found'
-  : 'find and run the repo\'s verify or test command from AGENTS.md, CLAUDE.md, VERIFY.md or the package manifest. If you find none, run none, set command to none and exitCode to -1, and set failing to the one sentence No verify command was found'
+  ? `The verify command is ${a.verifyCommand}${MULTI ? ` from ${a.repoRoot}` : ''}.`
+  : MULTI ? 'Find each repo\'s verify or test command in its AGENTS.md, CLAUDE.md, VERIFY.md or package manifest. If you find none in any root, set command to none.'
+  : 'Find the repo\'s verify or test command in AGENTS.md, CLAUDE.md, VERIFY.md or the package manifest. If you find none, set command to none.'
 const BASELINE_RUN = MULTI
-  ? `In each root under REPOS, run git branch --show-current and git status --porcelain, then ${verifyLine}. ${STDIN_RULE} Return branch as <name>=<branch> pairs in REPOS order joined by a comma and a space, status as every root's git status --porcelain lines with each path prefixed by its root's path relative to ${a.repoRoot}, and verify with command as the cd '<root>' && <command> parts you ran joined by " ; ", exitCode as the first non-zero exit code or 0, and failing as <name>: <check> for each check a command reported as failed.`
-  : `In ${a.repoRoot}, run git branch --show-current and git status --porcelain, then ${verifyLine}. ${STDIN_RULE} Return branch, status as the git status --porcelain lines, and verify with the command you ran, its exit code, and failing as the names of the checks it reported as failed.`
+  ? `In each root under REPOS, run git branch --show-current and git status --porcelain. ${verifyLine} Do not run any verify or test command. Return branch as <name>=<branch> pairs in REPOS order joined by a comma and a space, status as every root's git status --porcelain lines with each path prefixed by its root's path relative to ${a.repoRoot}, and verify with command as the cd '<root>' && <command> parts you found joined by " ; ", exitCode as -1, and failing as an empty list.`
+  : `In ${a.repoRoot}, run git branch --show-current and git status --porcelain. ${verifyLine} Do not run the verify command or any test. Return branch, status as the git status --porcelain lines, and verify with that command, exitCode as -1, and failing as an empty list.`
 baseline = await call(`${CONTEXT}
 
 ${BASELINE_RUN} ${COMMAND_FORM_RULE} Change no file. ${GIT_RULE} Return raw structured data only.`,
   { label: 'prep:baseline', phase: 'Prep', schema: BASELINE, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
 if (!baseline) dead('verifier', 'prep:baseline')
-else if (a.baselineFailing) baseline.verify = { ...baseline.verify, failing: a.baselineFailing }
+else baseline.verify = { ...baseline.verify, exitCode: -1, failing: a.baselineFailing || [] }
 if (!hasValidation) halt('The plan has no Validation Steps, so nothing proves the slice.')
 
 phase('Implement')
@@ -677,6 +679,8 @@ Implement YOUR STEP in ${a.repoRoot} and nothing beyond it. STEPS lists every st
 phase('Verify')
 const SEAT_RULE = a.inWorktree ? `${MULTI ? "This run sits in git worktrees, and the running local stack serves each repo's main checkout, not the trees under REPOS." : `This run sits in a git worktree, and the running local stack serves the main checkout, not ${a.repoRoot}.`} Do not run a STEP that needs the running local stack: the site's URL, a browser check, a request to the local stack, or anything else that the main checkout's running services serve. Report such a STEP as deferred with needs the seat as evidence, and run every other STEP. Create nothing outside ${a.repoRoot}: no container, no database clone, no media mount, no hostname. ` : ''
 const COVERS_RULE = `For each STEP, also return coversSeen as the text after Covers: on the STEP's own Covers: line exactly as you read it, trimmed, or an empty string when the STEP has no such line, and coversMissing as each comma-separated entry on that line for which test -e '${a.repoRoot}/<entry>' fails, or an empty list. `
+const NO_BASELINE = `No baseline ran before the build. ${a.baselineFailing && a.baselineFailing.length ? `An earlier run of this plan recorded these checks as failing: ${a.baselineFailing.join(', ')}. Report as fail every step with a failing check that this list does not name, and name each failing check in its evidence. status is pre-existing when a step fails only on a check this list names.` : 'Report every step with a failing check as fail, and name each failing check in its evidence. No step is pre-existing.'}`
+const FAILING_RULE = 'Return failingChecks for each STEP as the name of each check that failed in it, or an empty list when the STEP passed. When a failing check is one that PRE-EXISTING CHECKS names, copy its name exactly as that list writes it.'
 const validateGroup = (label, phaseName, ns, prior, sync, first) => call(`${CONTEXT}
 
 ${planRead(FAIL)}
@@ -684,10 +688,10 @@ ${planRead(FAIL)}
 ${priorOf(prior)}VALIDATION STEPS:
 ${blockOf(ns)}
 
-BASELINE VERIFY RESULT:
-${baseline ? JSON.stringify(baseline.verify) : 'none, the baseline check did not run'}
+PRE-EXISTING CHECKS:
+${NO_BASELINE}
 
-Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. status is pre-existing when a step fails only on a check that the baseline failing list already names. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${first ? COVERS_RULE : ''}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
+Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. If a command is denied, report its step as fail with the denial as evidence. ${FAILING_RULE} ${NAME_RULE}${first ? COVERS_RULE : ''}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
   { label, phase: phaseName, schema: first ? VALIDATION_FIRST : VALIDATION, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
 // Groups run in written order. A stop or a short count in one group runs no later group, and a null group is recorded dead under its own label. Only the first group syncs, so a run syncs once.
 const runValidation = async (label, phaseName, steps, first) => {
@@ -735,12 +739,14 @@ ${SCOPE}
 
 ${planBlock('PLAN CHANGES DURING EXECUTION', 'Plan Changes During Execution')}
 
+${planBlock('AFFECTED FILES', 'Affected Files')}
+
 ${changedBlock('CHANGED PATHS')}
 
 FAILING VALIDATION STEPS:
 ${failing.map((r) => `${r.step}\nEVIDENCE: ${r.evidence}`).join('\n\n')}
 
-Fix only what makes these steps pass, in ${a.repoRoot}. ${RETURN_STEP}`,
+Fix only what makes these steps pass, in ${a.repoRoot}. Fix a failing check whose cause lies in the files under AFFECTED FILES or the paths under CHANGED PATHS, and edit whatever file that fix needs, such as a test that still calls a renamed name. When the cause of a failing check lies outside them, change nothing for that check, name it in blockers in one sentence, and go on with the other checks, so a step with two such checks names both. Naming an outside check does not stop the step. If you cannot tell where the cause of a failing check lies, treat it as outside them and name it in blockers, so doubt never becomes an edit of unrelated code. ${RETURN_STEP}`,
       { label: 'fix:validation', phase: 'Verify', schema: STEP, agentType: 'toolkit:implementer', ...modelOpts('implementer') })
     if (!fix) {
       dead('implementer', 'fix:validation')
