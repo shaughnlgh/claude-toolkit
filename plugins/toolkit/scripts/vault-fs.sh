@@ -30,7 +30,7 @@ PY
 # Single source for the hint every path refusal appends (not the unknown-command one).
 HINT="(vault root: $ROOT, expected form: Projects/<repo>/...)"
 
-cmd="${1:?usage: vault-fs.sh rm|mv|cp|sha256|index <relpath> [dst], attach <checkout> <src-relpath> <dst-relpath>, or topic-index}"
+cmd="${1:?usage: vault-fs.sh rm|mv|cp|sha256|index <relpath> [dst] [--changed <file> [--prefix <root prefix>]], attach <checkout> <src-relpath> <dst-relpath>, or topic-index}"
 
 # Cheap lexical guard first; canonical containment (canon) below catches what
 # this cannot: escape through a symlinked directory inside the vault.
@@ -109,7 +109,11 @@ case "$cmd" in
   index)
     t="$(resolve "${2:?path required}")"
     canon "$t" file
-    python3 "$(dirname "${BASH_SOURCE[0]}")/plan-index.py" "$t" ;;
+    if [ $# -gt 2 ]; then
+      [ "$3" = "--changed" ] && [ $# -ge 4 ] || { echo "refused: usage: vault-fs.sh index <relpath> [--changed <file> [--prefix <root prefix>]]" >&2; exit 1; }
+      [ -f "$4" ] && [ ! -L "$4" ] || { echo "refused: --changed must name a regular file: $4" >&2; exit 1; }
+    fi
+    python3 "$(dirname "${BASH_SOURCE[0]}")/plan-index.py" "$t" "${@:3}" ;;
   topic-index)
     python3 "$(dirname "${BASH_SOURCE[0]}")/vault-index.py" "$ROOT" ;;
   cp)

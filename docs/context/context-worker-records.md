@@ -11,6 +11,7 @@ source_refs:
   - plugins/toolkit/scripts/worker-spawn.sh
   - plugins/toolkit/scripts/worker-watch.sh
   - plugins/toolkit/scripts/worker-remove.sh
+  - plugins/toolkit/scripts/run-rulings.py
   - plugins/toolkit/hooks/message-sent.sh
   - plugins/toolkit/hooks/session-start.sh
   - plugins/toolkit/scripts/tests/worker-records/run-tests.sh
@@ -123,7 +124,7 @@ The state file is one per Claude config folder, and the worker kinds carry no re
 
 ## No kind is a grant
 
-No guard, grant or permission check reads a worker kind or the lead chain, and `verify.sh` keeps the worker kinds and `worker-records.py` out of the merge guard and every lib it sources. A kind's writer is a label the caller declares, as for every kind, and not an identity check. Any session that can run `state.py` can put a `lead-succession` or `worker-entry` fact, and the worst outcome is that a lead lists, watches and removes a worker it did not start. That grants nothing a session that can run `claude stop` does not already have.
+No guard, grant or permission check reads a worker kind or the lead chain, and `verify.sh` keeps the worker kinds and `worker-records.py` out of the merge guard and every lib it sources. One settle check does: `scripts/run-rulings.py` reads the worker-entry and lead-succession facts read-only, to find the lead whose run-ruling may settle a worker's held finding, and writes none. A kind's writer is a label the caller declares, as for every kind, and not an identity check. Any session that can run `state.py` can put a `lead-succession` or `worker-entry` fact. The worst outcome is that a lead lists, watches and removes a worker it did not start, or that a session links itself onto a lead's chain and then settles a worker's held finding with its own run-ruling, a for-the-pr direction included. A ruling grants no merge, cap or ceiling, so that bound is the trust already placed in every session that can write the state file, the same bound as a forged `CLAUDE_CODE_SESSION_ID`.
 
 ## Reader contract
 

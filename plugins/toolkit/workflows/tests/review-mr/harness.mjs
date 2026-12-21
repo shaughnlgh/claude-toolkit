@@ -56,6 +56,12 @@ const titles = (list) => list.map((f) => f.title)
 const pick = (f, fields) => Object.fromEntries(fields.map((k) => [k, f[k]]))
 const verifyLabels = (prompts) => Object.keys(prompts).filter((k) => k.startsWith('verify:')).sort()
 const listed = (prompt) => prompt.split('FINDINGS:\n')[1].split('\n').filter((l) => /^\d+\. \[/.test(l))
+// One code-reviewer dimension reviewed with the given lowerBarPaths.
+const lower = (paths, findings, verifier) => run({ 'review:code-reviewer': findingsOf(...findings), 'verify:code-reviewer': verifier }, { ...ARGS, lowerBarPaths: paths })
+const entry = (file, title, extra = {}) => ({ file, line: 4, title, tag: 'important', score: 0.56, citation: `${file}:4`, detail: 'Evidence at the line.', failure_scenario: 'A null widget throws.', dimension: 'cold-read', ...extra })
+const entries = (n) => Array.from({ length: n }, (_, i) => entry('src/a.js', `U${i}`))
+const verifyOnly = (list, overrides = {}, extra = {}) => run(overrides, { ...ARGS, verifyOnly: list, ...extra })
+const VERIFY_ONLY_SENTENCE = 'Reproduce every finding below by tracing the code path or a fixture run, whatever its score.'
 const ONE_EACH = Object.fromEntries(KEYS.flatMap((k) => [[`review:${k}`, findingsOf(finding('src/a.js', `F-${k}`))], [`verify:${k}`, verdictsOf(verdict(0, 0.7))]]))
 
 const cases = [
@@ -130,19 +136,19 @@ const cases = [
   }],
   ['verifier prompt lists each kept finding by index, tag, score, file:line and title', async () => {
     const { prompts } = await route([finding('src/a.js', 'First'), finding('src/b.js', 'Second', { tag: 'nit', line: 9 })], verdictsOf())
-    return same(listed(prompts['verify:code-reviewer']), ['0. [important] score 0.68 src/a.js:4 First', '1. [nit] score 0.68 src/b.js:9 Second'])
+    return same(listed(prompts['verify:code-reviewer']), ['0. [important] score 0.68 bar 0.6 src/a.js:4 First', '1. [nit] score 0.68 bar 0.6 src/b.js:9 Second'])
   }],
   ['verifier prompt carries the contextBlock', async () => {
     const { prompts } = await route([finding('src/a.js', 'Kept')], verdictsOf())
     return prompts['verify:code-reviewer'].startsWith(ARGS.contextBlock)
   }],
-  ['verifier prompt carries the 0.6 reproduce sentence', async () => {
+  ['verifier prompt carries the at-or-above-its-bar reproduce sentence', async () => {
     const { prompts } = await route([finding('src/a.js', 'Kept')], verdictsOf())
-    return flat(prompts['verify:code-reviewer']).includes('For a finding with score 0.6 or above, reproduce it against the code, then confirm or refute it.')
+    return flat(prompts['verify:code-reviewer']).includes('For a finding with score at or above its bar, reproduce it against the code, then confirm or refute it.')
   }],
   ['verifier prompt carries the raise-then-reproduce sentence', async () => {
     const { prompts } = await route([finding('src/a.js', 'Kept')], verdictsOf())
-    return flat(prompts['verify:code-reviewer']).includes('if the reviewer undersold a real defect raise finalScore, and if you raise it to 0.6 or above reproduce it first.')
+    return flat(prompts['verify:code-reviewer']).includes('if the reviewer undersold a real defect raise finalScore, and if you raise it to a score at or above its bar reproduce it first.')
   }],
   ['verifier prompt carries the reproduction definition', async () => {
     const { prompts } = await route([finding('src/a.js', 'Kept')], verdictsOf())
@@ -258,6 +264,11 @@ const cases = [
     const { result } = await route([finding('src/a.js', 'Kept')], verdictsOf(verdict(0, 0.2, { verdict: 'refuted', finalTag: 'nit', reasoning: 'Guarded at a.js:2.' })))
     return same(result.refuted.map((f) => pick(f, ['title', 'score', 'finalScore', 'finalTag', 'reason'])), [{ title: 'Kept', score: 0.68, finalScore: 0.2, finalTag: 'nit', reason: 'Guarded at a.js:2.' }])
   }],
+  ['refuted and dropped entries keep the reviewer detail and failure scenario apart from the reason', async () => {
+    const { result } = await route([finding('src/a.js', 'R'), finding('src/b.js', 'D', { citation: '' })], verdictsOf(verdict(0, 0.2, { verdict: 'refuted', reasoning: 'Guarded at a.js:2.' })))
+    const shape = (f) => pick(f, ['detail', 'failure_scenario', 'reason'])
+    return same({ refuted: result.refuted.map(shape), dropped: result.dropped.map(shape) }, { refuted: [{ detail: 'Evidence at the line.', failure_scenario: 'A null widget throws.', reason: 'Guarded at a.js:2.' }], dropped: [{ detail: 'Evidence at the line.', failure_scenario: 'A null widget throws.', reason: 'no citation' }] })
+  }],
   ['doc finding refuted with an empty reproduction is unverified as not reproduced with the verifier reasoning', async () => {
     const { result } = await route([finding('docs/guide.md', 'Guide')], verdictsOf(verdict(0, 0.2, { verdict: 'refuted', reproduction: '', reasoning: 'Settled at approval.' })))
     return same({ refuted: result.refuted, unverified: result.unverified.map((f) => pick(f, ['title', 'reason', 'verdict', 'reasoning'])) }, { refuted: [], unverified: [{ title: 'Guide', reason: 'not reproduced', verdict: 'refuted', reasoning: 'Settled at approval.' }] })
@@ -281,7 +292,7 @@ const cases = [
   }],
   ['nine kept findings split into a chunk of eight and a chunk of one', async () => {
     const { prompts } = await route(titled(9), verdictsOf())
-    return same({ labels: verifyLabels(prompts), first: listed(prompts['verify:code-reviewer']).length, second: listed(prompts['verify:code-reviewer:2']) }, { labels: ['verify:code-reviewer', 'verify:code-reviewer:2'], first: 8, second: ['0. [important] score 0.68 src/a.js:4 F8'] })
+    return same({ labels: verifyLabels(prompts), first: listed(prompts['verify:code-reviewer']).length, second: listed(prompts['verify:code-reviewer:2']) }, { labels: ['verify:code-reviewer', 'verify:code-reviewer:2'], first: 8, second: ['0. [important] score 0.68 bar 0.6 src/a.js:4 F8'] })
   }],
   ['dead second chunk sets verifierDead once and still routes the first chunk', async () => {
     const first = verdictsOf(...Array.from({ length: 8 }, (_, i) => verdict(i, 0.7)))
@@ -358,6 +369,143 @@ const cases = [
   ['a replay arg that is not a label map throws', async () => {
     const { error } = await run({}, { ...ARGS, replay: ['review:code-reviewer'] })
     return String(error && error.message).includes('review-mr replay must map labels to lists of results when given')
+  }],
+  ['lowerBarPaths absent keeps bar 0.6 for a code finding', async () => {
+    const { result } = await route([finding('src/a.js', 'Kept')], verdictsOf(verdict(0, 0.7)))
+    return result.confirmed[0].bar === 0.6
+  }],
+  ['an empty lowerBarPaths behaves as absent and keeps bar 0.6', async () => {
+    const { result } = await lower([], [finding('src/a.js', 'Kept')], verdictsOf(verdict(0, 0.7)))
+    return result.confirmed[0].bar === 0.6
+  }],
+  ['lowerBarPaths gives a code finding on a listed file bar 0.3', async () => {
+    const { result } = await lower(['src/grant.sh'], [finding('src/grant.sh', 'Grant')], verdictsOf(verdict(0, 0.7)))
+    return result.confirmed[0].bar === 0.3
+  }],
+  ['a lowerBarPaths directory entry covers a file under it', async () => {
+    const { result } = await lower(['src/'], [finding('src/deep/a.js', 'Deep')], verdictsOf(verdict(0, 0.7)))
+    return result.confirmed[0].bar === 0.3
+  }],
+  ['a lowerBarPaths file entry covers only itself', async () => {
+    const { result } = await lower(['src/a.js', 'lib'], [finding('src/a.js', 'Same'), finding('src/a.js.orig', 'Longer'), finding('lib/b.js', 'Under')], verdictsOf(verdict(0, 0.7), verdict(1, 0.7), verdict(2, 0.7)))
+    return same(result.confirmed.map((f) => f.bar), [0.3, 0.6, 0.6])
+  }],
+  ['an unreproduced lowerBarPaths finding at 0.3 goes to unverified not nits', async () => {
+    const { result } = await lower(['src/'], [finding('src/a.js', 'Kept')], verdictsOf(verdict(0, 0.3, { reproduction: '' })))
+    return same({ nits: titles(result.nits), unverified: result.unverified.map((f) => pick(f, ['title', 'reason', 'bar'])) }, { nits: [], unverified: [{ title: 'Kept', reason: 'not reproduced', bar: 0.3 }] })
+  }],
+  ['an unreproduced lowerBarPaths finding below 0.3 stays a nit', async () => {
+    const { result } = await lower(['src/'], [finding('src/a.js', 'Kept')], verdictsOf(verdict(0, 0.29, { reproduction: '' })))
+    return same({ nits: titles(result.nits), unverified: titles(result.unverified) }, { nits: ['Kept'], unverified: [] })
+  }],
+  ['the verifier listing shows each finding bar under lowerBarPaths', async () => {
+    const { prompts } = await lower(['src/a.js'], [finding('src/a.js', 'Low'), finding('src/b.js', 'High')], verdictsOf())
+    return same(listed(prompts['verify:code-reviewer']), ['0. [important] score 0.68 bar 0.3 src/a.js:4 Low', '1. [important] score 0.68 bar 0.6 src/b.js:4 High'])
+  }],
+  ['a doc finding on a lowerBarPaths entry keeps bar 0', async () => {
+    const { result } = await lower(['docs/'], [finding('docs/guide.md', 'Guide')], verdictsOf(verdict(0, 0.4)))
+    return result.confirmed[0].bar === 0
+  }],
+  ['a lowerBarPaths entry with an absolute path throws', async () => {
+    const { error } = await run({}, { ...ARGS, lowerBarPaths: ['/repo/src/'] })
+    return String(error && error.message).includes('review-mr lowerBarPaths must be a list of distinct repo-relative paths when given')
+  }],
+  ['a lowerBarPaths that is not a list throws', async () => {
+    const { error } = await run({}, { ...ARGS, lowerBarPaths: 'src/' })
+    return String(error && error.message).includes('review-mr lowerBarPaths must be a list of distinct repo-relative paths when given')
+  }],
+  ['a lowerBarPaths with an empty entry throws', async () => {
+    const { error } = await run({}, { ...ARGS, lowerBarPaths: [''] })
+    return String(error && error.message).includes('review-mr lowerBarPaths must be a list')
+  }],
+  ['a repeated lowerBarPaths entry throws', async () => {
+    const { error } = await run({}, { ...ARGS, lowerBarPaths: ['src/', 'src/'] })
+    return String(error && error.message).includes('review-mr lowerBarPaths must be a list of distinct repo-relative paths when given')
+  }],
+  ['bar rides confirmed, nits and unverified entries', async () => {
+    const { result } = await route([finding('src/a.js', 'C'), finding('src/b.js', 'N'), finding('src/c.js', 'U')], verdictsOf(verdict(0, 0.7), verdict(1, 0.4, { reproduction: '' }), verdict(2, 0.7, { reproduction: '' })))
+    return same([result.confirmed, result.nits, result.unverified].map((l) => l.map((f) => f.bar)), [[0.6], [0.6], [0.6]])
+  }],
+  ['bar rides refuted and dropped entries', async () => {
+    const { result } = await lower(['src/'], [finding('src/a.js', 'R'), finding('src/b.js', 'D', { citation: '' })], verdictsOf(verdict(0, 0.2, { verdict: 'refuted' })))
+    return same({ refuted: result.refuted.map((f) => f.bar), dropped: result.dropped.map((f) => f.bar) }, { refuted: [0.3], dropped: [0.3] })
+  }],
+  ['verifyOnly skips the review phase and verifies each finding once', async () => {
+    const { prompts } = await verifyOnly(entries(3))
+    return same({ labels: Object.keys(prompts).sort(), listed: listed(prompts['untested:verify']).length }, { labels: ['untested:verify'], listed: 3 })
+  }],
+  ['verifyOnly chunks at eight under untested:verify labels', async () => {
+    const { prompts } = await verifyOnly(entries(9))
+    return same({ labels: Object.keys(prompts).sort(), first: listed(prompts['untested:verify']).length, second: listed(prompts['untested:verify:2']) }, { labels: ['untested:verify', 'untested:verify:2'], first: 8, second: ['0. [important] score 0.56 bar 0.6 src/a.js:4 U8'] })
+  }],
+  ['verifyOnly of 16 findings runs two chunks', async () => {
+    const { prompts, error } = await verifyOnly(entries(16))
+    return !error && same(Object.keys(prompts).sort(), ['untested:verify', 'untested:verify:2'])
+  }],
+  ['verifyOnly refuses more than 16 findings', async () => {
+    const { error, prompts } = await verifyOnly(entries(17))
+    return String(error && error.message).includes('review-mr verifyOnly must be a list of at most 16 findings') && !Object.keys(prompts).length
+  }],
+  ['an empty verifyOnly runs no verifier and no reviewer', async () => {
+    const { prompts, result } = await verifyOnly([])
+    return same({ asked: Object.keys(prompts), confirmed: result.confirmed }, { asked: [], confirmed: [] })
+  }],
+  ['malformed verifyOnly entry without a detail throws', async () => {
+    const { error } = await verifyOnly([entry('src/a.js', 'U', { detail: undefined })])
+    return String(error && error.message).includes('review-mr verifyOnly must be a list')
+  }],
+  ['malformed verifyOnly entry with an unknown tag throws', async () => {
+    const { error } = await verifyOnly([entry('src/a.js', 'U', { tag: 'major' })])
+    return String(error && error.message).includes('review-mr verifyOnly must be a list')
+  }],
+  ['a verifyOnly that is not a list throws', async () => {
+    const { error } = await verifyOnly(entry('src/a.js', 'U'))
+    return String(error && error.message).includes('review-mr verifyOnly must be a list')
+  }],
+  ['a repeated verifyOnly entry throws', async () => {
+    const { error } = await verifyOnly([entry('src/a.js', 'U'), entry('src/a.js', 'U', { line: 9, dimension: 'security-reviewer' })])
+    return String(error && error.message).includes('with no two of one <file>: <title>')
+  }],
+  ['verifyOnly asks for a traced reproduction at every score', async () => {
+    const { prompts } = await verifyOnly(entries(1))
+    return flat(prompts['untested:verify']).includes(VERIFY_ONLY_SENTENCE)
+  }],
+  ['a review without verifyOnly omits the every-score reproduction sentence', async () => {
+    const { prompts } = await route([finding('src/a.js', 'Kept')], verdictsOf())
+    return !flat(prompts['verify:code-reviewer']).includes(VERIFY_ONLY_SENTENCE)
+  }],
+  ['verifyOnly returns a finding with no verdict as unverified with reason no verdict', async () => {
+    const { result } = await verifyOnly(entries(2), { 'untested:verify': verdictsOf(verdict(0, 0.7)) })
+    return same({ confirmed: titles(result.confirmed), unverified: result.unverified.map((f) => pick(f, ['title', 'reason'])) }, { confirmed: ['U0'], unverified: [{ title: 'U1', reason: 'no verdict' }] })
+  }],
+  ['verifyOnly with a dead verifier returns unverified as verifier died under verifierDead untested', async () => {
+    const { result } = await verifyOnly(entries(1))
+    return same({ verifierDead: result.verifierDead, dead: result.dead, unverified: result.unverified.map((f) => f.reason) }, { verifierDead: ['untested'], dead: [], unverified: ['verifier died'] })
+  }],
+  ['verifyOnly keeps RETURN_KEYS with panel and dimensions empty', async () => {
+    const { result } = await verifyOnly(entries(1), { 'untested:verify': verdictsOf(verdict(0, 0.7)) })
+    return same({ keys: Object.keys(result), panel: result.panel, dimensions: result.dimensions }, { keys: RETURN_KEYS, panel: [], dimensions: [] })
+  }],
+  ['verifyOnly keeps an entry fix, score and dimension on the returned finding', async () => {
+    const fix = 'Guard the null widget.'
+    const { result } = await verifyOnly([entry('src/a.js', 'U', { fix })], { 'untested:verify': verdictsOf(verdict(0, 0.7)) })
+    return same(pick(result.confirmed[0], ['fix', 'score', 'dimension']), { fix, score: 0.56, dimension: 'cold-read' })
+  }],
+  ['verifyOnly accepts an entry with no line and an empty citation and returns it under dropped with reason no citation', async () => {
+    const { result, prompts } = await verifyOnly([entry('src/a.js', 'U', { line: undefined, citation: '' })])
+    return same({ asked: Object.keys(prompts), dropped: result.dropped.map((f) => pick(f, ['title', 'reason'])) }, { asked: [], dropped: [{ title: 'U', reason: 'no citation' }] })
+  }],
+  ['verifyOnly applies no nit cap', async () => {
+    const { result } = await verifyOnly(entries(7), { 'untested:verify': verdictsOf(...Array.from({ length: 7 }, (_, i) => verdict(i, 0.4, { finalTag: 'nit', reproduction: '' }))) })
+    return same({ nits: result.nits.length, dropped: result.dropped.length }, { nits: 7, dropped: 0 })
+  }],
+  ['verifyOnly with lowerBarPaths lists a lower-bar entry at bar 0.3', async () => {
+    const { prompts } = await verifyOnly([entry('src/grant.sh', 'Grant'), entry('src/b.js', 'Other')], {}, { lowerBarPaths: ['src/grant.sh'] })
+    return same(listed(prompts['untested:verify']), ['0. [important] score 0.56 bar 0.3 src/grant.sh:4 Grant', '1. [important] score 0.56 bar 0.6 src/b.js:4 Other'])
+  }],
+  ['verifyOnly replay of untested:verify issues no prompt', async () => {
+    const { result, prompts } = await verifyOnly(entries(1), {}, { replay: { 'untested:verify': [verdictsOf(verdict(0, 0.7))] } })
+    return same({ asked: Object.keys(prompts), confirmed: titles(result.confirmed), replayed: result.replayed }, { asked: [], confirmed: ['U0'], replayed: 1 })
   }],
 ]
 

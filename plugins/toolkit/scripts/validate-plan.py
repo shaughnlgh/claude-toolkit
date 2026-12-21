@@ -211,6 +211,181 @@ def section(body, heading):
     return m.group(1) if m else None
 
 
+KEY_TAIL = r"(?P<key>.+) \[[^\[\],]+, score "
+HELD_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding held: " + KEY_TAIL)
+CONFIRMED_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding confirmed: " + KEY_TAIL)
+SETTLE_RE = re.compile(r"^\s*(?:[-*]\s+)?Finding (?:fixed|intentional|did not matter|for the PR): (?P<rest>.+?)\s*$")
+
+
+def settle_key(rest, open_keys):
+    by_len = sorted(open_keys, key=len, reverse=True)
+    for k in by_len:
+        if rest.startswith(k + " ["):
+            return k
+    for k in by_len:
+        if rest == k or (rest.startswith(k + " (") and rest.endswith(")")):
+            return k
+    return None
+
+
+def change_lines(body):
+    return (section(strip_fences(body), "Plan Changes During Execution") or "").split("\n")
+
+
+def open_held(body) -> list:
+    # Lines under Plan Changes During Execution, outside fences, in note order. A held line opens its key and a later settle line closes it.
+    keys = []
+    for line in change_lines(body):
+        m = HELD_RE.match(line)
+        if m:
+            if m.group("key") not in keys:
+                keys.append(m.group("key"))
+            continue
+        m = SETTLE_RE.match(line)
+        k = settle_key(m.group("rest"), keys) if m else None
+        if k:
+            keys.remove(k)
+    return keys
+
+
+def open_confirmed(body) -> list:
+    # An important confirmed line opens its key, and a later settle line or a held line for it closes it, since open_held then tracks it.
+    keys = []
+    for line in change_lines(body):
+        m = CONFIRMED_RE.match(line)
+        if m:
+            if line[m.end("key"):].startswith(" [important, ") and m.group("key") not in keys:
+                keys.append(m.group("key"))
+            continue
+        m = HELD_RE.match(line)
+        if m:
+            if m.group("key") in keys:
+                keys.remove(m.group("key"))
+            continue
+        m = SETTLE_RE.match(line)
+        k = settle_key(m.group("rest"), keys) if m else None
+        if k:
+            keys.remove(k)
+    return keys
+
+
+# Ship-flow carried lines. On a several-repos note ship-flow section 8 writes `<name>: ` before each line.
+NAME = r"(?:(?P<name>[A-Za-z0-9][A-Za-z0-9._/-]*): )?"
+LEAD = r"^\s*(?:[-*]\s+)?" + NAME
+CARRIED_FIX_RE = re.compile(LEAD + r"Carried fix: (?P<sha>[0-9a-f]{7,40}) for (?P<key>.+)$")
+CARRIED_VAL_RE = re.compile(LEAD + r"Carried validation: (?P<sha>[0-9a-f]{7,40}) (?:(?P<passed>passed)\b|failed: (?P<steps>[0-9]+(?:, [0-9]+)*)(?:, not rerun: .*)?$)")
+CARRIED_VAL_ANY_RE = re.compile(LEAD + r"Carried validation: (?P<sha>[0-9a-f]{7,40})\b")
+ACCEPTED_RE = re.compile(LEAD + r"Validation step accepted: (?P<step>[0-9]+) \(")
+FINDING_PR_RE = re.compile(LEAD + r"Finding for the PR: (?P<rest>.+)$")
+VALIDATION_FIX_TITLE = "Carried validation failed on "
+
+
+def same_sha(a, b):
+    return a.startswith(b) or b.startswith(a)
+
+
+def pr_key(rest):
+    """`<file>: <title>` of a `Finding for the PR:` line: the text before the last ` [` ahead of the first `]: `."""
+    end = rest.find("]: ")
+    cut = rest.rfind(" [", 0, end if end >= 0 else len(rest))
+    return rest[:cut] if cut > 0 else None
+
+
+def carried_pending(body, prefixes=None, name=None) -> dict:
+    """The carried validation state of one repo of the note. See ship-flow SKILL.md section 8 Record."""
+    prefixes = prefixes or {}
+    own_pre = "" if name is None else prefixes.get(name)
+    findings, fixes, vals, accepted, val_fixes = [], [], [], [], []
+    for pos, line in enumerate(change_lines(body)):
+        m = FINDING_PR_RE.match(line)
+        if m:
+            k = pr_key(m.group("rest"))
+            if k and k not in findings:
+                findings.append(k)
+            mine = m.group("name") == name if m.group("name") is not None else own_pre is not None and k and k.startswith(own_pre)
+            if mine and k and ": " in k and k.split(": ", 1)[1].startswith(VALIDATION_FIX_TITLE):
+                val_fixes.append(pos)
+            continue
+        m = CARRIED_FIX_RE.match(line)
+        if m:
+            pre = "" if m.group("name") is None else prefixes.get(m.group("name"))
+            if pre is not None and pre + m.group("key") in findings:
+                findings.remove(pre + m.group("key"))
+            if m.group("name") == name:
+                fixes.append((pos, m.group("sha")))
+            continue
+        m = ACCEPTED_RE.match(line)
+        if m:
+            accepted.append((pos, m.group("step")))
+            continue
+        m = CARRIED_VAL_ANY_RE.match(line)
+        if m and m.group("name") == name:
+            s = CARRIED_VAL_RE.match(line)
+            kind = "other" if not s else "passed" if s.group("passed") else "failed"
+            vals.append((pos, m.group("sha"), kind, s.group("steps").split(", ") if kind == "failed" else []))
+    settles = lambda kind, vpos, steps: kind == "passed" or (kind == "failed" and all(any(p > vpos and a == n for p, a in accepted) for n in steps))
+    # The one fix exit is spent only by a failure-fix finding of this repo that no later settled carried validation closed.
+    fix_owed = not any(not any(vpos > f and settles(kind, vpos, steps) for vpos, _, kind, steps in vals) for f in val_fixes)
+    settled = -1
+    if vals and vals[-1][2] != "other":
+        vpos, vsha, kind, steps = vals[-1]
+        if settles(kind, vpos, steps):
+            own = [i for i, (p, s) in enumerate(fixes) if p < vpos and same_sha(s, vsha)]
+            settled = own[-1] if own else -1
+    open_fixes = fixes[settled + 1:]
+    sha = open_fixes[-1][1] if open_fixes else None
+    status = "none"
+    if sha:
+        last = next((v for v in reversed(vals) if same_sha(v[1], sha)), None)
+        status = "failed" if last and last[2] == "failed" else "none"
+    return {"findings": findings, "sha": sha, "since": open_fixes[0][1] if open_fixes else None, "status": status,
+            "fixOwed": fix_owed}
+
+
+# A Validation Step body line naming the repo paths whose change makes the step rerun. plan-index.py loads this parser.
+COVERS_LINE = re.compile(r"^[ \t]*Covers:(.*)$")
+COVERS_GLOB = re.compile(r"[*?\[\]{}]")
+
+
+def parse_covers_line(text) -> tuple:
+    """Text after `Covers:` -> (entries, error). Entries are repo-relative files, or directories ending in /."""
+    if not text.strip():
+        return [], "empty Covers line"
+    entries = [e.strip() for e in text.split(",")]
+    for e in entries:
+        if not e:
+            return [], "empty entry"
+        if COVERS_GLOB.search(e):
+            return [], f"glob character in {e!r}"
+        if e.startswith(("/", "~")):
+            return [], f"absolute entry {e!r}"
+        if any(s in (".", "..") for s in e.split("/")):
+            return [], f"'.' or '..' segment in {e!r}"
+        if re.search(r"\s", e):
+            return [], f"space inside {e!r}"
+    dup = next((e for i, e in enumerate(entries) if e in entries[:i]), None)
+    if dup:
+        return [], f"duplicate entry {dup!r}"
+    return entries, None
+
+
+STEP_START = re.compile(r"^(?:###[ \t]|[0-9]+[.)][ \t])")
+
+
+def check_covers(body, violations):
+    seen = 0
+    for line in (section(strip_fences(body), "Validation Steps") or "").split("\n"):
+        if STEP_START.match(line):
+            seen = 0
+        m = COVERS_LINE.match(line)
+        error = parse_covers_line(m.group(1))[1] if m else None
+        seen += 1 if m else 0
+        if m and seen == 2:
+            error = "two Covers lines in one step"
+        if error:
+            violations.append(f"Validation Steps: Covers line {line.strip()!r}: {error}")
+
+
 def check_run_options(fm, violations):
     """Value-check each run option key that carries a value. An absent or blank key is never a violation."""
     for key in RUN_OPTION_KEYS:
@@ -334,6 +509,7 @@ def main():
     # -- run options (validated only when they carry a value) --
     check_run_options(fm, violations)
     check_route_keys(fm, path, violations)
+    check_covers(body, violations)
 
     # -- parent/child directory relationship (only when parent: is present) --
     parent = fm.get("parent")
@@ -364,6 +540,14 @@ def main():
                 if sid in seen_ids:
                     violations.append(f"sessions entry {idx}: duplicate session id {sid!r}")
                 seen_ids.add(sid)
+        last = sessions[-1] if sessions and isinstance(sessions[-1], dict) else {}
+        finished = str(last.get("summary") or "").startswith("execute-flow finished:")
+        held = open_held(body) if finished else []
+        if held:
+            violations.append(f"the last summary begins execute-flow finished: while {len(held)} held findings are open: {', '.join(held)}")
+        confirmed = open_confirmed(body) if finished else []
+        if confirmed:
+            violations.append(f"the last summary begins execute-flow finished: while {len(confirmed)} confirmed findings are unsettled: {', '.join(confirmed)}")
 
     # -- modules / repos (validated only when present) --
     modules = fm.get("modules")

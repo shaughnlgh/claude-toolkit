@@ -123,6 +123,9 @@ const resultOf = (status) => ({ step: '1. Run the unit tests.', status, evidence
 const validationOf = (status) => ({ results: [resultOf(status), { step: '2. Export one widget by hand.', status: 'pass', evidence: 'one row exported' }] })
 const PASS = validationOf('pass')
 const FAIL = validationOf('fail')
+const ONCE_STEP = '3. [once] Export one paid widget.'
+const ONCE_PLAN = plan(THREE_STEPS, [...VALIDATION_LINES, ONCE_STEP])
+const ONCE_PASS = { results: [...PASS.results, { step: ONCE_STEP, status: 'pass', evidence: 'paid export: pass' }] }
 const E2E_STEP = '2. [e2e] Load the widget page.'
 const e2eValidationOf = (status) => ({ results: [resultOf('pass'), { step: E2E_STEP, status, evidence: `widget page: ${status}` }] })
 const introValidationOf = (status) => ({ results: [{ step: '1. [e2e] Load the widget page.', status, evidence: `widget page: ${status}` }, { ...resultOf('pass'), step: '2. Run the unit tests.' }] })
@@ -148,11 +151,15 @@ const DEFAULTS = {
   'implement:1': stepOf(['src/a.js'], { topicMaterial: 'The exporter streams rows (src/a.js:4).' }),
   'implement:2': stepOf(['src/b.js']),
   'implement:3': stepOf(['src/c.js']),
+  // The tree before the first pass matches the post-doc tree, as on a run where no fix and no doc change land.
+  'diff:verify:1': diffOf('cccccccccccc'),
   'verify:validation': PASS,
   'fix:validation': stepOf(['src/a.js']),
+  'diff:verify:2': diffOf('dddddddddddd'),
   'verify:revalidation': PASS,
   'diff:red-team': diffOf('aaaaaaaaaaaa'),
   'workflow:review-mr': reviewOf([]),
+  'workflow:untested': reviewOf([], { panel: [], dimensions: [] }),
   'fix:1': stepOf(['src/a.js']),
   'recheck:1': resolvedOf(),
   'diff:final': diffOf('aaaaaaaaaaaa'),
@@ -160,17 +167,20 @@ const DEFAULTS = {
   'doc:pass': docPassOf(),
   'verify:final': PASS,
   'diff:post-doc': diffOf('cccccccccccc'),
+  'verify:once': ONCE_PASS,
   'remember:pass': { proposals: [], topicsUpdated: ['[[Widgets]]'], rememberLine: 'Remember: topics updated [[Widgets]]', blockers: [] },
 }
 // Reaches every agent label once: a validation fix, one resolved fix round, then verify:final.
 const FULL_RUN = { 'verify:validation': FAIL, 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:final': diffOf('bbbbbbbbbbbb') }
 const V = 'toolkit:verifier'
 const I = 'toolkit:implementer'
-const AGENT_TYPES = { 'cold:read': 'toolkit:code-reviewer', 'diff:final': V, 'diff:post-doc': V, 'diff:red-team': V, 'doc:pass': I, 'fix:1': I, 'fix:validation': I, 'implement:1': I, 'implement:2': I, 'implement:3': I, 'plan:index': V, 'prep:baseline': V, 'recheck:1': V, 'remember:pass': I, 'verify:final': V, 'verify:revalidation': V, 'verify:validation': V }
-const PHASES = { 'cold:read': 'Cold read', 'diff:final': 'Cold read', 'diff:post-doc': 'Doc pass', 'diff:red-team': 'Red team', 'doc:pass': 'Doc pass', 'fix:1': 'Fix', 'fix:validation': 'Verify', 'implement:1': 'Implement', 'implement:2': 'Implement', 'implement:3': 'Implement', 'plan:index': 'Prep', 'prep:baseline': 'Prep', 'recheck:1': 'Fix', 'remember:pass': 'Remember', 'verify:final': 'Doc pass', 'verify:revalidation': 'Verify', 'verify:validation': 'Verify' }
-const RETURN_KEYS = ['baseline', 'steps', 'validation', 'review', 'coldResidual', 'coldUnverified', 'docPass', 'remember', 'changedPaths', 'planChanges', 'diffHashes', 'diffPaths', 'diffFiles', 'diffParts', 'blocked', 'incomplete', 'blockedAt', 'blockedTree', 'fixRounds']
+const AGENT_TYPES = { 'cold:read': 'toolkit:code-reviewer', 'diff:final': V, 'diff:post-doc': V, 'diff:red-team': V, 'diff:verify:1': V, 'diff:verify:2': V, 'doc:pass': I, 'fix:1': I, 'fix:validation': I, 'implement:1': I, 'implement:2': I, 'implement:3': I, 'plan:index': V, 'prep:baseline': V, 'recheck:1': V, 'remember:pass': I, 'verify:final': V, 'verify:once': V, 'verify:revalidation': V, 'verify:validation': V }
+const PHASES = { 'cold:read': 'Cold read', 'diff:final': 'Cold read', 'diff:post-doc': 'Doc pass', 'diff:red-team': 'Red team', 'diff:verify:1': 'Verify', 'diff:verify:2': 'Verify', 'doc:pass': 'Doc pass', 'fix:1': 'Fix', 'fix:validation': 'Verify', 'implement:1': 'Implement', 'implement:2': 'Implement', 'implement:3': 'Implement', 'plan:index': 'Prep', 'prep:baseline': 'Prep', 'recheck:1': 'Fix', 'remember:pass': 'Remember', 'verify:final': 'Doc pass', 'verify:once': 'Once', 'verify:revalidation': 'Verify', 'verify:validation': 'Verify' }
+const RETURN_KEYS = ['baseline', 'steps', 'validation', 'review', 'held', 'cold', 'tested', 'docPass', 'remember', 'changedPaths', 'planChanges', 'diffHashes', 'diffPaths', 'diffFiles', 'diffParts', 'blocked', 'incomplete', 'blockedAt', 'blockedTree', 'fixRounds']
 const REVIEW_KEYS = ['panel', 'panelRule', 'dimensions', 'confirmed', 'nits', 'preExisting', 'fixed', 'open', 'keptForSteps', 'refuted', 'unverified', 'dropped', 'openQuestions', 'dead', 'verifierDead', 'rounds']
-const STEP_BACK = (n, rounds = 1) => `Fix rounds are exhausted at maxFixRounds ${rounds} with ${n} confirmed findings open, so step back and reconsider the approach rather than run another round.`
+const STEP_BACK = (n, total, rounds = 1) => `Fix rounds are exhausted at maxFixRounds ${rounds} with ${n} of ${total} open findings confirmed at or above their bar, so step back and reconsider the approach rather than run another round.`
+// The planChanges line of a held finding at the given held count, open count, maxFixRounds and bar.
+const heldLine = (f, n = 1, total = 1, rounds = 1, bar = 0.6) => `Finding held: ${f.file}: ${f.title} [${f.finalTag || f.tag}, score ${f.score}, final ${f.finalScore}, bar ${bar}] (${STEP_BACK(n, total, rounds)})`
 const INCONSISTENT = `The plan index for ${PLAN_PATH} is inconsistent:`
 const changedLine = (text) => `The plan note changed mid-run: sha256 <the printed value>, expected ${indexOf(text).sha256}.`
 const MISMATCH_LINE = 'The plan index does not match the plan note at line <its number>, which begins <its first words>.'
@@ -181,7 +191,7 @@ const shotsValidationOf = (status2, shots2, shots3 = []) => ({ results: [resultO
 const rulesOf = (bullet) => `# Review rules\n## Paths to skip\n- LICENSE\n## High-risk paths\n- ${bullet}\n## Always check\n- docs/x.md`
 
 // A split verify label maps to its base label, as in verify:validation:e2e:2 to verify:validation.
-const baseOf = (label) => label.replace(/^(verify:(?:validation|revalidation|final)):.+$/, '$1')
+const baseOf = (label) => label.replace(/^(verify:(?:validation|revalidation|final|once)):.+$/, '$1')
 const typeOf = (label) => AGENT_TYPES[baseOf(label)]
 const phaseOf = (label) => PHASES[baseOf(label)]
 const stepsIn = (prompt) => [...prompt.matchAll(/^STEP (\d+):$/gm)].map((m) => Number(m[1]))
@@ -209,9 +219,11 @@ async function run(overrides = {}, args = ARGS, fn = flow) {
     agents[opts.label] = { agentType: opts.agentType, phase: opts.phase, schema: opts.schema, model: opts.model, effort: opts.effort }
     return answerOf(script, opts.label, prompt, total) ?? null
   }
+  // The verify-only call answers from workflow:untested, a value or a function of its args.
   const workflow = async (ref, wfArgs) => {
     calls.push({ ref, args: wfArgs })
-    const v = script['workflow:review-mr']
+    const w = wfArgs.verifyOnly ? script['workflow:untested'] : script['workflow:review-mr']
+    const v = typeof w === 'function' ? w(wfArgs) : w
     if (v instanceof Error) throw v
     return v ?? null
   }
@@ -227,7 +239,7 @@ const same = (actual, expected) => JSON.stringify(actual) === JSON.stringify(exp
 // Compiles the runner with recorded results the way run-checkpoint.py writes them.
 const replayFlow = (replay) => new AsyncFunction('args', 'agent', 'workflow', 'phase', 'log', source.replace(/^const REPLAY = null$/m, `const REPLAY = ${JSON.stringify(replay)}`))
 const recordedOf = (runner, child = {}, text = PLAN, args = ARGS) => ({ args, index: indexOf(text), runner, child })
-const UP_TO_PANEL = { 'prep:baseline': [DEFAULTS['prep:baseline']], 'implement:1': [DEFAULTS['implement:1']], 'implement:2': [DEFAULTS['implement:2']], 'implement:3': [DEFAULTS['implement:3']], 'verify:validation': [PASS], 'diff:red-team': [DEFAULTS['diff:red-team']] }
+const UP_TO_PANEL = { 'prep:baseline': [DEFAULTS['prep:baseline']], 'implement:1': [DEFAULTS['implement:1']], 'implement:2': [DEFAULTS['implement:2']], 'implement:3': [DEFAULTS['implement:3']], 'diff:verify:1': [DEFAULTS['diff:verify:1']], 'verify:validation': [PASS], 'diff:red-team': [DEFAULTS['diff:red-team']] }
 const CHILD_RECORDED = { 'review:code-reviewer': [{ findings: [], open_questions: [] }] }
 const UNUSED_LINE = (n) => `The continuation left ${n} of its recorded results unused, so its control flow differs from the recorded run. The likely cause is a review-mr child without replay support.`
 const implementLabels = (prompts) => Object.keys(prompts).filter((k) => k.startsWith('implement:'))
@@ -266,6 +278,53 @@ const throwsOn = async (args, text) => {
   const { error } = await run({}, args)
   return String(error && error.message).includes(text)
 }
+
+// Validation scope: steps 1 and 2 declare Covers lines, step 3 declares none.
+const COVER_STEPS = ['1. Run the unit tests.', '2. Export one widget by hand.', '3. Lint the route.']
+const COVER_PLAN = plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/a.js', COVER_STEPS[1], '   Covers: docs/', COVER_STEPS[2]])
+const SEEN = ['src/a.js', 'docs/', '']
+const coverRes = (n, status = 'pass', extra = {}) => ({ step: COVER_STEPS[n - 1], status, evidence: `step ${n}: ${status}`, screenshots: [], ...extra })
+const firstOf = (statuses, seen = SEEN, missing = [[], [], []]) => ({ results: statuses.map((st, i) => coverRes(i + 1, st, { coversSeen: seen[i], coversMissing: missing[i] })) })
+const ALL_PASS = { results: COVER_STEPS.map((_, i) => coverRes(i + 1)) }
+const hashedOf = (hash12, pairs) => ({ ...diffOf(hash12, false, pairs.map(([p]) => p)), pathHashes: pairs.map(([path, h]) => ({ path, hash12: h })) })
+const TREE_1 = hashedOf('111111111111', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001']])
+const TREE_B = hashedOf('222222222222', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000002']])
+const TREE_A = hashedOf('333333333333', [['src/a.js', 'a00000000002'], ['src/b.js', 'b00000000001']])
+// Step 2 fails in the first pass and the validation fix changes src/b.js only.
+const SCOPED = { 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'fail', 'pass']), 'diff:verify:2': TREE_B, 'verify:revalidation': ALL_PASS, 'verify:final': ALL_PASS }
+const COVER_ARGS = { ...ARGS, plan: COVER_PLAN }
+// Step 2 fails in the first pass and the validation fix adds src/helper.js without reporting it, and no later stage changes the tree.
+const TREE_H = hashedOf('555555555555', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['src/helper.js', 'e00000000001']])
+const UNREPORTED_FIX = { ...SCOPED, 'fix:validation': stepOf([]), 'diff:verify:2': TREE_H, 'diff:red-team': TREE_H, 'diff:final': TREE_H, 'diff:post-doc': TREE_H }
+const COVER_ONCE = '4. [once] Export one paid widget.'
+const COVER_ONCE_PLAN = plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/a.js', COVER_STEPS[1], '   Covers: docs/', COVER_STEPS[2], COVER_ONCE])
+// Stops the run right after verify:revalidation, so validation holds that pass.
+const AFTER_REVALIDATION = { 'diff:red-team': null }
+const undeclaredLine = (n, why) => `Validation Step ${n} declares no usable Covers line (${why}), so every middle pass reruns it, and the last pass reruns it only when it has no real result on the final tree.`
+const ONCE_HELD = 'Validation step held: 3. [once] Export one paid widget (once step failed)'
+const onceResults = (prompts) => ['verify:validation', 'verify:final', 'verify:once'].map((k) => (k in prompts ? stepsIn(prompts[k]) : null))
+const PWA_DIR = 'shop-pwa/.claude/worktrees/widget-export/src/'
+const BACKEND_DOCS = 'shop-backend/.claude/worktrees/widget-export/docs/'
+const MULTI_COVER_PLAN = plan(THREE_STEPS, [COVER_STEPS[0], `   Covers: ${PWA_DIR}`, COVER_STEPS[1], `   Covers: ${BACKEND_DOCS}`])
+const multiHashedOf = (hash12, h) => ({ ...hashedOf(hash12, [[PWA_FILE, h]]), parts: partsOf(REPOS) })
+
+// Lower bar and untested findings.
+const LB_RULES = (...bullets) => `${rulesOf('lib/')}\n## Lower-bar paths\n${bullets.map((b) => `- ${b}`).join('\n')}`
+// A panel finding from the given reviewer cited at the given line of its file.
+const citedAt = (f, line, dimension) => ({ ...f, line, citation: `${f.file}:${line}`, dimension })
+const sentKeys = (calls) => (calls[1] ? calls[1].args.verifyOnly.map(key) : [])
+const coldAt = (title, extra = {}) => ({ file: 'src/a.js', title, issue: `${title} issue`, fix: 'Guard it.', tag: 'important', impact: 0.8, likelihood: 0.6, confidence: 0.5, citation: 'src/a.js:4', verified: true, ...extra })
+// A verify-only child that returns each finding it was sent under the bucket its title maps to, as review-mr's routing would.
+const childOf = (byTitle) => (w) => {
+  const out = reviewOf([], { panel: [], dimensions: [] })
+  for (const f of w.verifyOnly) {
+    const [bucket, extra = {}] = byTitle[f.title] || []
+    if (bucket) out[bucket].push({ ...f, ...extra })
+  }
+  return out
+}
+const REAL = { verdict: 'real', reproduction: 'traced the call', reproduced: true, finalScore: 0.6 }
+const confirmedLine = (k, tag, score, final, bar = 0.6) => `Finding confirmed: ${k} [${tag}, score ${score}, final ${final}, bar ${bar}] (verify:untested)`
 
 const cases = [
   ['missing arg key throws', async () => {
@@ -323,7 +382,7 @@ const cases = [
     return same(missing, [])
   }],
   ['failing validation step runs fix:validation then verify:revalidation, runs 2, child called', async () => {
-    const { result, prompts, calls } = await run({ 'verify:validation': FAIL })
+    const { result, prompts, calls } = await run({ 'verify:validation': FAIL, 'diff:post-doc': diffOf('dddddddddddd') })
     return same({ fix: 'fix:validation' in prompts, reval: 'verify:revalidation' in prompts, runs: result.validation.runs, child: calls.length }, { fix: true, reval: true, runs: 2, child: 1 })
   }],
   ['step still failing after revalidation blocks and skips the child', async () => {
@@ -355,7 +414,7 @@ const cases = [
     return String(error && error.message).includes('inWorktree must be a boolean')
   }],
   ['the models map lands on every label by its agent type', async () => {
-    const { agents } = await run(FULL_RUN, { ...ARGS, models: MODELS })
+    const { agents } = await run(FULL_RUN, { ...ARGS, plan: ONCE_PLAN, models: MODELS })
     const labels = Object.keys(AGENT_TYPES)
     const got = Object.fromEntries(labels.map((k) => [k, agents[k] && { model: agents[k].model, effort: agents[k].effort }]))
     return same(got, Object.fromEntries(labels.map((k) => [k, MODELS[AGENT_TYPES[k].replace('toolkit:', '')]])))
@@ -405,17 +464,48 @@ const cases = [
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1) })
     return same({ open: result.review.open, blocked: result.blocked }, { open: [], blocked: [] })
   }],
-  ['one of two findings resolved at maxFixRounds 1 reports the step-back sentence', async () => {
+  ['one of two findings resolved at maxFixRounds 1 leaves the other held, not a halt', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1, F2]), 'recheck:1': resolvedOf(F1) })
-    return same(result.blocked, [STEP_BACK(1)])
+    return same({ held: result.held.map(key), blocked: result.blocked }, { held: [key(F2)], blocked: [] })
   }],
-  ['maxFixRounds 0 runs no fix:1 and blocks', async () => {
+  ['a held run runs the doc pass, final validation and remember pass', async () => {
+    const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]), 'diff:post-doc': diffOf('eeeeeeeeeeee') })
+    return same({ held: result.held.length, doc: 'doc:pass' in prompts, final: 'verify:final' in prompts, postDoc: 'diff:post-doc' in prompts, remember: result.remember.ran }, { held: 1, doc: true, final: true, postDoc: true, remember: true })
+  }],
+  ['the held planChanges line names score, final, bar and the step-back sentence', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1]) })
+    return result.planChanges.includes(heldLine(F1))
+  }],
+  ['a held entry carries its bar and the step-back sentence', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1]) })
+    return same([result.held[0].bar, result.held[0].sentence], [0.6, STEP_BACK(1, 1)])
+  }],
+  ['a held entry at or above its own bar below 0.6 is held at that bar', async () => {
+    const low = finding('src/a.js', 'Lower bar', { finalScore: 0.4, bar: 0.3 })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([low]) })
+    return result.planChanges.includes(heldLine(low, 1, 1, 1, 0.3))
+  }],
+  ['a doc finding with bar 0 holds at 0.6: final 0.4 stays out of held and final 0.7 is held at bar 0.6', async () => {
+    const below = finding('docs/widgets.md', 'Stale export step', { finalScore: 0.4, bar: 0 })
+    const above = finding('docs/widgets.md', 'Wrong export flag', { finalScore: 0.7, bar: 0 })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([below, above]) })
+    return same(result.held.map((f) => [key(f), f.bar]), [[key(above), 0.6]])
+  }],
+  ['maxFixRounds 0 runs no fix:1 and the confirmed finding is held with no round run', async () => {
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]) }, { ...ARGS, maxFixRounds: 0 })
-    return same({ fix: 'fix:1' in prompts, blocked: result.blocked }, { fix: false, blocked: [STEP_BACK(1, 0)] })
+    return same({ fix: 'fix:1' in prompts, held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 1, 0)), blocked: result.blocked }, { fix: false, held: [key(F1)], line: true, blocked: [] })
   }],
-  ['dead fix:1 blocks without the step-back sentence', async () => {
+  ['a clean run returns held empty', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1) })
+    return same(result.held, [])
+  }],
+  ['dead fix:1 still halts without the step-back sentence and nothing is held', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'fix:1': null })
-    return same(result.blocked, ['The implementer fix:1 returned nothing.'])
+    return same({ blocked: result.blocked, held: result.held }, { blocked: ['The implementer fix:1 returned nothing.'], held: [] })
+  }],
+  ['fix:1 blockers still halt and nothing is held', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'fix:1': stepOf(['src/a.js'], { blockers: ['The edit was denied.'] }) })
+    return same({ blocked: result.blocked, held: result.held }, { blocked: ['The implementer fix:1 reported blockers: The edit was denied.'], held: [] })
   }],
   ['dead recheck:1 blocks without the step-back sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': null })
@@ -429,14 +519,14 @@ const cases = [
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:final': diffOf('bbbbbbbbbbbb') })
     return same(result.blocked, [])
   }],
-  ['verified cold finding lands in coldResidual, does not block, and doc:pass runs', async () => {
+  ['cold findings land in cold, do not block, and doc:pass runs', async () => {
     const { result, prompts } = await run({ 'cold:read': coldOf(true, false) })
-    return same({ residual: result.coldResidual.length, unverified: result.coldUnverified.length, blocked: result.blocked, doc: 'doc:pass' in prompts, remember: 'remember:pass' in prompts }, { residual: 1, unverified: 1, blocked: [], doc: true, remember: true })
+    return same({ cold: result.cold.length, blocked: result.blocked, doc: 'doc:pass' in prompts, remember: 'remember:pass' in prompts }, { cold: 2, blocked: [], doc: true, remember: true })
   }],
   ['COMMAND_FORM_RULE reaches every implementer and verifier prompt that picks its own repo commands', async () => {
     const { prompts, agents } = await run(FULL_RUN)
     const missing = Object.keys(prompts).filter((k) => [I, V].includes(agents[k].agentType) && !prompts[k].includes(COMMAND_FORM_RULE)).sort()
-    return same(missing, ['diff:final', 'diff:post-doc', 'diff:red-team', 'plan:index', 'remember:pass'])
+    return same(missing, ['diff:final', 'diff:post-doc', 'diff:red-team', 'diff:verify:1', 'diff:verify:2', 'plan:index', 'remember:pass'])
   }],
   ['every prompt that carries COMMAND_FORM_RULE also carries the process stop sentence', async () => {
     const { prompts } = await run(FULL_RUN)
@@ -464,11 +554,11 @@ const cases = [
     return same(['ASSUMPTIONS:\nnone', 'RISKS:\nnone'].filter((s) => !c.includes(s)), [])
   }],
   ['doc:pass changedPaths trigger verify:final, runs 2', async () => {
-    const { result, prompts } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }) })
+    const { result, prompts } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'diff:post-doc': diffOf('eeeeeeeeeeee') })
     return same({ final: 'verify:final' in prompts, runs: result.validation.runs }, { final: true, runs: 2 })
   }],
   ['failing verify:final blocks with the after-doc-pass sentence', async () => {
-    const { result } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'verify:final': FAIL })
+    const { result } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'diff:post-doc': diffOf('eeeeeeeeeeee'), 'verify:final': FAIL })
     return same(result.blocked, ['Validation step failed after the doc pass: 1. Run the unit tests.'])
   }],
   ['clean run returns blocked empty, remember ran, changedPaths as the union', async () => {
@@ -491,9 +581,9 @@ const cases = [
     const { result, prompts } = await run({ 'diff:final': null })
     return same({ blocked: result.blocked, cold: 'cold:read' in prompts, doc: 'doc:pass' in prompts, final: result.diffHashes.final }, { blocked: ['The verifier diff:final returned nothing.'], cold: false, doc: false, final: null })
   }],
-  ['dead cold:read blocks and leaves coldResidual null', async () => {
+  ['dead cold:read blocks and leaves cold null', async () => {
     const { result } = await run({ 'cold:read': null })
-    return same({ blocked: result.blocked, residual: result.coldResidual }, { blocked: ['The code-reviewer cold:read returned nothing.'], residual: null })
+    return same({ blocked: result.blocked, cold: result.cold }, { blocked: ['The code-reviewer cold:read returned nothing.'], cold: null })
   }],
   ['dead doc:pass blocks and leaves docPass null', async () => {
     const { result } = await run({ 'doc:pass': null })
@@ -508,16 +598,16 @@ const cases = [
     return same(result.blocked, ['The implementer fix:1 reported blockers: The edit was denied.'])
   }],
   ['every label runs as its expected agentType', async () => {
-    const { agents } = await run(FULL_RUN)
+    const { agents } = await run(FULL_RUN, { ...ARGS, plan: ONCE_PLAN })
     return same(byLabel(agents, 'agentType'), AGENT_TYPES)
   }],
   ['every label runs in its expected phase', async () => {
-    const { agents } = await run(FULL_RUN)
+    const { agents } = await run(FULL_RUN, { ...ARGS, plan: ONCE_PLAN })
     return same(byLabel(agents, 'phase'), PHASES)
   }],
   ['capture schema requires paths and remember schema requires blockers', async () => {
     const { agents } = await run(FULL_RUN)
-    return same({ diff: agents['diff:red-team'].schema.required, remember: agents['remember:pass'].schema.required.includes('blockers') }, { diff: ['diffPath', 'hash12', 'empty', 'paths'], remember: true })
+    return same({ diff: agents['diff:red-team'].schema.required, remember: agents['remember:pass'].schema.required.includes('blockers') }, { diff: ['diffPath', 'hash12', 'empty', 'paths', 'pathHashes'], remember: true })
   }],
   ['child call carries the diff path, repo, context rules, repoState, dimensions and panel', async () => {
     const { calls } = await run()
@@ -580,9 +670,9 @@ const cases = [
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:final': diffOf('e3b0c44298fc', true) })
     return same({ blocked: result.blocked, cold: 'cold:read' in prompts }, { blocked: ['The diff before the cold read is empty.'], cold: false })
   }],
-  ['unverified cold finding lands in coldUnverified and does not block', async () => {
-    const { result } = await run({ 'cold:read': coldOf(false) })
-    return same({ unverified: result.coldUnverified.map((f) => f.issue), blocked: result.blocked }, { unverified: ['issue 0'], blocked: [] })
+  ['untested: a cold finding the cold reader did not verify still goes to the verifyOnly child and does not block', async () => {
+    const { result, calls } = await run({ 'cold:read': coldOf(false) })
+    return same({ sent: calls[1].args.verifyOnly.map((f) => f.detail), blocked: result.blocked }, { sent: ['issue 0'], blocked: [] })
   }],
   ['remember:pass blockers leave the run unblocked with ran false and the reason', async () => {
     const { result } = await run({ 'remember:pass': { ...DEFAULTS['remember:pass'], blockers: ['The vault-fs.sh mv was denied.', 'The topic note changed during the run.'] } })
@@ -603,7 +693,7 @@ const cases = [
     return same({ open: result.review.open, fixed: result.review.fixed.map((f) => f.title), blocked: result.blocked, round2: fix2.includes(F2.title) && !fix2.includes(F1.title) }, { open: [], fixed: [F1.title, F2.title], blocked: [], round2: true })
   }],
   ['a fix round alone triggers verify:final, runs 2', async () => {
-    const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1) })
+    const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]), 'recheck:1': resolvedOf(F1), 'diff:post-doc': diffOf('eeeeeeeeeeee') })
     return same({ final: 'verify:final' in prompts, runs: result.validation.runs }, { final: true, runs: 2 })
   }],
   ['dead doc:pass skips remember:pass', async () => {
@@ -709,7 +799,7 @@ const cases = [
     return same(result.blocked, ['Validation returned 1 results for 2 steps.'])
   }],
   ['count mismatch at verify:final blocks', async () => {
-    const { result } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'verify:final': { results: [resultOf('pass')] } })
+    const { result } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'diff:post-doc': diffOf('eeeeeeeeeeee'), 'verify:final': { results: [resultOf('pass')] } })
     return same(result.blocked, ['Validation returned 1 results for 2 steps.'])
   }],
   ['a fence line with an info string does not close the open fence', async () => {
@@ -720,9 +810,9 @@ const cases = [
     const { result } = await run({ 'remember:pass': { ...DEFAULTS['remember:pass'], blockers: ['The vault-fs.sh mv was denied.'] } })
     return same(result.remember.topicsUpdated, ['[[Widgets]]'])
   }],
-  ['coldUnverified is null when the cold read did not run', async () => {
+  ['cold is null when the cold read did not run', async () => {
     const { result } = await run({ 'diff:final': null })
-    return same(result.coldUnverified, null)
+    return same(result.cold, null)
   }],
   ['the git rule allows symbolic-ref, merge-base --is-ancestor and the quotePath prefix', async () => {
     const { prompts } = await run()
@@ -846,7 +936,7 @@ const cases = [
   }],
   ['nits with no confirmed finding start fix:1 under the default nits value', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([], { nits: [N1] }) })
-    return String(prompts['fix:1']).includes(`NITS:\n${key(N1)} [nit, final score 0.4, not reproduced]`)
+    return String(prompts['fix:1']).includes(`NITS:\n${key(N1)} [nit, final score 0.4, bar 0.6, not reproduced]`)
   }],
   ['a nits value other than fix or skip throws the nits sentence', async () => {
     const { error } = await run({}, { ...ARGS, nits: 'later' })
@@ -886,25 +976,25 @@ const cases = [
   }],
   ['a confirmed nit renders under CONFIRMED FINDINGS with its nit tag and reproduced state', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([L1]), 'recheck:1': resolvedOf(L1) })
-    return prompts['fix:1'].includes(`CONFIRMED FINDINGS:\n${key(L1)} [nit, final score 0.4, cited line read]`)
+    return prompts['fix:1'].includes(`CONFIRMED FINDINGS:\n${key(L1)} [nit, final score 0.4, bar 0.6, cited line read]`)
   }],
   ['fix:1 confines a confirmed nit to its cited line', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([L1]), 'recheck:1': resolvedOf(L1) })
     return prompts['fix:1'].includes('Fix a confirmed finding tagged nit only at its cited line')
   }],
-  ['fix:1 applies the class rule only to a confirmed finding tagged important at 0.6 or above', async () => {
+  ['fix:1 applies the class rule only to a confirmed finding tagged important at or above its bar', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([W1]), 'recheck:1': resolvedOf(W1) })
-    return prompts['fix:1'].includes('when its tag is important and its finalScore is 0.6 or above, fix every instance of that class of defect in the slice')
+    return prompts['fix:1'].includes('when its tag is important and its finalScore is at or above its bar, fix every instance of that class of defect in the slice')
   }],
   ['fix:1 confines an important confirmed finding at 0.45 to its cited line', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([W1]), 'recheck:1': resolvedOf(W1) })
     const p = prompts['fix:1']
-    return same([`${key(W1)} [important, final score 0.45, cited line read]`, 'fix any confirmed finding below 0.6 only at its cited line'].filter((s) => !p.includes(s)), [])
+    return same([`${key(W1)} [important, final score 0.45, bar 0.6, cited line read]`, 'fix any confirmed finding below its bar only at its cited line'].filter((s) => !p.includes(s)), [])
   }],
   ['fix:1 lists the confirmed finding and the nit under their own headings with tag, final score and reproduced state', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([F1], { nits: [N1] }), 'recheck:1': resolvedOf(F1, N1) })
     const p = prompts['fix:1']
-    return same([`CONFIRMED FINDINGS:\n${key(F1)} [important, final score 0.7, reproduced]`, `NITS:\n${key(N1)} [nit, final score 0.4, not reproduced]`].filter((s) => !p.includes(s)), [])
+    return same([`CONFIRMED FINDINGS:\n${key(F1)} [important, final score 0.7, bar 0.6, reproduced]`, `NITS:\n${key(N1)} [nit, final score 0.4, bar 0.6, not reproduced]`].filter((s) => !p.includes(s)), [])
   }],
   ['fix:1 carries the class sentence and the cited-line nit sentence', async () => {
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([F1], { nits: [N1] }), 'recheck:1': resolvedOf(F1, N1) })
@@ -927,23 +1017,27 @@ const cases = [
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([F1], { nits: [N1] }), 'recheck:1': resolvedOf(F1, N1) })
     return prompts['recheck:1'].includes(`FINDINGS:\n${key(F1)}\nDETAIL: ${F1.detail}\nFAILURE SCENARIO: ${F1.failure_scenario}\n\n${key(N1)}\nDETAIL:`)
   }],
-  ['a confirmed finding and a nit left open count only the confirmed one in the step-back sentence', async () => {
+  ['a confirmed finding and a nit left open count only the confirmed one in the held step-back sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1], { nits: [N1] }) })
-    return same(result.blocked, [STEP_BACK(1)])
+    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 2)), blocked: result.blocked }, { held: [key(F1)], line: true, blocked: [] })
   }],
-  ['an open confirmed finding at exactly 0.6 blocks with the step-back sentence', async () => {
+  ['an open confirmed finding at exactly 0.6 is held, not a halt', async () => {
     const at = finding('src/a.js', 'At the bar', { finalScore: 0.6 })
     const { result } = await run({ 'workflow:review-mr': reviewOf([at]), 'recheck:1': resolvedOf() })
-    return same(result.blocked, [STEP_BACK(1)])
+    return same({ held: result.held.map(key), blocked: result.blocked }, { held: [key(at)], blocked: [] })
   }],
-  ['an open confirmed finding at 0.59 does not block', async () => {
+  ['an open confirmed finding at 0.59 does not block and is not held', async () => {
     const below = finding('src/a.js', 'Below the bar', { finalScore: 0.59 })
     const { result } = await run({ 'workflow:review-mr': reviewOf([below]), 'recheck:1': resolvedOf() })
-    return same(result.blocked, [])
+    return same({ blocked: result.blocked, held: result.held }, { blocked: [], held: [] })
   }],
-  ['the step-back count excludes open confirmed findings below 0.6', async () => {
+  ['the held step-back count excludes open confirmed findings below 0.6', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1, L1]), 'recheck:1': resolvedOf() })
-    return same({ blocked: result.blocked, open: result.review.open.length }, { blocked: [STEP_BACK(1)], open: 2 })
+    return same({ held: result.held.map(key), line: result.planChanges.includes(heldLine(F1, 1, 2)), open: result.review.open.length }, { held: [key(F1)], line: true, open: 2 })
+  }],
+  ['the held step-back sentence counts the open findings at or above their bar out of every open finding', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1, F2, W1], { nits: [N1] }) })
+    return same({ held: result.held.map(key), sentence: result.held[0].sentence }, { held: [key(F1), key(F2)], sentence: 'Fix rounds are exhausted at maxFixRounds 1 with 2 of 4 open findings confirmed at or above their bar, so step back and reconsider the approach rather than run another round.' })
   }],
   ['a not-reproduced unverified entry passes through with its reason and adds no blocked sentence', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [unreproduced('src/e.js', 'Race on the export lock')] }) })
@@ -963,21 +1057,17 @@ const cases = [
     const { prompts } = await run({ 'workflow:review-mr': reviewOf([], { dropped, unverified: [unreproduced('src/e.js', 'Race on the export lock')] }) })
     return same(['src/h.js: Spacing drifts', 'src/i.js: Export may leak', 'src/e.js: Race on the export lock'].filter((k) => prompts['cold:read'].includes(k)), [])
   }],
-  ['cold:read schema requires the scored fields and not citation', async () => {
+  ['cold:read schema requires the scored fields and not citation or verified', async () => {
     const { agents } = await run()
-    return same(agents['cold:read'].schema.properties.findings.items.required, ['file', 'title', 'issue', 'fix', 'tag', 'impact', 'likelihood', 'confidence', 'verified'])
+    return same(agents['cold:read'].schema.properties.findings.items.required, ['file', 'title', 'issue', 'fix', 'tag', 'impact', 'likelihood', 'confidence'])
   }],
-  ['a verified cold finding with a citation lands in coldResidual with score 0.68', async () => {
+  ['a cold finding lands in cold with score 0.68', async () => {
     const { result } = await run({ 'cold:read': coldOf(true) })
-    return same(result.coldResidual.map((f) => [f.title, f.score]), [['title 0', 0.68]])
+    return same(result.cold.map((f) => [f.title, f.score]), [['title 0', 0.68]])
   }],
-  ['a verified cold finding at score 0.39 lands in coldResidual', async () => {
+  ['a cold finding at score 0.39 lands in cold', async () => {
     const { result } = await run({ 'cold:read': { findings: [{ ...coldOf(true).findings[0], impact: 0.4, likelihood: 0.4, confidence: 0.35 }] } })
-    return same(result.coldResidual.map((f) => [f.title, f.score]), [['title 0', 0.39]])
-  }],
-  ['a verified cold finding without a citation lands in coldUnverified', async () => {
-    const { result } = await run({ 'cold:read': { findings: [{ ...coldOf(true).findings[0], citation: '' }] } })
-    return same({ residual: result.coldResidual, unverified: result.coldUnverified.map((f) => f.title) }, { residual: [], unverified: ['title 0'] })
+    return same(result.cold.map((f) => [f.title, f.score]), [['title 0', 0.39]])
   }],
   ['nits, preExisting and dropped pass through to result.review', async () => {
     const pre = finding('src/f.js', 'Old export leaks a handle', { finalTag: 'pre-existing' })
@@ -1479,9 +1569,9 @@ const cases = [
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([L1]), 'fix:1': stepOf(['src/a.js'], { skipped: [{ key: key(L1), step: 'STEP 1: Run the unit tests' }] }) }, { ...ARGS, maxFixRounds: 2 })
     return same({ recheck: 'recheck:1' in prompts, fix2: 'fix:2' in prompts, kept: result.review.keptForSteps.map(key), blocked: result.blocked }, { recheck: false, fix2: false, kept: [key(L1)], blocked: [] })
   }],
-  ['a skipped confirmed finding at or above the threshold stays open', async () => {
+  ['a skipped confirmed finding at or above the threshold stays open and is held', async () => {
     const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'fix:1': stepOf(['src/a.js'], { skipped: [{ key: key(F1), step: 'STEP 1: Run the unit tests' }] }) })
-    return same({ open: result.review.open.map(key), kept: result.review.keptForSteps, blocked: result.blocked }, { open: [key(F1)], kept: [], blocked: [STEP_BACK(1)] })
+    return same({ open: result.review.open.map(key), kept: result.review.keptForSteps, held: result.held.map(key), blocked: result.blocked }, { open: [key(F1)], kept: [], held: [key(F1)], blocked: [] })
   }],
   ['a skipped key that names no open finding changes nothing', async () => {
     const plain = await run({ 'workflow:review-mr': reviewOf([F1]) })
@@ -1623,7 +1713,7 @@ const cases = [
   }],
   ['several repos: every worker prompt carries the REPOS block, apart from the index, the edit checks and the captures', async () => {
     const { prompts } = await run(MULTI_FULL, MULTI_ARGS)
-    return same(labelsWhere(prompts, (p) => !p.includes(REPOS_HEAD)), ['diff:final', 'diff:post-doc', 'diff:red-team', 'edit:check', 'plan:index'])
+    return same(labelsWhere(prompts, (p) => !p.includes(REPOS_HEAD)), ['diff:final', 'diff:post-doc', 'diff:red-team', 'diff:verify:1', 'diff:verify:2', 'edit:check', 'plan:index'])
   }],
   ['a single-repo run carries no REPOS block', async () => {
     const { prompts } = await run(FULL_RUN)
@@ -1808,6 +1898,10 @@ const cases = [
     const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([F1]), 'diff:final': diffOf('bbbbbbbbbbbb') }, { ...ARGS, fixBudget: 1, maxFixRounds: 3 })
     return same({ second: 'fix:2' in prompts, fixRounds: result.fixRounds, line: result.planChanges.includes('Fix budget spent: 1 confirmed findings go to adjudication.') }, { second: false, fixRounds: 1, line: true })
   }],
+  ['fixBudget 1 with a finding still open after recheck:1 keeps the adjudication line and nothing is held', async () => {
+    const { result } = await run({ 'workflow:review-mr': reviewOf([F1]), 'diff:final': diffOf('bbbbbbbbbbbb') }, { ...ARGS, fixBudget: 1, maxFixRounds: 3 })
+    return same({ held: result.held, blocked: result.blocked, line: result.planChanges.includes('Fix budget spent: 1 confirmed findings go to adjudication.') }, { held: [], blocked: [], line: true })
+  }],
   ['no fixBudget keeps the validation round and the panel round', async () => {
     const { result, prompts } = await run(FULL_RUN)
     return same({ validation: 'fix:validation' in prompts, panel: 'fix:1' in prompts, fixRounds: result.fixRounds }, { validation: true, panel: true, fixRounds: 2 })
@@ -1856,6 +1950,398 @@ const cases = [
     const { result, prompts } = await run({ ...BLOCKED_BY_STEP_2, 'diff:blocked': null })
     return same({ capture: 'diff:blocked' in prompts, tree: result.blockedTree, blocked: result.blocked, incomplete: result.incomplete },
       { capture: true, tree: null, blocked: ['The implementer implement:2 reported blockers: The edit was denied.'], incomplete: [] })
+  }],
+  ['covers: the first pass runs every step that is not once', async () => {
+    const { prompts } = await run({}, { ...ARGS, plan: ONCE_PLAN })
+    return same(stepsIn(prompts['verify:validation']), [1, 2])
+  }],
+  ['covers: the first pass asks the verifier for coversSeen and coversMissing', async () => {
+    const { prompts, agents } = await run({}, COVER_ARGS)
+    return same({ prompt: prompts['verify:validation'].includes('return coversSeen as the text after Covers:'), schema: agents['verify:validation'].schema.properties.results.items.required.slice(-2) }, { prompt: true, schema: ['coversSeen', 'coversMissing'] })
+  }],
+  ['covers: a middle pass reruns a step with no Covers line', async () => {
+    const { prompts } = await run(SCOPED, COVER_ARGS)
+    return stepsIn(prompts['verify:revalidation']).includes(3)
+  }],
+  ['covers: a middle pass reruns a step that failed although no changed path reaches it', async () => {
+    const { prompts } = await run(SCOPED, COVER_ARGS)
+    return stepsIn(prompts['verify:revalidation']).includes(2)
+  }],
+  ['covers: a middle pass reruns a step whose entry a changed path reaches', async () => {
+    const { prompts } = await run({ ...SCOPED, 'diff:verify:2': TREE_A }, COVER_ARGS)
+    return same(stepsIn(prompts['verify:revalidation']), [1, 2, 3])
+  }],
+  ['covers: a middle pass skips a passed step no changed path reaches', async () => {
+    const { prompts } = await run(SCOPED, COVER_ARGS)
+    return same(stepsIn(prompts['verify:revalidation']), [2, 3])
+  }],
+  ['carriedFrom: a middle pass carries an unreached step forward naming its pass', async () => {
+    const { result } = await run({ ...SCOPED, ...AFTER_REVALIDATION }, COVER_ARGS)
+    return same(result.validation.results[0], { ...coverRes(1), carriedFrom: 'verify:validation' })
+  }],
+  ['carriedFrom: a carriedFrom result never counts toward allPass', async () => {
+    const { result } = await run({ ...SCOPED, ...AFTER_REVALIDATION }, COVER_ARGS)
+    return same({ statuses: result.validation.results.map((r) => r.status), allPass: result.validation.allPass }, { statuses: ['pass', 'pass', 'pass'], allPass: false })
+  }],
+  ['carriedFrom: the last pass reruns every step without a real result on the final tree', async () => {
+    const { prompts } = await run({ ...SCOPED, 'diff:post-doc': hashedOf('eeeeeeeeeeee', []) }, COVER_ARGS)
+    return same(stepsIn(prompts['verify:final']), [1, 2, 3])
+  }],
+  ['carriedFrom: a validation fix with no panel round and no doc change still reruns the carried step in verify:final', async () => {
+    const { prompts, result } = await run({ ...SCOPED, 'diff:post-doc': TREE_B }, COVER_ARGS)
+    return same({ ran: stepsIn(prompts['verify:final']), rounds: result.review.rounds.length, allPass: result.validation.allPass }, { ran: [1], rounds: 0, allPass: true })
+  }],
+  ['carriedFrom: a run with no validation fix, no panel round and no doc change runs no verify:final', async () => {
+    const { prompts } = await run({}, COVER_ARGS)
+    return !('verify:final' in prompts)
+  }],
+  ['covers: a missing post-doc capture blocks the run and runs no verify:final', async () => {
+    const { prompts, result } = await run({ 'diff:post-doc': null }, { ...ARGS, plan: ONCE_PLAN })
+    return !('verify:final' in prompts) && result.blocked.length > 0
+  }],
+  ['covers: an empty post-doc capture runs no verify:final', async () => {
+    const { prompts } = await run({ 'diff:post-doc': { ...diffOf('333333333333'), empty: true } }, { ...ARGS, plan: ONCE_PLAN })
+    return !('verify:final' in prompts)
+  }],
+  ['covers: a capture without pathHashes reruns every step', async () => {
+    const { prompts } = await run({ ...SCOPED, 'diff:verify:2': diffOf('222222222222') }, COVER_ARGS)
+    return same(stepsIn(prompts['verify:revalidation']), [1, 2, 3])
+  }],
+  ['covers: a covers line the first-pass verifier read differently makes the step undeclared', async () => {
+    const { result } = await run({ ...SCOPED, 'verify:validation': firstOf(['pass', 'fail', 'pass'], ['src/b.js', 'docs/', '']) }, COVER_ARGS)
+    return result.planChanges.includes(undeclaredLine(1, 'the verifier read Covers: src/b.js'))
+  }],
+  ['covers: an undeclared step reruns in a middle pass no changed path reaches', async () => {
+    const { prompts } = await run({ ...SCOPED, 'verify:validation': firstOf(['pass', 'fail', 'pass'], ['src/b.js', 'docs/', '']) }, COVER_ARGS)
+    return same(stepsIn(prompts['verify:revalidation']), [1, 2, 3])
+  }],
+  ['covers: a missing covers entry makes the step undeclared', async () => {
+    const { result } = await run({ ...SCOPED, 'verify:validation': firstOf(['pass', 'fail', 'pass'], SEEN, [['src/a.js'], [], []]) }, COVER_ARGS)
+    return result.planChanges.includes(undeclaredLine(1, 'missing entry src/a.js'))
+  }],
+  ['covers: a Covers line with a glob makes the step undeclared at launch', async () => {
+    const { result } = await run({}, { ...ARGS, plan: plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/*.js', COVER_STEPS[1]]) })
+    return result.planChanges.includes(undeclaredLine(1, "glob character in 'src/*.js'"))
+  }],
+  ['covers: verify:final carries an undeclared step whose last real result is on the final tree', async () => {
+    const text = plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: src/*.js', COVER_STEPS[1], '   Covers: docs/', COVER_STEPS[2], '   Covers: src/c.js'])
+    const first = firstOf(['pass', 'fail', 'pass'], ['src/*.js', 'docs/', 'src/c.js'])
+    const { result, prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': first, 'diff:verify:2': TREE_B, 'verify:revalidation': ALL_PASS, 'diff:post-doc': TREE_B, 'verify:final': ALL_PASS }, { ...ARGS, plan: text })
+    return same({ line: result.planChanges.includes(undeclaredLine(1, "glob character in 'src/*.js'")), revalidation: stepsIn(prompts['verify:revalidation']), final: stepsIn(prompts['verify:final']) }, { line: true, revalidation: [1, 2], final: [3] })
+  }],
+  ['several repos: a covers entry under no root makes the step undeclared', async () => {
+    const { result } = await run(MULTI_RUN, { ...MULTI_ARGS, plan: plan(THREE_STEPS, [COVER_STEPS[0], '   Covers: other/src/', COVER_STEPS[1]]) })
+    return result.planChanges.includes(undeclaredLine(1, 'other/src/ sits under no repo root'))
+  }],
+  ['several repos: a root-prefixed covers entry is reached by a root-prefixed changed path', async () => {
+    const seen = [PWA_DIR, BACKEND_DOCS]
+    const over = { ...MULTI_RUN, 'diff:verify:1': multiHashedOf('111111111111', 'a00000000001'), 'verify:validation': { results: [coverRes(1, 'pass', { coversSeen: seen[0], coversMissing: [] }), coverRes(2, 'fail', { coversSeen: seen[1], coversMissing: [] })] }, 'diff:verify:2': multiHashedOf('222222222222', 'a00000000002') }
+    const { prompts, result } = await run(over, { ...MULTI_ARGS, plan: MULTI_COVER_PLAN })
+    return same({ ran: stepsIn(prompts['verify:revalidation']), undeclared: result.planChanges.filter((l) => l.startsWith('Validation Step ')) }, { ran: [1, 2], undeclared: [] })
+  }],
+  ['the passes report lists ran and carried steps per pass', async () => {
+    const { result } = await run({ ...SCOPED, 'diff:post-doc': TREE_B }, COVER_ARGS)
+    return same(result.validation.passes, [
+      { label: 'verify:validation', tree: '111111111111', ran: [1, 2, 3], carried: [] },
+      { label: 'verify:revalidation', tree: '222222222222', ran: [2, 3], carried: [{ step: 1, from: 'verify:validation' }] },
+      { label: 'verify:final', tree: '222222222222', ran: [1], carried: [{ step: 2, from: 'verify:revalidation' }, { step: 3, from: 'verify:revalidation' }] },
+    ])
+  }],
+  ['verify:once: a once step runs only in verify:once', async () => {
+    const { prompts } = await run({ 'doc:pass': docPassOf({ changedPaths: ['docs/widgets.md'] }), 'diff:post-doc': diffOf('eeeeeeeeeeee') }, { ...ARGS, plan: ONCE_PLAN })
+    return same(onceResults(prompts), [[1, 2], [1, 2], [3]])
+  }],
+  ['verify:once: a once step reads not-run until verify:once runs', async () => {
+    const { result } = await run({ 'diff:post-doc': null }, { ...ARGS, plan: ONCE_PLAN })
+    return same(result.validation.results[2], { step: ONCE_STEP, status: 'not-run', evidence: 'a once step runs only in verify:once', screenshots: [] })
+  }],
+  ['verify:once: a passing once step makes allPass true and joins the passes report', async () => {
+    const { result } = await run({}, { ...ARGS, plan: ONCE_PLAN })
+    return same({ allPass: result.validation.allPass, last: result.validation.passes[result.validation.passes.length - 1] }, { allPass: true, last: { label: 'verify:once', tree: 'cccccccccccc', ran: [3], carried: [{ step: 1, from: 'verify:validation' }, { step: 2, from: 'verify:validation' }] } })
+  }],
+  ['verify:once: a failed once step is held not blocked', async () => {
+    const fail = { results: [...PASS.results, { step: ONCE_STEP, status: 'fail', evidence: 'paid export: fail' }] }
+    const { result } = await run({ 'verify:once': fail }, { ...ARGS, plan: ONCE_PLAN })
+    return same({ blocked: result.blocked, status: result.validation.results[2].status, held: result.planChanges.includes(ONCE_HELD), remember: result.remember.ran }, { blocked: [], status: 'fail', held: true, remember: true })
+  }],
+  ['onceRan keeps a once step from running again', async () => {
+    const { result, prompts } = await run({}, { ...ARGS, plan: ONCE_PLAN, onceRan: [ONCE_STEP] })
+    return same({ once: 'verify:once' in prompts, evidence: result.validation.results[2].evidence, allPass: result.validation.allPass }, { once: false, evidence: 'ran in an earlier run of this plan', allPass: true })
+  }],
+  ['onceRan: an empty list runs every once step in verify:once', async () => {
+    const { prompts } = await run({}, { ...ARGS, plan: ONCE_PLAN, onceRan: [] })
+    return same(stepsIn(prompts['verify:once']), [3])
+  }],
+  ['onceRan naming no once step throws', async () => throwsOn({ ...ARGS, plan: ONCE_PLAN, onceRan: [VALIDATION_LINES[0]] }, 'names no once step')],
+  ['onceRan: a repeated entry throws', async () => throwsOn({ ...ARGS, plan: ONCE_PLAN, onceRan: [ONCE_STEP, ONCE_STEP] }, 'names once step 3 twice')],
+  ['onceRan: an entry that holds a whole malformed Once step ran: line throws, because it names no once step', async () => throwsOn({ ...ARGS, plan: ONCE_PLAN, onceRan: [`Once step ran: ${ONCE_STEP}`] }, 'names no once step')],
+  ['onceRan as a string throws', async () => throwsOn({ ...ARGS, plan: ONCE_PLAN, onceRan: ONCE_STEP }, 'onceRan must be an array of strings')],
+  ['a relayed once flag the heading lacks fails the index check', async () => {
+    const ix = indexOf(PLAN)
+    const { result } = await run({ 'plan:index': { ...ix, validationSteps: ix.validationSteps.map((s, i) => (i ? s : { ...s, once: true })) } })
+    return same(result.blocked, [`${INCONSISTENT} a Validation Step once flag does not match its heading.`])
+  }],
+  ['lowerBarPaths: the lower-bar list from REVIEW.md reaches review-mr as lowerBarPaths', async () => {
+    const { calls } = await run({}, { ...ARGS, reviewRules: LB_RULES('src/grant.sh', '`scripts/`') })
+    return same(calls[0].args.lowerBarPaths, ['src/grant.sh', 'scripts/'])
+  }],
+  ['lowerBarPaths: no Lower-bar paths section passes no lowerBarPaths', async () => {
+    const { calls } = await run({ 'cold:read': coldOf(true) }, { ...ARGS, reviewRules: rulesOf('lib/') })
+    return same(calls.map((c) => 'lowerBarPaths' in c.args), [false, false])
+  }],
+  ["lowerBarPaths: a slice that deletes the section from its own REVIEW.md is still reviewed with the base branch's list", async () => {
+    const { calls } = await run({ 'implement:1': stepOf(['REVIEW.md']), 'diff:red-team': diffOf('aaaaaaaaaaaa', false, ['REVIEW.md', 'src/a.js']), 'cold:read': coldOf(true) }, { ...ARGS, reviewRules: LB_RULES('src/grant.sh') })
+    return same(calls.map((c) => c.args.lowerBarPaths), [['src/grant.sh'], ['src/grant.sh']])
+  }],
+  ["lowerBarPaths: a slice that edits (not deletes) the Lower-bar paths section in its own REVIEW.md is still reviewed with the base branch's list", async () => {
+    const { calls } = await run({ 'implement:1': stepOf(['REVIEW.md'], { result: 'Added src/a.js to Lower-bar paths.' }), 'diff:red-team': diffOf('aaaaaaaaaaaa', false, ['REVIEW.md']) }, { ...ARGS, reviewRules: LB_RULES('src/grant.sh') })
+    return same({ list: calls[0].args.lowerBarPaths, rules: calls[0].args.contextBlock.includes(`REVIEW RULES (REVIEW.md on the default branch):\n${LB_RULES('src/grant.sh')}`) }, { list: ['src/grant.sh'], rules: true })
+  }],
+  ['lowerBarPaths: several repos: a scoped lower-bar entry applies under its root only', async () => {
+    const { calls } = await run(MULTI_RUN, { ...MULTI_ARGS, reviewRules: `REVIEW.md of shop-backend:\n${LB_RULES('app/grant.php')}` })
+    return same(calls[0].args.lowerBarPaths, ['shop-backend/.claude/worktrees/widget-export/app/grant.php'])
+  }],
+  ['lowerBarPaths: several repos: an unscoped lower-bar entry applies under every root', async () => {
+    const { calls } = await run(MULTI_RUN, { ...MULTI_ARGS, reviewRules: LB_RULES('bin/') })
+    return same(calls[0].args.lowerBarPaths, [`${MODULE.slice('/projects/'.length)}/bin/`, 'shop-backend/.claude/worktrees/widget-export/bin/', 'shop-pwa/.claude/worktrees/widget-export/bin/'])
+  }],
+  ["lowerBarPaths: a hold uses the finding's own bar", async () => {
+    const low = finding('src/grant.sh', 'Empty token grants', { finalScore: 0.4, bar: 0.3 })
+    const { result, prompts } = await run({ 'workflow:review-mr': reviewOf([low]) }, { ...ARGS, reviewRules: LB_RULES('src/grant.sh') })
+    return same({ held: result.held.map((f) => [key(f), f.bar]), entry: prompts['fix:1'].includes(`${key(low)} [important, final score 0.4, bar 0.3, reproduced]`) }, { held: [[key(low), 0.3]], entry: true })
+  }],
+  ['untested: verify:untested tests every cold read finding once', async () => {
+    const { calls } = await run({ 'cold:read': coldOf(true, false) })
+    return same({ children: calls.length, sent: sentKeys(calls), only: calls[1].args.verifyOnly.length }, { children: 2, sent: ['src/a.js: title 0', 'src/a.js: title 1'], only: 2 })
+  }],
+  ['untested: verify:untested tests a no-verdict panel entry and not an uncorroborated unreproduced one', async () => {
+    const nv = { ...unreproduced('src/e.js', 'Lock never released'), reason: 'no verdict' }
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [nv, unreproduced('src/f.js', 'Race on the export lock')] }) })
+    return same(sentKeys(calls), [key(nv)])
+  }],
+  ['untested: a verifier-died panel entry is tested too', async () => {
+    const vd = { ...unreproduced('src/e.js', 'Lock never released'), reason: 'verifier died' }
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [vd] }) })
+    return same(sentKeys(calls), [key(vd)])
+  }],
+  ['corroborat: corroboration within three lines across two reviewers sends a below-bar finding to verify:untested', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 12, 'silent-failure-hunter')
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }) }, { ...ARGS, nits: 'skip' })
+    return same(sentKeys(calls), [key(a1), key(a2)])
+  }],
+  ['corroborat: two citations exactly three lines apart join', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 13, 'pr-test-analyzer')
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }) }, { ...ARGS, nits: 'skip' })
+    return same(sentKeys(calls), [key(a1), key(a2)])
+  }],
+  ['corroborat: lines four apart do not corroborate', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 14, 'pr-test-analyzer')
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }) }, { ...ARGS, nits: 'skip' })
+    return calls.length === 1
+  }],
+  ['corroborat: the same reviewer twice does not corroborate', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 11, 'code-reviewer')
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }) }, { ...ARGS, nits: 'skip' })
+    return calls.length === 1
+  }],
+  ['corroborat: a cold finding near a panel finding corroborates it', async () => {
+    const a1 = citedAt(nit('src/a.js', 'Count skips the last row'), 6, 'code-reviewer')
+    const child = childOf({ [a1.title]: ['confirmed', REAL] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1] }), 'cold:read': coldOf(true), 'workflow:untested': child }, { ...ARGS, nits: 'skip' })
+    return same(result.tested.confirmed.map((f) => [key(f), f.corroboratedBy]), [[key(a1), ['cold read']]])
+  }],
+  ['corroborat: a fixed corroborated finding is not sent', async () => {
+    const c1 = citedAt(L1, 10, 'code-reviewer')
+    const a2 = citedAt(N1, 11, 'pr-test-analyzer')
+    const near = { ...a2, file: 'src/a.js' }
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([c1], { nits: [near] }), 'recheck:1': resolvedOf(c1, near) })
+    return same(sentKeys(calls), [])
+  }],
+  ['corroborat: two defects close together keep their own verdicts', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 11, 'silent-failure-hunter')
+    const child = childOf({ [a1.title]: ['confirmed', REAL], [a2.title]: ['refuted', { reason: 'The loop bound is inclusive.' }] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }), 'workflow:untested': child }, { ...ARGS, nits: 'skip' })
+    const t = result.tested
+    return same({ confirmed: t.confirmed.map((f) => [key(f), f.corroboratedBy]), refuted: t.refuted.map((f) => [key(f), f.corroboratedBy]) }, { confirmed: [[key(a1), ['silent-failure-hunter']]], refuted: [[key(a2), ['code-reviewer']]] })
+  }],
+  ['untested: more than 16 candidates go important first and the rest are untested', async () => {
+    const many = Array.from({ length: 16 }, (_, i) => coldAt(`important ${i}`, { impact: 0.4 + i * 0.03 })).concat([coldAt('nit high', { tag: 'nit', impact: 1 }), coldAt('nit low', { tag: 'nit', impact: 0.9 })])
+    const { result, calls } = await run({ 'cold:read': { findings: many } })
+    const sent = calls[1].args.verifyOnly
+    return same({ n: sent.length, tags: [...new Set(sent.map((f) => f.tag))], falling: sent.every((f, i) => !i || sent[i - 1].score >= f.score), rest: result.tested.untested.map((f) => [f.title, f.reason]) }, { n: 16, tags: ['important'], falling: true, rest: [['nit high', 'over the untested cap'], ['nit low', 'over the untested cap']] })
+  }],
+  ['corroborated cold finding below bar on a lower-bar path ends reproduced at the lower bar with both reviewers named', async () => {
+    const file = 'plugins/toolkit/scripts/worker-records.py'
+    const coldF = coldAt('Recovery reads a stale record', { file, citation: `${file}:40`, impact: 0.62, likelihood: 0.5, confidence: 0.5 })
+    const panelF = citedAt({ ...nit(file, 'Stale record after a wake'), bar: 0.3, finalScore: 0.2 }, 42, 'silent-failure-hunter')
+    const child = childOf({ [coldF.title]: ['confirmed', { ...REAL, finalScore: 0.56, bar: 0.3 }] })
+    const { result, calls } = await run({ 'workflow:review-mr': reviewOf([], { nits: [panelF] }), 'cold:read': { findings: [coldF] }, 'workflow:untested': child }, { ...ARGS, nits: 'skip', reviewRules: LB_RULES(file) })
+    const hit = result.tested.confirmed.find((f) => f.title === coldF.title)
+    return same({ score: calls[1].args.verifyOnly.find((f) => f.title === coldF.title).score, lower: calls[1].args.lowerBarPaths, bar: hit && hit.bar, by: hit && hit.corroboratedBy }, { score: 0.56, lower: [file], bar: 0.3, by: ['silent-failure-hunter'] })
+  }],
+  ['untested: a journal replay of the untested child consumes its recorded results', async () => {
+    const recordedRunner = { ...UP_TO_PANEL, 'diff:final': [DEFAULTS['diff:final']], 'cold:read': [coldOf(true)] }
+    const child = { ...CHILD_RECORDED, 'untested:verify': [{ verdicts: [] }] }
+    const { result, calls } = await run({ 'workflow:review-mr': reviewOf([], { replayed: 1 }), 'workflow:untested': reviewOf([], { panel: [], dimensions: [], replayed: 1 }) }, ARGS, replayFlow(recordedOf(recordedRunner, child)))
+    return same({ replay: calls[1].args.replay, blocked: result.blocked }, { replay: child, blocked: [] })
+  }],
+  ['untested: an untested child that replays fewer results than were recorded blocks the run', async () => {
+    const recordedRunner = { ...UP_TO_PANEL, 'diff:final': [DEFAULTS['diff:final']], 'cold:read': [coldOf(true)] }
+    const child = { ...CHILD_RECORDED, 'untested:verify': [{ verdicts: [] }] }
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { replayed: 1 }), 'workflow:untested': reviewOf([], { replayed: 0 }) }, ARGS, replayFlow(recordedOf(recordedRunner, child)))
+    return result.blocked.includes(UNUSED_LINE(1))
+  }],
+  ['untested: a blocked run skips verify:untested and reports cold findings untested', async () => {
+    const { result, calls } = await run({ 'diff:final': diffOf('bbbbbbbbbbbb'), 'cold:read': coldOf(true) })
+    return same({ children: calls.length, untested: result.tested.untested.map((f) => [f.title, f.reason]), blocked: result.blocked.length }, { children: 1, untested: [['title 0', 'run blocked']], blocked: 1 })
+  }],
+  ['untested: the result holds no coldResidual or coldUnverified key', async () => {
+    const { result } = await run({ 'cold:read': coldOf(true, false) })
+    return same(['coldResidual', 'coldUnverified', 'cold', 'tested'].map((k) => k in result), [false, false, true, true])
+  }],
+  ['untested: a cold finding reaches the verifyOnly child with detail its issue, failure_scenario none given and its fix', async () => {
+    const { calls } = await run({ 'cold:read': coldOf(true) })
+    return same(calls[1].args.verifyOnly, [{ file: 'src/a.js', line: 4, title: 'title 0', tag: 'important', score: 0.68, citation: 'src/a.js:4', detail: 'issue 0', failure_scenario: 'none given', dimension: 'cold read', fix: 'Rename it.' }])
+  }],
+  ['untested: the verifyOnly child reads the final diff and the same review context', async () => {
+    const { calls } = await run({ 'cold:read': coldOf(true) })
+    return same({ diff: calls[1].args.diffPath, context: calls[1].args.contextBlock === calls[0].args.contextBlock, panel: 'registryReviewers' in calls[1].args }, { diff: '/scratch/slice-aaaaaaaaaaaa.diff', context: true, panel: false })
+  }],
+  ['untested: a cold finding the child retags pre-existing lands in tested.preExisting', async () => {
+    const child = childOf({ 'title 0': ['preExisting', { ...REAL, finalTag: 'pre-existing' }] })
+    const { result } = await run({ 'cold:read': coldOf(true), 'workflow:untested': child })
+    return same({ pre: result.tested.preExisting.map(key), confirmed: result.tested.confirmed }, { pre: ['src/a.js: title 0'], confirmed: [] })
+  }],
+  ['untested: an uncited cold finding the child drops lands in tested.untested with reason no citation', async () => {
+    const child = (w) => ({ ...reviewOf([]), dropped: w.verifyOnly.filter((f) => !f.citation).map((f) => ({ ...f, reason: 'no citation' })) })
+    const { result, calls } = await run({ 'cold:read': { findings: [{ ...coldOf(true).findings[0], citation: '' }] }, 'workflow:untested': child })
+    return same({ line: 'line' in calls[1].args.verifyOnly[0], untested: result.tested.untested.map((f) => [key(f), f.reason]) }, { line: false, untested: [['src/a.js: title 0', 'no citation']] })
+  }],
+  ['untested: the child unreproduced and no-verdict entries land in tested.unreproduced and tested.untested', async () => {
+    const child = childOf({ 'title 0': ['nits'], 'title 1': ['unverified', { reason: 'not reproduced' }], 'title 2': ['unverified', { reason: 'no verdict' }] })
+    const { result } = await run({ 'cold:read': { findings: [coldAt('title 0'), coldAt('title 1'), coldAt('title 2')] }, 'workflow:untested': child })
+    return same({ unreproduced: result.tested.unreproduced.map((f) => f.title), untested: result.tested.untested.map((f) => [f.title, f.reason]) }, { unreproduced: ['title 0', 'title 1'], untested: [['title 2', 'no verdict']] })
+  }],
+  ['untested: a verify:untested child that throws puts every pool finding under tested.untested with reason verifier died and does not halt', async () => {
+    const { result, prompts } = await run({ 'cold:read': coldOf(true, false), 'workflow:untested': new Error('boom') })
+    return same({ untested: result.tested.untested.map((f) => [f.title, f.reason]), line: result.planChanges.includes('The verify:untested child workflow failed: boom.'), blocked: result.blocked, doc: 'doc:pass' in prompts, remember: result.remember.ran }, { untested: [['title 0', 'verifier died'], ['title 1', 'verifier died']], line: true, blocked: [], doc: true, remember: true })
+  }],
+  ['untested: a verify:untested child that returns nothing records its line and does not halt', async () => {
+    const { result } = await run({ 'cold:read': coldOf(true), 'workflow:untested': null })
+    return same({ untested: result.tested.untested.map((f) => f.reason), line: result.planChanges.includes('The verify:untested child workflow failed: it returned nothing.'), blocked: result.blocked }, { untested: ['verifier died'], line: true, blocked: [] })
+  }],
+  ['untested: an untested entry keeps its bar', async () => {
+    const { result } = await run({ 'cold:read': { findings: [coldAt('Doc drift', { file: 'docs/x.md', citation: 'docs/x.md:3' }), coldAt('Grant path', { file: 'src/grant.sh', citation: 'src/grant.sh:2' })] }, 'workflow:untested': new Error('boom') }, { ...ARGS, reviewRules: LB_RULES('src/grant.sh') })
+    return same(result.tested.untested.map((f) => [f.title, f.bar]), [['Doc drift', 0], ['Grant path', 0.3]])
+  }],
+  ['verify:once: an [e2e] [shots] [once] step keeps its screenshots, because its result maps to step 3', async () => {
+    const step3 = '3. [e2e] [shots] [once] Export one paid widget.'
+    const once = { results: [...PASS.results, { step: step3, status: 'pass', evidence: 'paid export: pass', screenshots: ['shots/once.png'] }] }
+    const { result } = await run({ 'verify:once': once }, { ...ARGS, plan: plan(THREE_STEPS, [...VALIDATION_LINES, step3]) })
+    return same(result.validation.results[2].screenshots, ['shots/once.png'])
+  }],
+  ['a seat run turns a pre-existing e2e step that verify:revalidation runs alone into fail', async () => {
+    const steps = ['1. Run the unit tests.', '2. [e2e] Load the widget page.']
+    const text = plan(THREE_STEPS, [steps[0], '   Covers: src/a.js', steps[1], '   Covers: src/b.js'])
+    const first = { results: [{ step: steps[0], status: 'pass', evidence: 'pass', screenshots: [], coversSeen: 'src/a.js', coversMissing: [] }, { step: steps[1], status: 'fail', evidence: 'fail', screenshots: [], coversSeen: 'src/b.js', coversMissing: [] }] }
+    const again = { results: [{ step: steps[0], status: 'pass', evidence: 'pass', screenshots: [] }, { step: steps[1], status: 'pre-existing', evidence: 'old failure', screenshots: [] }] }
+    const { result, prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': first, 'diff:verify:2': TREE_B, 'verify:revalidation': again }, { ...SEAT_ARGS, plan: text })
+    return same({ ran: stepsIn(prompts['verify:revalidation:e2e:2']), blocked: result.blocked.includes('Validation step failed after one fix: 2. [e2e] Load the widget page.') }, { ran: [2], blocked: true })
+  }],
+  ['untested: a child whose own verifier died returns unverified entries that land in tested.untested as verifier died', async () => {
+    const child = childOf({ 'title 0': ['unverified', { reason: 'verifier died' }] })
+    const { result } = await run({ 'cold:read': coldOf(true), 'workflow:untested': child })
+    return same(result.tested.untested.map((f) => [f.title, f.reason]), [['title 0', 'verifier died']])
+  }],
+  ['untested: a cold finding and a no-verdict panel entry under one key are sent once', async () => {
+    const nv = { ...unreproduced('src/a.js', 'title 0'), reason: 'no verdict' }
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [nv] }), 'cold:read': coldOf(true) })
+    return same(sentKeys(calls), ['src/a.js: title 0'])
+  }],
+  ['untested: a below-bar confirmed finding still open after its round is not sent again', async () => {
+    const { calls } = await run({ 'workflow:review-mr': reviewOf([W1]), 'cold:read': coldOf(true) })
+    return same(sentKeys(calls), ['src/a.js: title 0'])
+  }],
+  ['untested: a cold finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const coldF = coldAt('Undo drops the last row', { impact: 0.9, likelihood: 0.7, confidence: 0.7 })
+    const child = childOf({ [coldF.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.72 }] })
+    const { result } = await run({ 'cold:read': { findings: [coldF] }, 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(coldF), 'important', 0.8, 0.72)], held: [] })
+  }],
+  ['untested: a corroborated panel finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const a1 = citedAt(nit('src/d.js', 'Count skips the last row'), 10, 'code-reviewer')
+    const a2 = citedAt(nit('src/d.js', 'Off by one in the loop'), 12, 'silent-failure-hunter')
+    const child = childOf({ [a1.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.7 }] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { nits: [a1, a2] }), 'workflow:untested': child }, { ...ARGS, nits: 'skip' })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(a1), 'important', 0.68, 0.7)], held: [] })
+  }],
+  ['untested: a no-verdict panel finding the child confirms gets a Finding confirmed line and no held entry', async () => {
+    const nv = { ...unreproduced('src/e.js', 'Lock never released'), reason: 'no verdict' }
+    const child = childOf({ [nv.title]: ['confirmed', { ...REAL, finalTag: 'important', finalScore: 0.66, reason: undefined }] })
+    const { result } = await run({ 'workflow:review-mr': reviewOf([], { unverified: [nv] }), 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), held: result.held }, { lines: [confirmedLine(key(nv), 'important', 0.68, 0.66)], held: [] })
+  }],
+  ['untested: a refuted or unreproduced finding gets no Finding confirmed line', async () => {
+    const child = childOf({ 'title 0': ['refuted', { reason: 'The guard exists.' }], 'title 1': ['unverified', { reason: 'not reproduced' }] })
+    const { result } = await run({ 'cold:read': { findings: [coldAt('title 0'), coldAt('title 1')] }, 'workflow:untested': child })
+    return same({ lines: result.planChanges.filter((l) => l.startsWith('Finding confirmed:')), refuted: result.tested.refuted.length, unreproduced: result.tested.unreproduced.length }, { lines: [], refuted: 1, unreproduced: 1 })
+  }],
+  ['verify:once: a once step that never ran keeps allPass false', async () => {
+    const { result } = await run({ 'verify:once': null }, { ...ARGS, plan: ONCE_PLAN })
+    return same({ status: result.validation.results[2].status, allPass: result.validation.allPass }, { status: 'not-run', allPass: false })
+  }],
+  ['verify:once: a stop on its plan read blocks the run', async () => {
+    const why = changedLine(ONCE_PLAN)
+    const stop = { results: [...VALIDATION_LINES, ONCE_STEP].map((step) => ({ step, status: 'fail', evidence: why })) }
+    const { result } = await run({ 'verify:once': stop }, { ...ARGS, plan: ONCE_PLAN })
+    return same({ blocked: result.blocked, held: result.planChanges.includes(ONCE_HELD) }, { blocked: [`The verifier verify:once ran no Validation Step: ${why}`], held: false })
+  }],
+  ['onceRan: an entry with the verifier STEP n: prefix names its once step', async () => {
+    const { prompts } = await run({}, { ...ARGS, plan: ONCE_PLAN, onceRan: [`STEP 3: ${ONCE_STEP}`] })
+    return !('verify:once' in prompts)
+  }],
+  ['onceRan: the full first line of a once step past 120 characters names it', async () => {
+    const long = `3. [once] Run the paid sandbox export of every widget type and confirm each ledger row, total and currency matches the fixture rows.`
+    const { prompts, error } = await run({}, { ...ARGS, plan: plan(THREE_STEPS, [...VALIDATION_LINES, long]), onceRan: [long] })
+    return long.length > 120 && !error && !('verify:once' in prompts)
+  }],
+  ['covers: an untracked file a Validation Step wrote, such as a test cache, makes verify:final rerun every step that is not once', async () => {
+    const red = { ...hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['.phpunit.result.cache', 'c00000000001']]), untracked: ['.phpunit.result.cache'] }
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same('verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, [1, 2, 3])
+  }],
+  ['covers: a new untracked file no worker reported that enters the tree after the last worker capture makes verify:final rerun the earlier steps', async () => {
+    const red = { ...hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['src/new.js', 'e00000000001']]), untracked: ['src/new.js'] }
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same('verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, [1, 2, 3])
+  }],
+  ['covers: a tracked file a Validation Step changed that no worker reported still starts verify:final', async () => {
+    const red = hashedOf('444444444444', [['src/a.js', 'a00000000001'], ['src/b.js', 'b00000000001'], ['tests/fixtures/rows.json', 'f00000000001']])
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same('verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, [1, 2, 3])
+  }],
+  ['covers: a path a worker changed after the passes still starts verify:final', async () => {
+    const red = hashedOf('444444444444', [['src/a.js', 'a00000000002'], ['src/b.js', 'b00000000001']])
+    const { prompts } = await run({ 'diff:verify:1': TREE_1, 'verify:validation': firstOf(['pass', 'pass', 'pass']), 'diff:red-team': red, 'diff:final': red, 'diff:post-doc': red }, COVER_ARGS)
+    return same(stepsIn(prompts['verify:final']), [1, 2, 3])
+  }],
+  ['covers: a validation fix that adds a file it does not report still reruns a carried step in verify:final', async () => {
+    const { prompts, result } = await run(UNREPORTED_FIX, COVER_ARGS)
+    return same({ ran: 'verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, allPass: result.validation.allPass }, { ran: [1], allPass: true })
+  }],
+  ['covers: with a once step, a validation fix that adds a file it does not report still reruns a carried step in verify:final', async () => {
+    const once = { results: [...ALL_PASS.results, { step: COVER_ONCE, status: 'pass', evidence: 'paid export: pass', screenshots: [] }] }
+    const { prompts, result } = await run({ ...UNREPORTED_FIX, 'verify:once': once }, { ...ARGS, plan: COVER_ONCE_PLAN })
+    return same({ ran: 'verify:final' in prompts ? stepsIn(prompts['verify:final']) : null, step1: result.validation.results[0], allPass: result.validation.allPass }, { ran: [1], step1: coverRes(1), allPass: true })
+  }],
+  ['a dead diff:verify:1 capture records its plan change', async () => {
+    const { result } = await run({ 'diff:verify:1': null })
+    return result.planChanges.includes('The verifier diff:verify:1 returned nothing, so later passes rerun every step.')
   }],
 ]
 

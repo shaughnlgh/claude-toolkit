@@ -351,7 +351,14 @@ const FINDING_NAME = 'src/a.js: Null widget'
 const CARRY = { ...ARGS, carriedFindings: [FINDING] }
 const CARRY_VERIFY = { dir: '/repo', command: 'bash tests/run.sh', failing: ['old check'], testDirs: ['tests/'] }
 const CARRY_V = { ...CARRY, carriedVerify: CARRY_VERIFY }
-const VERIFY_CMD = "cd '/repo' && bash tests/run.sh"
+const DIRECTION = 'Move the wake guard into src/b.js and call it from src/a.js before the spawn.'
+const DIRECTED = { ...ARGS, carriedFindings: [{ ...FINDING, direction: DIRECTION }] }
+const VERIFY_BASE = `/scratch/carried-verify-${F}`
+const VERIFY_LAUNCH = `bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && bash tests/run.sh); echo $? > ${VERIFY_BASE}.rc; } </dev/null > ${VERIFY_BASE}.log 2>&1 & echo $! > ${VERIFY_BASE}.pid'`
+const VERIFY_WAIT = `for i in $(seq 30); do test -s ${VERIFY_BASE}.rc && break; sleep 5; done; test -s ${VERIFY_BASE}.rc && cat ${VERIFY_BASE}.rc || echo running`
+const VERIFY_KILL = `kill -- -"$(cat ${VERIFY_BASE}.pid)"`
+const VERIFY_TAIL = `tail -n 3 ${VERIFY_BASE}.log`
+const BOUND_ENTRY = 'The verify command passed its 45-minute wait bound. Last log lines: npm test | 3 passing | still running'
 const carriedFixOf = (changedPaths) => ({ 'carried:fix': { sha: F, pushed: true, changedPaths, ...ok } })
 const recheckOf = (resolved, verify = { exitCode: 0, failing: [] }) => ({ 'carried:recheck': { findings: [{ file: FINDING.file, title: FINDING.title, resolved, evidence: 'The exporter returns early on a null widget.' }], verify, ...ok } })
 const fixPathsOf = (...entries) => ({ 'merge:paths': { fixPaths: entries.map(([sha, paths]) => ({ sha, paths })), ...ok } })
@@ -877,10 +884,42 @@ const cases = [
     const { result } = await run({ ...CARRIED_RUN, ...BOT_THREAD, ...fixPathsOf([F, ['src/a.js']], [E, ['tests/a.test.js']]) }, CARRY_V)
     return same(result.blocked, [`The merge was refused because the fix commit ${E} changed tests/a.test.js, outside the plan's paths or on a hands-off path, and the merge command is ${MERGE_CMD(E)}.`])
   }],
-  ['the recheck prompt runs the carriedVerify command with stdin from /dev/null', async () => {
+  ['the recheck prompt starts the carriedVerify command in the background with stdin from /dev/null and allows each wait command', async () => {
     const { prompts } = await run(CARRIED_RUN, CARRY_V)
     const p = prompts['carried:recheck']
-    return same({ rule: p.includes(rule(`git show ${F}, and ${VERIFY_CMD}`)), stdin: p.includes(`Then run ${VERIFY_CMD} once, as one Bash call with stdin from /dev/null`) }, { rule: true, stdin: true })
+    return same({ rule: p.includes(rule(`git show ${F}, ${VERIFY_LAUNCH}, ${VERIFY_WAIT}, ${VERIFY_KILL}, and ${VERIFY_TAIL}`)), launch: p.includes(`Start it with one ordinary Bash call, exactly as shown: ${VERIFY_LAUNCH}.`) }, { rule: true, launch: true })
+  }],
+  ['the recheck launch empties the old exit code file before the verify command starts', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    return prompts['carried:recheck'].includes(`bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && bash tests/run.sh);`)
+  }],
+  ['the recheck prompt forbids the background tool parameter and ending the turn before the result', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ param: p.includes("Never use the Bash tool's run_in_background parameter."), turn: p.includes('Never end your turn on a poll or while the command still runs, and return the result only after the wait ends.') }, { param: true, turn: true })
+  }],
+  ['the recheck prompt names the 45-minute bound and the exitCode 124 failed result with the last log lines', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ wait: p.includes(`run ${VERIFY_WAIT} as one Bash call with the timeout parameter set to 600000`), calls: p.includes('at most 18 wait calls in all, which is 45 minutes'), bound: p.includes(`then run ${VERIFY_TAIL}, and return verify with exitCode 124 and failing as exactly one entry, the text The verify command passed its 45-minute wait bound. Last log lines: followed by those three lines joined with " | ". That is a failed result, never a pass.`) }, { wait: true, calls: true, bound: true })
+  }],
+  ['the recheck wait call loops about 150 seconds and the prompt allows at most 18 wait calls', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return same({ loop: p.includes(`run for i in $(seq 30); do test -s ${VERIFY_BASE}.rc && break; sleep 5; done;`), seconds: p.includes('or running after about 150 seconds'), calls: p.includes('at most 18 wait calls in all, which is 45 minutes'), moved: p.includes('If a wait call is moved to the background anyway, do not wait on it or end the turn, run the next wait call in the foreground.') }, { loop: true, seconds: true, calls: true, moved: true })
+  }],
+  ['the recheck prompt stops the verify command only by the PID file under the scratch folder', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY_V)
+    const p = prompts['carried:recheck']
+    return p.includes(`stop the command only with ${VERIFY_KILL}, never any other way`)
+  }],
+  ['a carriedVerify command with a single quote stays inside the launch quoting', async () => {
+    const { prompts } = await run(CARRIED_RUN, { ...CARRY, carriedVerify: { ...CARRY_VERIFY, command: "grep -q 'ok' out.txt" } })
+    return prompts['carried:recheck'].includes(`bash -c 'set -m; : > ${VERIFY_BASE}.rc; { (cd "/repo" && grep -q '\\''ok'\\'' out.txt); echo $? > ${VERIFY_BASE}.rc; }`)
+  }],
+  ['a recheck past the wait bound blocks with the bound entry in the blocked sentence', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...recheckOf(true, { exitCode: 124, failing: [BOUND_ENTRY] }) }, CARRY_V)
+    return same(result.blocked, [`The carried fix commit ${F} fails the verify command: ${BOUND_ENTRY}.`])
   }],
   ['a carriedVerify run that fails only on a baseline check merges', async () => {
     const { result } = await run({ ...CARRIED_RUN, ...recheckOf(true, { exitCode: 1, failing: ['old check'] }) }, CARRY_V)
@@ -931,6 +970,45 @@ const cases = [
   ['carried findings under ceiling none run no carried stage', async () => {
     const { prompts } = await run({}, { ...CARRY, ceiling: 'none', mr: PR })
     return same(labels(prompts), ['prep:state'])
+  }],
+  ['a direction reaches the carried:fix prompt whole', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    return prompts['carried:fix'].includes(`- ${FINDING_NAME}: DIRECTION: ${DIRECTION} (this fix may change any of the plan's paths: src/a.js, src/b.js)`)
+  }],
+  ['the path check lets a fix with a direction change another plan path', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/b.js']), ...fixPathsOf([F, ['src/a.js', 'src/b.js']]) }, DIRECTED)
+    return same({ blocked: result.blocked, merged: result.merged }, { blocked: [], merged: { sha: M, kind: 'merge' } })
+  }],
+  ['the path check lets a fix with no direction change another plan path too, because only the prompt limits it to the named files', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/b.js']), ...fixPathsOf([F, ['src/a.js', 'src/b.js']]) }, CARRY)
+    return same(result.blocked, [])
+  }],
+  ['a direction of exactly 1000 characters reaches the carried:fix prompt', async () => {
+    const long = 'x'.repeat(1000)
+    const { prompts } = await run(CARRIED_RUN, { ...DIRECTED, carriedFindings: DIRECTED.carriedFindings.map((f) => ({ ...f, direction: long })) })
+    return prompts['carried:fix'].includes(`DIRECTION: ${long} (`)
+  }],
+  ['a directed fix that changes a path outside the plan paths still blocks, direction', async () => {
+    const { result } = await run({ ...CARRIED_RUN, ...carriedFixOf(['src/a.js', 'src/c.js']) }, DIRECTED)
+    return same(result.blocked, ["The implementer carried:fix changed src/c.js, outside the plan's paths and the test files under the carried test directories, or on a hands-off path."])
+  }],
+  ['a direction with a newline throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: 'a\nb' }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['a direction over 1000 characters throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: 'x'.repeat(1001) }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['an empty direction throws', () => throwsWith({ ...ARGS, carriedFindings: [{ ...FINDING, direction: '' }] }, 'an optional direction of one line of 1 to 1000 characters')],
+  ['a finding with no direction keeps the files-named rule in the carried:fix prompt', async () => {
+    const { prompts } = await run(CARRIED_RUN, CARRY)
+    const p = prompts['carried:fix']
+    return same({ named: p.includes('with the smallest change inside the files the findings name.'), other: p.includes('Edit no other file.'), directed: p.includes('DIRECTION') }, { named: true, other: true, directed: false })
+  }],
+  ['a directed finding carried:fix prompt holds neither the files-named rule nor Edit no other file, direction', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    const p = prompts['carried:fix']
+    return same({ named: p.includes('inside the files the findings name'), other: p.includes('Edit no other file.'), limits: p.includes('Edit no file outside those limits.') }, { named: false, other: false, limits: true })
+  }],
+  ['a directed finding carried:recheck prompt names the plan paths, direction', async () => {
+    const { prompts } = await run(CARRIED_RUN, DIRECTED)
+    const p = prompts['carried:recheck']
+    return same({ read: p.includes("for a finding with a DIRECTION, each of the plan's paths that the fix commit changed"), paths: p.includes("any of the plan's paths: src/a.js, src/b.js") }, { read: true, paths: true })
   }],
   ['a pending pipeline blocks', async () => {
     const { result } = await run({ 'pipeline:watch:1': watchOf('pending', C) })

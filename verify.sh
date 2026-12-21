@@ -354,6 +354,8 @@ if grep -qE '^  cp\)' "$P/scripts/vault-fs.sh" && grep -qE '^  attach\)' "$P/scr
 if (for f in skills/plan-guide/SKILL.md skills/execute-flow/SKILL.md skills/ship-flow/SKILL.md skills/plan-flow/SKILL.md skills/handoff/SKILL.md; do grep -qF 'vault-fs.sh cp' "$P/$f" || exit 1; done) && ! grep -rqF 'Write the note to a `.tmp.md` file beside it' "$P" && ! grep -rqF 'same atomic write' "$P"; then ok "every skill that changes an existing plan note names the vault-fs.sh cp changed-lines path"; else no "a plan note writer still restates the whole-file write or lacks vault-fs.sh cp"; fi
 if (for f in skills/plan-guide/SKILL.md workflows/plan-builder.js agents/plan-critic.md; do for t in 'scratch vault' 'Projects/<repo>-scratch/'; do grep -qF -- "$t" "$P/$f" || exit 1; done; done); then ok "plan-guide, plan-builder and plan-critic keep fixture plan notes in a scratch vault and live-session notes under Projects/<repo>-scratch/"; else no "fixture or live-session note rule missing from plan-guide, plan-builder or plan-critic"; fi
 if grep -qF 'SHOTS_MARK' "$P/scripts/plan-index.py" && grep -qF -- '--output tests/' "$P/skills/plan-guide/SKILL.md" && (for f in skills/plan-guide/SKILL.md workflows/plan-builder.js agents/plan-critic.md; do for t in '[shots]' 'captures on pass' 'anonymised'; do grep -qF -- "$t" "$P/$f" || exit 1; done; done); then ok "plan-guide, plan-builder and plan-critic bind a [shots] step to its own output directory, capture on pass and anonymised data, and plan-index.py reads the marker"; else no "[shots] marker, capture-on-pass or screenshot data rule missing from plan-guide, plan-builder, plan-critic or plan-index.py"; fi
+if (for f in skills/plan-guide/SKILL.md workflows/plan-builder.js agents/plan-critic.md; do grep -qF -- '[once]' "$P/$f" || exit 1; done) && grep -qF 'ONCE_MARK' "$P/scripts/plan-index.py" && grep -qF 'ONCE_MARK' "$P/workflows/execute-runner.js" && grep -qF 'Covers:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'Covers:' "$P/scripts/validate-plan.py" && grep -qF 'def reaches' "$P/scripts/plan-index.py" && grep -qF 'const reaches' "$P/workflows/execute-runner.js"; then ok "plan-guide, plan-builder and plan-critic define the [once] marker and the Covers line, plan-index.py and execute-runner.js read ONCE_MARK and each keep a reaches copy, and validate-plan.py checks Covers lines"; else no "[once], ONCE_MARK, Covers: or a reaches copy missing from plan-guide, plan-builder, plan-critic, plan-index.py, execute-runner.js or validate-plan.py"; fi
+if grep -qF -- '--prefix' "$P/scripts/plan-index.py" && grep -qF -- '--prefix' "$P/skills/ship-flow/SKILL.md" && grep -qF 'carried-validation' "$P/scripts/ship-opening.py" && grep -qF 'carried-validation' "$P/skills/ship-flow/SKILL.md" && ! grep -qF '<copy-root>/scripts/vault-fs.sh index' "$P/skills/ship-flow/SKILL.md"; then ok "ship-opening.py sets and ship-flow reads the carried-validation cap, and ship-flow runs the carried validation's index with --prefix from <plugin-root>, never from the copy"; else no "carried-validation missing from ship-opening.py or ship-flow, --prefix missing from plan-index.py or ship-flow, or ship-flow runs vault-fs.sh index from <copy-root>"; fi
 if grep -qxF 'const REPLAY = null' "$P/workflows/execute-runner.js" && grep -qF 'REPLAY_LINE = "const REPLAY = null"' "$P/scripts/run-checkpoint.py" && grep -qF 'a.replay' "$P/workflows/review-mr.js" && grep -qF 'run-checkpoint.py' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Launch: execute run' "$P/skills/execute-flow/SKILL.md" && grep -qF 'Run: <runId>' "$P/skills/execute-flow/SKILL.md"; then ok "execute-runner.js holds the REPLAY line that run-checkpoint.py replaces, review-mr takes replay, and execute-flow records the Launch and Run lines and reads the checkpoint"; else no "REPLAY line, review-mr replay arg, or execute-flow launch record or checkpoint read missing"; fi
 if python3 - "$P/workflows/execute-runner.js" "$P/scripts/run-checkpoint.py" <<'PY'
 import re, sys
@@ -797,7 +799,7 @@ rm -rf "$onh"
 
 echo "== Plan validator =="
 out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "plan-validator fixture suite" "$out" 68
+suite_ok "plan-validator fixture suite" "$out" 91
 out="$(bash "$P/scripts/tests/validate-brief/run-tests.sh" 2>/dev/null | tail -1)"
 suite_ok "brief-validator fixture suite" "$out" 21
 
@@ -807,15 +809,15 @@ suite_ok "topic-recall behavior suite" "$out" 64
 
 echo "== vault-fs containment =="
 out="$(bash "$P/scripts/tests/vault-fs/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "vault-fs behavior suite" "$out" 47
+suite_ok "vault-fs behavior suite" "$out" 70
 
 echo "== run-checkpoint journal read =="
 out="$(bash "$P/scripts/tests/run-checkpoint/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "run-checkpoint behavior suite" "$out" 71
+suite_ok "run-checkpoint behavior suite" "$out" 74
 
 echo "== slice-capture =="
 out="$(bash "$P/scripts/tests/slice-capture/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "slice-capture behavior suite" "$out" 22
+suite_ok "slice-capture behavior suite" "$out" 30
 
 echo "== several-repos commands =="
 out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
@@ -913,6 +915,7 @@ if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n
 both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch/run-tests.sh" 118
 both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
 both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
+both_bash "run-rulings behavior suite" suite_run "$P/scripts/tests/run-rulings/run-tests.sh" 56
 
 echo "== resolve-models layering =="
 out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
@@ -933,7 +936,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 385
+  suite_ok "execute-runner control-flow suite" "$out" 477
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
@@ -941,7 +944,7 @@ fi
 echo "== ship-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 716
+  suite_ok "ship-runner control-flow suite" "$out" 734
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -949,7 +952,7 @@ fi
 echo "== review-mr control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/review-mr/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "review-mr control-flow suite" "$out" 72
+  suite_ok "review-mr control-flow suite" "$out" 107
 else
   skip "skipped: node not found; review-mr control-flow suite"
 fi
@@ -960,7 +963,7 @@ suite_ok "post-mr-comments token-guard suite" "$out" 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 292
+both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 310
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
 ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
@@ -970,7 +973,7 @@ et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\}
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
 out="$(bash "$P/scripts/tests/ship-opening/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "ship-opening behavior suite" "$out" 300
+suite_ok "ship-opening behavior suite" "$out" 329
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1264,13 +1267,13 @@ os_bad="$(outcome_sites_bad "$P/scripts" "${legacy_scripts[*]}" ${os_files[@]+"$
 
 echo "== merge permission is never read as a grant =="
 # Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/lib/merge-grant.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/lib/merge-grant.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
 # TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them.
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/merge-guard.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/merge-guard.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db' "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR or state.db" || no "hooks/lib/session-scratchpad.sh names the state file, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/merge-guard.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/merge-guard.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/lib/session-scratchpad.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
 # Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind, a worker kind or worker-records.py.
 WORKER_KINDS='worker-entry|lead-succession|message-sent|message-receipt|worker-watch-state|lead-watch-state'
 mg_libs=(); while IFS= read -r l; do mg_libs+=("$P/hooks/$l"); done < <(grep -oE 'lib/[a-z-]+[.]sh' "$P/hooks/merge-guard.sh" | sort -u)
@@ -1554,6 +1557,38 @@ else
   bad="$(printf '%s\n' "$hr" | while read -r p; do [ -n "$p" ] && [ ! -e "$ROOT/$p" ] && echo "$p"; done)"
   if [ -z "$hr" ]; then no "REVIEW.md High-risk paths section missing or empty"
   elif [ -z "$bad" ]; then ok "every REVIEW.md high-risk path exists"; else no "REVIEW.md high-risk path missing -> $bad"; fi
+fi
+
+echo "== REVIEW.md lower-bar paths =="
+# lower_bar_bad: REVIEW.md path, root. Prints nothing when the file has no Lower-bar paths section, and one line for an empty section, each listed path missing under root, each directory entry with no trailing slash, which the runner would match as one file, and each entry listed twice.
+lower_bar_bad() {
+  local lb
+  grep -qxF '## Lower-bar paths' "$1" || return 0
+  lb="$(awk '$0 == "## Lower-bar paths"{f=1;next} /^## /{f=0} f && /^- /{print $2}' "$1" | tr -d '\140\042\047' | sed 's/[.,:;]*$//')"
+  if [ -z "$lb" ]; then echo "Lower-bar paths section empty"; return 0; fi
+  printf '%s\n' "$lb" | while read -r p; do [ -n "$p" ] && [ ! -e "$2/$p" ] && echo "lower-bar path missing -> $p"; done
+  printf '%s\n' "$lb" | while read -r p; do [ -n "$p" ] && [ -d "$2/$p" ] && [ "${p%/}" = "$p" ] && echo "lower-bar directory without a trailing slash -> $p"; done
+  printf '%s\n' "$lb" | sort | uniq -d | while read -r p; do echo "lower-bar path listed twice -> $p"; done
+}
+lb_dir="$(mktemp -d)"; mkdir -p "$lb_dir/src"; : > "$lb_dir/src/a.sh"
+lb_self=0
+# lb_want: name, REVIEW.md text, expected substring (empty means the check must print nothing).
+lb_want() {
+  local out
+  printf '%s\n' "$2" > "$lb_dir/REVIEW.md"; out="$(lower_bar_bad "$lb_dir/REVIEW.md" "$lb_dir")"
+  if { [ -z "$3" ] && [ -z "$out" ]; } || { [ -n "$3" ] && [[ "$out" == *"$3"* ]]; }; then ok "$1"; else no "$1 (got: ${out:0:80})"; lb_self=1; fi
+}
+lb_want "lower-bar check: a REVIEW.md with no Lower-bar paths section prints nothing" $'# Review rules\n\n## High-risk paths\n\n- src/' ""
+lb_want "lower-bar check: an empty Lower-bar paths section prints one line" $'## Lower-bar paths\n\n## Always check\n\n- src/a.sh' "Lower-bar paths section empty"
+lb_want "lower-bar check: a listed path that does not exist prints it" $'## Lower-bar paths\n\n- src/a.sh\n- src/gone.sh' "lower-bar path missing -> src/gone.sh"
+lb_want "lower-bar check: an entry listed twice prints it" $'## Lower-bar paths\n\n- src/a.sh\n- `src/a.sh`' "lower-bar path listed twice -> src/a.sh"
+lb_want "lower-bar check: a directory entry with no trailing slash prints it" $'## Lower-bar paths\n\n- src' "lower-bar directory without a trailing slash -> src"
+lb_want "lower-bar check: a valid list prints nothing" $'## Lower-bar paths\n\n- src/\n- src/a.sh\n\n## Always check\n\n- src/gone.sh' ""
+rm -rf "$lb_dir"
+if [ "$lb_self" = 1 ]; then no "lower-bar check self-test failed, so the repo REVIEW.md result below is not trusted"
+elif [ -f "$ROOT/REVIEW.md" ]; then
+  lb_bad="$(lower_bar_bad "$ROOT/REVIEW.md" "$ROOT")"
+  if [ -z "$lb_bad" ]; then ok "the REVIEW.md Lower-bar paths section, when present, lists each existing path once, with each directory ending in a slash"; else no "REVIEW.md $lb_bad"; fi
 fi
 
 echo "== seat order =="

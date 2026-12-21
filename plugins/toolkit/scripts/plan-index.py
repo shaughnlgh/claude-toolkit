@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-# Prints one JSON index of a plan note for execute-runner.js. Usage: plan-index.py <path>.
+# Prints one JSON index of a plan note for execute-runner.js. Usage: plan-index.py <path> [--changed <file> [--prefix <root prefix>]].
 import hashlib
+import importlib.util
 import json
+import os
 import re
 import sys
+
+_spec = importlib.util.spec_from_file_location("validate_plan", os.path.join(os.path.dirname(os.path.abspath(__file__)), "validate-plan.py"))
+VP = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(VP)
 
 # JavaScript's \s and String.prototype.trim whitespace set, not Python's, because the execute-runner harness cases pin splits on this set.
 WS = "\t\n\x0b\x0c\r \xa0\u1680" + "".join(map(chr, range(0x2000, 0x200b))) + "\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -17,6 +23,8 @@ NUMBERED = re.compile("[0-9]+[.)]" + S)
 E2E_MARK = re.compile("(?:[0-9]+[.)]" + S + r"+)?\[e2e\]")
 # [shots] directly after [e2e] marks an end-to-end step whose screenshots go to the evidence note.
 SHOTS_MARK = re.compile("(?:[0-9]+[.)]" + S + r"+)?\[e2e\]" + S + r"*\[shots\]")
+# [once] after the step number, or after [e2e] and [shots], marks a paid or slow step that runs only in the last validation pass.
+ONCE_MARK = re.compile("(?:[0-9]+[.)]" + S + r"+)?(?:\[e2e\]" + S + r"*(?:\[shots\]" + S + r"*)?)?\[once\]")
 STEP_SECTIONS = (("Implementation Steps", "implementationSteps"), ("Validation Steps", "validationSteps"))
 HEADING_MAX = 120
 
@@ -65,9 +73,59 @@ def items(lines):
     return [(re.sub("^###" + S + "+", "", trim(lines[s]), count=1), s) for s in starts]
 
 
+# execute-runner.js keeps a copy of this rule, because workflow scripts share no module.
+def reaches(covers, changed):
+    return not covers or any(p == e or (e.endswith("/") and p.startswith(e)) for p in changed for e in covers)
+
+
+def usage(msg):
+    print(f"plan-index: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+# --changed <file> [--prefix <root prefix>] -> the changed paths with the prefix prepended, or None without --changed.
+def changed_paths(args):
+    if not args:
+        return None
+    if len(args) not in (2, 4) or args[0] != "--changed" or (len(args) == 4 and args[2] != "--prefix"):
+        usage("usage: plan-index.py <plan note path> [--changed <file> [--prefix <root prefix>]]")
+    prefix = args[3] if len(args) == 4 else ""
+    if len(args) == 4 and (not prefix or not prefix.endswith("/") or ".." in prefix):
+        usage(f"--prefix must be non-empty, end in / and hold no '..', got {prefix!r}")
+    try:
+        with open(args[1], encoding="utf-8") as f:
+            # NUL separates the paths that git diff --name-only -z prints, unquoted.
+            lines = f.read().replace("\0", "\n").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        usage(f"cannot read --changed file {args[1]}: {e}")
+    paths = []
+    for line in lines:
+        if not line:
+            continue
+        if line.startswith('"'):
+            usage(f"--changed line is C-quoted, so list the paths with git diff -z, got {line!r}")
+        if line.startswith("/") or ".." in line.split("/"):
+            usage(f"--changed line must be repo-relative with no '..' segment, got {line!r}")
+        if prefix + line not in paths:
+            paths.append(prefix + line)
+    return paths
+
+
+# Covers lines outside fences in lines[start:end] -> (entries, error).
+def covers_of(lines, outside, start, end):
+    found = [VP.COVERS_LINE.match(lines[i]) for i in range(start, end) if outside[i]]
+    found = [m.group(1) for m in found if m]
+    if not found:
+        return [], None
+    if len(found) > 1:
+        return [], "two Covers lines"
+    return VP.parse_covers_line(found[0])
+
+
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: plan-index.py <plan note path>")
+    if len(sys.argv) < 2:
+        usage("usage: plan-index.py <plan note path> [--changed <file> [--prefix <root prefix>]]")
+    changed = changed_paths(sys.argv[2:])
     raw = open(sys.argv[1], "rb").read()
     try:
         lines = raw.decode("utf-8").split("\n")
@@ -86,11 +144,19 @@ def main():
         body = [i for i in range(heads[k][0] + 1, end) if not blank(lines[i])]
         if not body:
             continue
-        for heading, at in items(trim("\n".join(lines[body[0]:body[-1] + 1])).split("\n")):
+        steps = items(trim("\n".join(lines[body[0]:body[-1] + 1])).split("\n"))
+        for k, (heading, at) in enumerate(steps):
             step = {"heading": heading[:HEADING_MAX], "line": body[0] + at + 1}
             if key == "validationSteps":
                 step["e2e"] = bool(E2E_MARK.match(heading))
                 step["shots"] = bool(SHOTS_MARK.match(heading))
+                step["once"] = bool(ONCE_MARK.match(heading))
+                stop = body[0] + steps[k + 1][1] if k + 1 < len(steps) else body[-1] + 1
+                step["covers"], error = covers_of(lines, outside, body[0] + at, stop)
+                if error:
+                    step["coversError"] = error
+                if changed is not None:
+                    step["reached"] = reaches(step["covers"], changed)
             index[key].append(step)
     print(json.dumps(index, ensure_ascii=False))
 

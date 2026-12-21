@@ -1,7 +1,7 @@
 export const meta = {
   name: 'review-mr',
   description: 'Multi-dimension diff review: fan out global reviewer agents + custom dimensions, each finding self-scored and cited, then one batched verifier per dimension in chunks of eight',
-  whenToUse: 'Invoked by the gitlab-mr-review skill (fetched MR diffs, target-branch checkout) or the red-team skill (local uncommitted slice diffs), or as a child workflow by the execute-runner workflow (the slice diff of the execute flow), with args = {diffPath, repoRoot, contextBlock, dimensions?, registryReviewers?, repoState?, models, replay?}. Reviews a saved unified diff against the local code at repoRoot whose state repoState declares.',
+  whenToUse: 'Invoked by the gitlab-mr-review skill (fetched MR diffs, target-branch checkout) or the red-team skill (local uncommitted slice diffs), or as a child workflow by the execute-runner workflow (the slice diff of the execute flow), with args = {diffPath, repoRoot, contextBlock, dimensions?, registryReviewers?, repoState?, models, replay?, lowerBarPaths?, verifyOnly?}. Reviews a saved unified diff against the local code at repoRoot whose state repoState declares.',
   phases: [
     { title: 'Review', detail: 'registry reviewer agents + custom prompt dimensions over the diff' },
     { title: 'Verify', detail: 'one batched adversarial verifier per dimension in chunks of eight, owning the final tag, score and reproduction' },
@@ -27,6 +27,11 @@ export const meta = {
 // replay (optional) recorded results keyed by agent label, each a list in call order; a label
 //   with a result left returns it in place of an agent call, and the return gains replayed,
 //   the count of results used.
+// lowerBarPaths (optional) distinct repo-relative files, or directories ending in /, whose code
+//   findings take a bar of LOWER_BAR instead of THRESHOLD.
+// verifyOnly (optional) at most UNTESTED_CAP findings {file, line?, title, tag, score, citation,
+//   detail, failure_scenario, dimension, fix?}, no two of one <file>: <title>. The Review phase
+//   does not run, and the findings are verified once each under untested:verify labels.
 
 // The harness may deliver args as a JSON string rather than a parsed object.
 let a = args
@@ -35,7 +40,7 @@ if (typeof a === 'string') {
 }
 
 if (!a || !a.diffPath || !a.repoRoot || !a.contextBlock) {
-  throw new Error('review-mr requires args: {diffPath, repoRoot, contextBlock, dimensions?, registryReviewers?, repoState?, models, replay?}')
+  throw new Error('review-mr requires args: {diffPath, repoRoot, contextBlock, dimensions?, registryReviewers?, repoState?, models, replay?, lowerBarPaths?, verifyOnly?}')
 }
 const isModelEntry = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => (k === 'model' || k === 'effort') && typeof x === 'string')
 if (!a.models || typeof a.models !== 'object' || Array.isArray(a.models) || !Object.keys(a.models).length || !Object.values(a.models).every(isModelEntry)) {
@@ -119,7 +124,24 @@ const scoreOf = (f) => round2(0.5 * clamp(f.impact) + 0.3 * clamp(f.likelihood) 
 const cited = (f) => typeof f.citation === 'string' && f.citation.trim().length > 0
 const hasRepro = (x) => typeof x.reproduction === 'string' && x.reproduction.trim().length > 0
 const isDoc = (f) => typeof f.file === 'string' && (/(^|\/)docs\//.test(f.file) || f.file.endsWith('.md'))
-const barOf = (f) => (isDoc(f) ? 0 : THRESHOLD)
+const LOWER_BAR = 0.3
+const UNTESTED_CAP = 16
+const isPathList = (v) => Array.isArray(v) && new Set(v).size === v.length && v.every((p) => typeof p === 'string' && p.length > 0 && !p.startsWith('/'))
+if (a.lowerBarPaths != null && !isPathList(a.lowerBarPaths)) throw new Error('review-mr lowerBarPaths must be a list of distinct repo-relative paths when given')
+const LOWER = a.lowerBarPaths || []
+const onLower = (file) => typeof file === 'string' && LOWER.some((e) => file === e || (e.endsWith('/') && file.startsWith(e)))
+const barOf = (f) => (isDoc(f) ? 0 : onLower(f.file) ? LOWER_BAR : THRESHOLD)
+
+const isText = (v) => typeof v === 'string'
+const isEntry = (f) => !!f && typeof f === 'object' && !Array.isArray(f)
+  && isText(f.file) && f.file.length > 0 && isText(f.title) && f.title.length > 0 && TAG.enum.includes(f.tag)
+  && typeof f.score === 'number' && f.score >= 0 && f.score <= 1 && (f.line == null || typeof f.line === 'number')
+  && isText(f.citation) && isText(f.detail) && isText(f.failure_scenario) && isText(f.dimension) && f.dimension.length > 0
+const keyOf = (f) => `${f.file}: ${f.title}`
+if (a.verifyOnly != null && !(Array.isArray(a.verifyOnly) && a.verifyOnly.length <= UNTESTED_CAP && a.verifyOnly.every(isEntry) && new Set(a.verifyOnly.map(keyOf)).size === a.verifyOnly.length)) {
+  throw new Error(`review-mr verifyOnly must be a list of at most ${UNTESTED_CAP} findings {file, line?, title, tag, score, citation, detail, failure_scenario, dimension, fix?} with no two of one <file>: <title> when given`)
+}
+const VERIFY_ONLY = a.verifyOnly || null
 
 const suffix = (n) => n.split(':').pop()
 
@@ -151,17 +173,17 @@ const verifyPrompt = (key, listing) => `${a.contextBlock}
 
 You are an adversarial verifier. A reviewer (dimension: ${key}) claims the findings below in this
 diff. Check each one against the diff at ${a.diffPath} and the local repo at ${a.repoRoot}.
-${REPO_STATE} Each finding carries the reviewer's tag and self-score from 0 to 1 (0.5 impact + 0.3
-likelihood + 0.2 confidence).
+${REPO_STATE} Each finding carries the reviewer's tag, its self-score from 0 to 1 (0.5 impact + 0.3
+likelihood + 0.2 confidence) and its bar.
 
-For a finding with score ${THRESHOLD} or above, reproduce it against the code, then confirm or refute it.
+For a finding with score at or above its bar, reproduce it against the code, then confirm or refute it.
 It is real only if the code path executes, the failure scenario is concrete and reachable, the
 citation holds, and nothing else in the diff or repo already handles it.
-For a finding below ${THRESHOLD}, read it and its citation, and if the reviewer undersold a real defect
-raise finalScore, and if you raise it to ${THRESHOLD} or above reproduce it first.
-For a code finding at ${THRESHOLD} or above, reproduction is the trace of the code path or the fixture
-run and its output. For a code finding below ${THRESHOLD} that you judge real, reproduction is the cited
-line as you read it and what it shows, so a real verdict below ${THRESHOLD} with an empty reproduction
+For a finding below its bar, read it and its citation, and if the reviewer undersold a real defect
+raise finalScore, and if you raise it to a score at or above its bar reproduce it first.
+For a code finding at or above its bar, reproduction is the trace of the code path or the fixture
+run and its output. For a code finding below its bar that you judge real, reproduction is the cited
+line as you read it and what it shows, so a real verdict below its bar with an empty reproduction
 means you did not read the line. A doc finding is one whose file is under a docs/ directory or ends
 in .md. Its bar is 0: reproduce it at every score by citing the code line, rule line, or doc line that
 makes the doc wrong, and refute it only by citing the line that makes the doc right. That line is a
@@ -190,66 +212,84 @@ or a doc line the tree contradicts. "The plan decided it", "settled at approval"
 this", and a subjective preference are not refutations. A finding that cites a file under rules/,
 doctrine/, CLAUDE.md, AGENTS.md or .claude/rules is a rule breach: lower its finalScore only when the
 cited rule does not say what the finding claims, never on plan or design grounds.
-
+${VERIFY_ONLY ? 'Reproduce every finding below by tracing the code path or a fixture run, whatever its score.\n' : ''}
 FINDINGS:
 ${listing}`
 
-phase('Review')
-log(`Fanning out ${DIMENSIONS.length} review dimensions (${registryDimensions.length} registry agents, ${customDimensions.length} custom)`)
+// Splits findings into cited and dropped, then verifies the cited ones in chunks of VERIFY_BATCH, the chunks at the same time.
+const verifyAll = async (findings, key, label) => {
+  const kept = findings.filter(cited)
+  const dropped = findings.filter((f) => !cited(f)).map((f) => ({ ...f, reason: 'no citation' }))
+  const chunks = []
+  for (let c = 0; c * VERIFY_BATCH < kept.length; c += 1) chunks.push(kept.slice(c * VERIFY_BATCH, (c + 1) * VERIFY_BATCH))
+  const verdicts = await Promise.all(chunks.map((chunk, c) => {
+    const listing = chunk.map((f, i) => `${i}. [${f.tag}] score ${f.score} bar ${f.bar} ${f.file}${f.line ? ':' + f.line : ''} ${f.title}\n   CITATION: ${f.citation}\n   DETAIL: ${f.detail}\n   FAILURE SCENARIO: ${f.failure_scenario}`).join('\n\n')
+    return call(verifyPrompt(key, listing), { label: c ? `${label}:${c + 1}` : label, phase: 'Verify', schema: VERDICTS_SCHEMA, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
+  }))
+  const verified = []
+  let verifierDead = false
+  chunks.forEach((chunk, c) => {
+    const v = verdicts[c]
+    if (!v) verifierDead = true
+    const byIndex = new Map(((v && v.verdicts) || []).map((x) => [x.index, x]))
+    chunk.forEach((f, i) => {
+      const x = byIndex.get(i)
+      if (!x) { verified.push({ ...f, verdict: null, reason: v ? 'no verdict' : 'verifier died' }); return }
+      verified.push({ ...f, verdict: x.verdict, finalTag: x.finalTag, finalScore: round2(x.finalScore), reproduction: x.reproduction || '', reproduced: hasRepro(x), reasoning: x.reasoning })
+    })
+  })
+  return { verified, dropped, verifierDead }
+}
 
-const results = await pipeline(
-  DIMENSIONS,
-  (d) => call(d.prompt, {
-    label: `review:${d.key}`,
-    phase: 'Review',
-    schema: FINDINGS_SCHEMA,
-    ...(d.agentType ? { agentType: d.agentType } : {}),
-    ...modelOpts(d.agentType ? d.agentType.replace(/^toolkit:/, '') : 'code-reviewer'),
-  }),
-  async (review, d) => {
-    if (!review) return null
-    const questions = (review.open_questions || []).map((q) => ({ dimension: d.key, question: q }))
-    const scored = (review.findings || []).map((f) => ({ ...f, dimension: d.key, score: scoreOf(f) }))
-    const kept = scored.filter(cited)
-    const dropped = scored.filter((f) => !cited(f)).map((f) => ({ ...f, reason: 'no citation' }))
-    const verified = []
-    let verifierDead = false
-    for (let c = 0; c * VERIFY_BATCH < kept.length; c += 1) {
-      const chunk = kept.slice(c * VERIFY_BATCH, (c + 1) * VERIFY_BATCH)
-      const listing = chunk.map((f, i) => `${i}. [${f.tag}] score ${f.score} ${f.file}${f.line ? ':' + f.line : ''} ${f.title}\n   CITATION: ${f.citation}\n   DETAIL: ${f.detail}\n   FAILURE SCENARIO: ${f.failure_scenario}`).join('\n\n')
-      const v = await call(verifyPrompt(d.key, listing), { label: c ? `verify:${d.key}:${c + 1}` : `verify:${d.key}`, phase: 'Verify', schema: VERDICTS_SCHEMA, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
-      if (!v) verifierDead = true
-      const byIndex = new Map(((v && v.verdicts) || []).map((x) => [x.index, x]))
-      chunk.forEach((f, i) => {
-        const x = byIndex.get(i)
-        if (!x) { verified.push({ ...f, verdict: null, reason: v ? 'no verdict' : 'verifier died' }); return }
-        verified.push({ ...f, verdict: x.verdict, finalTag: x.finalTag, finalScore: round2(x.finalScore), reproduction: x.reproduction || '', reproduced: hasRepro(x), reasoning: x.reasoning })
-      })
+let results
+if (VERIFY_ONLY) {
+  phase('Verify')
+  log(`Verifying ${VERIFY_ONLY.length} untested findings`)
+  const r = await verifyAll(VERIFY_ONLY.map((f) => ({ ...f, bar: barOf(f) })), 'untested', 'untested:verify')
+  results = [{ ...r, questions: [] }]
+} else {
+  phase('Review')
+  log(`Fanning out ${DIMENSIONS.length} review dimensions (${registryDimensions.length} registry agents, ${customDimensions.length} custom)`)
+  results = await pipeline(
+    DIMENSIONS,
+    (d) => call(d.prompt, {
+      label: `review:${d.key}`,
+      phase: 'Review',
+      schema: FINDINGS_SCHEMA,
+      ...(d.agentType ? { agentType: d.agentType } : {}),
+      ...modelOpts(d.agentType ? d.agentType.replace(/^toolkit:/, '') : 'code-reviewer'),
+    }),
+    async (review, d) => {
+      if (!review) return null
+      const questions = (review.open_questions || []).map((q) => ({ dimension: d.key, question: q }))
+      const scored = (review.findings || []).map((f) => ({ ...f, dimension: d.key, score: scoreOf(f), bar: barOf(f) }))
+      return { ...(await verifyAll(scored, d.key, `verify:${d.key}`)), questions }
     }
-    return { verified, dropped, questions, verifierDead }
-  }
-)
+  )
+}
 
+// A registry reviewer is named by its agentType, a custom dimension by its key, the verify-only pass by untested.
+const UNITS = VERIFY_ONLY ? [{ key: 'untested' }] : DIMENSIONS
 const perDim = results.filter(Boolean)
-// A registry reviewer is named by its agentType, a custom dimension by its key.
 const nameOf = (d) => d.agentType || d.key
-const dead = DIMENSIONS.filter((d, i) => !results[i]).map(nameOf)
-const verifierDead = DIMENSIONS.filter((d, i) => results[i] && results[i].verifierDead).map(nameOf)
+const dead = UNITS.filter((d, i) => !results[i]).map(nameOf)
+const verifierDead = UNITS.filter((d, i) => results[i] && results[i].verifierDead).map(nameOf)
 const all = perDim.flatMap((r) => r.verified)
 const openQuestions = perDim.flatMap((r) => r.questions)
 const real = all.filter((f) => f.verdict === 'real')
 const preExisting = real.filter((f) => f.finalTag === 'pre-existing')
 const live = real.filter((f) => f.finalTag !== 'pre-existing')
-const metBar = live.filter((f) => f.finalScore >= barOf(f))
+const metBar = live.filter((f) => f.finalScore >= f.bar)
 const confirmed = live.filter((f) => f.reproduced)
-const nitPool = live.filter((f) => !f.reproduced && f.finalScore < barOf(f)).sort((x, y) => y.finalScore - x.finalScore)
-const nits = nitPool.slice(0, NIT_CAP)
-const brief = (f, reason) => ({ title: f.title, file: f.file, line: f.line, dimension: f.dimension, tag: f.tag, finalTag: f.finalTag, citation: f.citation, reproduction: f.reproduction, score: f.score, finalScore: f.finalScore, reason })
+const nitPool = live.filter((f) => !f.reproduced && f.finalScore < f.bar).sort((x, y) => y.finalScore - x.finalScore)
+const nitCap = VERIFY_ONLY ? nitPool.length : NIT_CAP
+const nits = nitPool.slice(0, nitCap)
+const brief = (f, reason) => ({ title: f.title, file: f.file, line: f.line, dimension: f.dimension, tag: f.tag, finalTag: f.finalTag, citation: f.citation, detail: f.detail, failure_scenario: f.failure_scenario, reproduction: f.reproduction, score: f.score, finalScore: f.finalScore, bar: f.bar, reason })
 const refutedAll = all.filter((f) => f.verdict === 'refuted')
 const refuted = refutedAll.filter((f) => !isDoc(f) || f.reproduced).map((f) => brief(f, f.reasoning))
-const dropped = perDim.flatMap((r) => r.dropped).map((f) => brief(f, f.reason)).concat(nitPool.slice(NIT_CAP).map((f) => brief(f, 'nit cap')))
+const dropped = perDim.flatMap((r) => r.dropped).map((f) => brief(f, f.reason)).concat(nitPool.slice(nitCap).map((f) => brief(f, 'nit cap')))
 const unverified = all.filter((f) => !f.verdict).concat(metBar.filter((f) => !f.reproduced).concat(refutedAll.filter((f) => isDoc(f) && !f.reproduced)).map((f) => ({ ...f, reason: 'not reproduced' })))
 
 log(`${all.length} verified findings: ${confirmed.length} confirmed, ${nits.length} nits, ${preExisting.length} pre-existing, ${refuted.length} refuted, ${unverified.length} unverified, ${dropped.length} dropped; ${openQuestions.length} open questions; verifier dead for ${verifierDead.join(', ') || 'none'}`)
 
-return { confirmed, nits, preExisting, refuted, unverified, dropped, openQuestions, dead, verifierDead, panel: REVIEWERS, dimensions: CUSTOM.map((d) => d.key), ...(REPLAY ? { replayed } : {}) }
+return { confirmed, nits, preExisting, refuted, unverified, dropped, openQuestions, dead, verifierDead, panel: VERIFY_ONLY ? [] : REVIEWERS, dimensions: VERIFY_ONLY ? [] : CUSTOM.map((d) => d.key), ...(REPLAY ? { replayed } : {}) }

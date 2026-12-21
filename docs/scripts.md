@@ -28,11 +28,12 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `merge-conflict-overview.py` | Overview + side-by-side of git conflict markers | Read-only — never edits, stages, or commits |
 | `validate-plan.py` | Validates a plan note against the plan-guide contract | Read-only — never edits the note; no network, no config, stdlib only |
 | `validate-brief.py` | Validates a brief note's shape, lists the open brief notes of a project, and prints a brief's text above the lead's notes | Read-only, never edits a note; no network, no config, stdlib only |
-| `plan-index.py` | Indexes a plan note for the execute runner: its sha256, the line of every section heading, and each step's heading and start line | Read-only, stdlib only, prints one JSON object with no section text, exits 1 on a file that is not UTF-8 |
+| `plan-index.py` | Indexes a plan note for the execute runner: its sha256, the line of every section heading, and each step's heading and start line, and per Validation Step its `e2e`, `shots` and `once` flags, its `covers` entries and any `coversError`, and with `--changed <file> [--prefix <root prefix>]` its `reached` flag for the paths that file lists, one per line or NUL-separated | Read-only, stdlib only, loads `validate-plan.py` beside it for the Covers parser, prints one JSON object with no section text, exits 1 on a file that is not UTF-8 and 2 on a usage error, such as a `--changed` line that is absolute, holds a `..` segment or is C-quoted |
 | `run-checkpoint.py` | Prints an execute-runner Workflow run's checkpoint from its journal, and with `--replay` writes a runner copy that replays the recorded results | Reads only the run folders it is given and their run summaries, refuses a folder that is not a run folder under `~/.claude/projects`, stdlib only, writes only the `--replay` copy, and refuses a replay of a run that may still be live, died inside a stage that edits the tree, whose run summary lacks the args or the `const REPLAY = null` line, whose recorded `pluginRoot` is gone, or that another plan or checkout recorded, and with `--tree-hash` refuses a tree that changed since the run blocked |
-| `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
+| `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, a content hash per path, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
 | `state.py` | Writes and reads the run facts of the one local state file per Claude config folder, lists the fact kinds, reports the file's path and layout version, proves the Python and SQLite floors, and runs the backup, prune, upgrade, downgrade and set-aside the user asks for | Stdlib only. Writes only `toolkit/state.db` and its `-wal` and `-shm` files in the Claude config dir, the kept pre-upgrade snapshot and set-aside copy beside it, and a backup copy in the folder the user names. Refuses a state folder inside the vault, a value that does not match its kind, a writer the kind does not allow, a write to a newer layout and a backup target inside the state folder. Never updates or deletes a fact except in the prune of a closed plan. No subcommand answers whether anything is allowed |
 | `ship-opening.py` | The ship flow's opening: reads where a ship resumes for every repo of a plan note and prints one status line with one record per repo in ship order | Stdlib only, changes no git state, no host state and no note. Runs git, `gh`, `glab` and `state.py get` only through the read lists in `lib/observe.py`, checks every value from the note, the remote or a `CLAUDE.md` line before a command names it, and strips any user or token part of a URL before anything prints |
+| `run-rulings.py` | Reads which run-ruling facts settle the held findings of one execute run, for execute-flow section 8 and, with `--key`, for ship-flow section 7 | Stdlib only, read-only: reads the plan note, the run-ruling facts through `state.py` and the worker-entry and lead-succession facts through `worker-records.py`, and writes no note and no fact. Runs no git. Reads only `Finding held:` keys, so a ruling never settles a blocked reason or a Validation Step |
 | `topic-recall.py` | Lexical topic search over the vault index, with a frontmatter fallback and an optional repo `docs/` source | Read-only against the vault and the repo, stdlib only, skips symlinks and non-regular files, INDEX.md included, reads at most 64 KiB of each scanned note or doc, stops at a 3-second deadline |
 | `vault-index.py` | Writes the topic index `INDEX.md` at the vault root from the `type: topic` notes, run through `vault-fs.sh topic-index` | Stdlib only, reuses the scan and row parser of `topic-recall.py`, writes only `INDEX.md` through a temporary file and a rename, refuses an `INDEX.md` that is not a regular file, and leaves an `INDEX.md` without its marker line untouched |
 | `toolkit-vault.json.template` | Vault config template `setup` instantiates to `~/.claude/toolkit-vault.json` | n/a — config, not an executable |
@@ -50,13 +51,13 @@ Invoke:
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" rm <relpath>
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" mv <relpath-src> <relpath-dst>
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" sha256 <relpath>
-bash "$PLUGIN_ROOT/scripts/vault-fs.sh" index <relpath>
+bash "$PLUGIN_ROOT/scripts/vault-fs.sh" index <relpath> [--changed <file> [--prefix <root prefix>]]
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" cp <relpath-src> <relpath-dst>
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" attach <checkout> <src-relpath> <dst-relpath>
 bash "$PLUGIN_ROOT/scripts/vault-fs.sh" topic-index
 ```
 
-`vault-fs.sh sha256` prints the sha256 of a vault file, and `vault-fs.sh index` runs `plan-index.py` on a vault plan note and prints the index the execute runner reads ([workflows.md](workflows.md#execute-runnerjs)). Both take one vault-relative path and apply the containment and regular-file checks that `rm` applies. `vault-fs.sh topic-index` takes no argument and runs `vault-index.py` on the resolved vault root.
+`vault-fs.sh sha256` prints the sha256 of a vault file, and `vault-fs.sh index` runs `plan-index.py` on a vault plan note and prints the index the execute runner reads ([workflows.md](workflows.md#execute-runnerjs)). Both take one vault-relative path, `index` also takes `--changed <file> [--prefix <root prefix>]`, which it passes to `plan-index.py` after it refuses a `--changed` file that is missing or a symlink, and both apply the containment and regular-file checks that `rm` applies. `vault-fs.sh topic-index` takes no argument and runs `vault-index.py` on the resolved vault root.
 
 The vault root is resolved from `~/.claude/toolkit-vault.json`, or `~/.claude/obsidian-sync.json` when that file is absent (`vault_path` + `root_folder`, see the template below). If neither file exists or the resolved root doesn't exist as a directory, the script refuses outright.
 
@@ -72,7 +73,7 @@ Guardrails — this is the point of the script:
 
 What it does NOT provide, deliberately: directory creation, locking or concurrency control, content/frontmatter validation, or a general filesystem sandbox beyond these operations.
 
-Tests: `bash plugins/toolkit/scripts/tests/vault-fs/run-tests.sh` (47 behavior cases in a temporary vault; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/vault-fs/run-tests.sh` (70 behavior cases in a temporary vault, also run by `verify.sh`).
 
 ## git-ro.sh
 
@@ -390,7 +391,50 @@ Guardrails:
 - The script runs no git, which `verify.sh` checks, so a lead can call it inside its git limit.
 - A read on a machine with no state file creates nothing, and `session-start`, `sent` and the self link write nothing until a state file exists.
 
-Tests: `bash plugins/toolkit/scripts/tests/worker-records/run-tests.sh` (375 behavior cases that run the script for real against a temporary state folder, HOME and config folder, with agents rows, transcripts in both receipt shapes and in the escaped and spaced uuid forms, hook payloads and cursor files under `fixtures/`. `verify.sh` also runs it under both bashes). `scripts/tests/worker-records/real-use.sh` is the bounded headless check that runs a lead on the plugin copy with `--plugin-dir`. It starts no session unless `TOOLKIT_REAL_USE=1`, and the suite runs its fixture-driven check modes.
+Tests: `bash plugins/toolkit/scripts/tests/worker-records/run-tests.sh` (380 behavior cases that run the script for real against a temporary state folder, HOME and config folder, with agents rows, transcripts in both receipt shapes and in the escaped and spaced uuid forms, hook payloads and cursor files under `fixtures/`. `verify.sh` also runs it under both bashes). `scripts/tests/worker-records/real-use.sh` is the bounded headless check that runs a lead on the plugin copy with `--plugin-dir`. It starts no session unless `TOOLKIT_REAL_USE=1`, and the suite runs its fixture-driven check modes.
+
+## run-rulings.py
+
+Reads which run-ruling facts settle the held findings of one execute run. Execute-flow section 8 runs it, and ship-flow section 7 runs it with `--key` to read the direction of a for-the-pr ruling. It loads `state.py`, `worker-records.py` and `validate-plan.py` beside it through `importlib`. [context-state-file.md](context/context-state-file.md) holds the `run-ruling` kind.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" read --note <plan note path> --plan <planName> --run <runId> [--key <key>] [--format text|json]
+python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" --outcomes [read]
+```
+
+The candidates are the open `Finding held:` keys under Plan Changes During Execution. With `--key`, the one candidate is that key when the note holds a `Finding held:` line for it, open or settled. The rows are the latest non-withdrawn run-ruling fact per finding of the plan whose `run_id` is `--run`.
+
+The mode comes from the note's sessions entry whose `id` equals `CLAUDE_CODE_SESSION_ID` and from the calling session's worker entry in the state file:
+
+- `worker`: that entry's name begins `worker-`, or the state file holds a worker entry for the calling session whatever the name. The lead is the `lead_session` of the calling session's worker entry, and a row settles when its session is that lead or a later session on the lead's chain, and neither the row's session nor a session between it and the lead has a worker entry.
+- `session`: that entry's name does not begin `worker-` and the state file holds no worker entry for the calling session. Only a person row that the calling session wrote settles.
+- `pending`: no entry has that id, so no row settles. A calling session records its own sessions entry before the read.
+
+A row stays open with one reason, checked in this order: `own-session` for a row stamped with the calling session in worker or pending mode, `worker-record-missing` in pending mode or when a worker has no worker entry, `direction-malformed` for a for-the-pr direction that is empty, runs past 1000 characters or holds ` [` or `]: `, `reason-malformed` for a reason that breaks the same rule, `not-on-lead-chain` for a worker row from another session, `worker-on-lead-chain` for a worker row whose session, or a session between it and the worker's lead, has a worker entry, `not-person` for a script row in session mode, and `other-session` for a person row from another session in session mode. A held key with no row is open with reason `no-ruling`. The bracket rule keeps a `Finding for the PR:` line parseable, because the ship flow ends the title at the last ` [` before `]: `.
+
+Output: the status line `RULINGS <settled> <open>`, then one line per candidate, `SETTLED<TAB><key><TAB><outcome><TAB><writer><TAB><session8><TAB><direction or reason>` or `OPEN<TAB><key><TAB><reason>`, then, without `--key`, one `UNUSED<TAB><finding>` line per row that names no open held key. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail` and `records`, each record carrying a `row` field of `settled`, `open` or `unused`.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `RULINGS <settled> <open>` | 0 | the read ran, and its lines follow |
+| `USAGE` | 2 | a bad subcommand, option or value |
+| `ENV` | 3 | no `CLAUDE_CODE_SESSION_ID`, Python below 3.9, or a file beside the script could not load |
+| `NOTE_UNREADABLE` | 10 | the note is missing, is not UTF-8, or has no frontmatter the validator parses |
+| `REFUSED_BLOCKED` | 11 | the last sessions summary begins `execute-flow blocked:` or `seat-run blocked:` |
+| `NO_HELD` | 12 | no open `Finding held:` line, or with `--key` no `Finding held:` line for that key |
+| `STATE_UNREADABLE` | 13 | the state file could not be read |
+| `CHAIN_BROKEN` | 14 | the lead chain of a row's session loops or runs past 32 links |
+
+Guardrails:
+
+- A ruling is never a permission. No guard reads a run-ruling fact, and `verify.sh` keeps `run-rulings` out of `merge-grant.sh`, `merge-guard.sh` and `session-scratchpad.sh`.
+- The script writes nothing, with or without `--key`.
+
+Tests: `bash plugins/toolkit/scripts/tests/run-rulings/run-tests.sh` (56 behavior cases that run the script for real against fixture notes and a temporary state folder, one case per refusal reason, mode and wake rule. `verify.sh` also runs it under both bashes).
 
 ## resolve-models.sh
 
@@ -504,7 +548,7 @@ Read-only validator for the canonical plan-note contract defined by the `plan-gu
 
 Exit codes: `0` valid, `1` contract violation(s) (each printed as `VIOLATION: ...`), `2` usage error, unreadable path, or malformed frontmatter.
 
-**What it proves (mechanical contract only):** filename matches `plan - <slug>.md` with a kebab-case slug; a non-blank `plan:` matches the filename; `type: plan`; all 18 required frontmatter keys are present (`modules`/`repos` are validly blank for single-repo plans, but the keys must exist); `status` is a lifecycle value (`planning`, `review`, `approved`, `in-progress`, `completed`, `blocked`, `abandoned`); a `parent:` child sits in its parent's directory beside the parent note; session entries carry a date and summary with unique non-blank ids (blank ids allowed, never counted as duplicates); the twelve required headings exist; a thirteenth heading, Plain Language Summary, is also required, but only for plans whose frontmatter `created` date is on or after 2026-08-26 (the date the convention was adopted), so plans written before it are not retroactively broken; a plan at status completed carries a Remember: line (bullet or bare) under Plan Changes During Execution, outside a fenced block, after any Remember pass owed: line there, but only for plans whose frontmatter `created` date is on or after 2026-10-18 (the date the remember pass joined the workflow), so plans written before it are not retroactively broken; nothing links the retired `mr-description` artifact; and three optional keys are checked only when non-blank: `route` is `plan` or `execute`, with the old `direct-chain` and `direct-drive` still read as `execute`, `approved_by` is `user` or `lead-grant-<YYYY-MM-DD>`, and `brief` names a `brief - <name>.md` that sits beside the note or in a sibling directory. Unknown frontmatter keys (Mission Control's `worklogs`, `tracking`, `mockups`, …) are tolerated whatever their shape.
+**What it proves (mechanical contract only):** filename matches `plan - <slug>.md` with a kebab-case slug; a non-blank `plan:` matches the filename; `type: plan`; all 18 required frontmatter keys are present (`modules`/`repos` are validly blank for single-repo plans, but the keys must exist); `status` is a lifecycle value (`planning`, `review`, `approved`, `in-progress`, `completed`, `blocked`, `abandoned`); a `parent:` child sits in its parent's directory beside the parent note; session entries carry a date and summary with unique non-blank ids (blank ids allowed, never counted as duplicates); the twelve required headings exist; a thirteenth heading, Plain Language Summary, is also required, but only for plans whose frontmatter `created` date is on or after 2026-08-26 (the date the convention was adopted), so plans written before it are not retroactively broken; a plan at status completed carries a Remember: line (bullet or bare) under Plan Changes During Execution, outside a fenced block, after any Remember pass owed: line there, but only for plans whose frontmatter `created` date is on or after 2026-10-18 (the date the remember pass joined the workflow), so plans written before it are not retroactively broken; nothing links the retired `mr-description` artifact; and three optional keys are checked only when non-blank: `route` is `plan` or `execute`, with the old `direct-chain` and `direct-drive` still read as `execute`, `approved_by` is `user` or `lead-grant-<YYYY-MM-DD>`, and `brief` names a `brief - <name>.md` that sits beside the note or in a sibling directory. It also proves that a last sessions summary beginning `execute-flow finished:` leaves no `Finding held:` line and no `Finding confirmed:` line tagged `important` open under Plan Changes During Execution. Unknown frontmatter keys (Mission Control's `worklogs`, `tracking`, `mockups`, …) are tolerated whatever their shape.
 
 **What it deliberately does not judge:** prose quality, whether Implementation Steps show real code, plan completeness, topic-link resolution, or status-transition ordering — those remain human and model judgment (plan-critic and the approval gate).
 
@@ -512,7 +556,7 @@ Exit codes: `0` valid, `1` contract violation(s) (each printed as `VIOLATION: ..
 
 When it runs: the `plan-guide` skill requires a passing validation after every plan-note write, before presenting a plan for approval, before starting execution, and at session closure.
 
-Tests: `bash plugins/toolkit/scripts/tests/validate-plan/run-tests.sh` (68 behavior cases over 65 fixture notes plus a direct nonexistent-path case; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/validate-plan/run-tests.sh` (91 behavior cases over 88 fixture notes plus a direct nonexistent-path case, also run by `verify.sh`).
 
 ## validate-brief.py
 
@@ -576,7 +620,7 @@ A stage is one agent call: a `started` journal entry with its label and phase. I
 
 Output: one JSON object with `runs` (each run id with its summary `status`, null when no summary exists), `done` (the count of done stages), `open` (the labels of open stages), `stages` (run, label, occurrence, phase and state of each), `changedPaths` (the union, in first-seen order, of every done runner stage's `changedPaths`), `capture` (the label, `hash12` and `paths` of the newest done capture, a runner result that carries `diffPath` and `paths`, or null), `replay` (null without `--replay`), `from` (the `--from` label or null), and `blockedTree` (the `hash12` of the newest run's done `diff:blocked` capture, or null).
 
-`--from <label>` cuts the recorded stages for a journal resume of a blocked run. The label must match `^[a-z][a-z0-9-]*(:[a-z0-9-]+)*$`. A runner label keeps every stage before its first runner occurrence, so that stage and every later one runs live. `review` keeps the runner stages before the `review-mr` child and every child result that recorded one, so only the child agents that died run again, and `review:<label>` does the same and also drops that child label, so a verifier result a settle made stale runs again. A reviewer's own label begins `review:`, so `review:<label>` with no child of the stripped label names the child whose label is the whole value, as the `stages` output prints it. `plan:index` and a label with no recorded stage exit 1.
+`--from <label>` cuts the recorded stages for a journal resume of a blocked run. The label must match `^[a-z][a-z0-9-]*(:[a-z0-9-]+)*$`. A runner label keeps every stage before its first runner occurrence, so that stage and every later one runs live. `review` keeps the runner stages before the first `review-mr` child and only that child's results, the child stages from its first stage up to the next runner stage, so only its agents that died run again, and `review:<label>` does the same and also drops that child label, looked for only among those stages, so a verifier result a settle made stale runs again. A reviewer's own label begins `review:`, so `review:<label>` with no child of the stripped label names the child whose label is the whole value, as the `stages` output prints it. The fix round after such a cut runs live, so the runner stops replaying and the verify:untested child runs with no replay, and its recorded results, which the runner would leave unused, are dropped. `review:untested:<label>` exits 1 with `refused: the verify:untested child is not a resume point`, because that child runs only after the fix round and the cold read. `plan:index` and a label with no recorded stage exit 1.
 
 `--tree-hash <hash12>` takes the `hash12` of a live capture of the tree and exits 1 unless it equals `blockedTree`, so a resume never replays validation or review results over a tree that changed since the run blocked. A run with no `blockedTree` exits 1 too. `--replay` with `--from` needs `--tree-hash`.
 
@@ -595,9 +639,9 @@ Before it writes the copy, `--replay` checks that:
 
 `WRITER` holds `edit:check`, `implement:<n>`, `fix:<round>`, `fix:validation` and `doc:pass`. The writer-stage labels in it never change once a runner with a `REPLAY` line has shipped, because that runner's journals carry them. A renamed writer stage keeps its old label in `WRITER`.
 
-Exit codes: `0` on success, `1` when `--replay` refuses, a `--from` label has no recorded stage, `--tree-hash` does not match the run's blocked tree, or a run folder is not `<slug>/<session id>/subagents/workflows/<runId>` under `~/.claude/projects`, `2` on a `--replay` without `--plan` and `--repo-root`, a `--replay` with `--from` but no `--tree-hash`, a malformed `--from` or `--tree-hash`, an unreadable journal or summary, a non-JSON summary, a non-JSON journal line other than the last, or a journal entry that lacks a field the script reads, and `3` when `--replay` finds that the newest run may still be live. Every refusal goes to stderr as a `refused:` line.
+Exit codes: `0` on success, `1` when `--replay` refuses, a `--from` label has no recorded stage or names the verify:untested child, `--tree-hash` does not match the run's blocked tree, or a run folder is not `<slug>/<session id>/subagents/workflows/<runId>` under `~/.claude/projects`, `2` on a `--replay` without `--plan` and `--repo-root`, a `--replay` with `--from` but no `--tree-hash`, a malformed `--from` or `--tree-hash`, an unreadable journal or summary, a non-JSON summary, a non-JSON journal line other than the last, or a journal entry that lacks a field the script reads, and `3` when `--replay` finds that the newest run may still be live. Every refusal goes to stderr as a `refused:` line.
 
-Tests: `bash plugins/toolkit/scripts/tests/run-checkpoint/run-tests.sh` (71 behavior cases over synthetic journals and summaries). `verify.sh` also runs it.
+Tests: `bash plugins/toolkit/scripts/tests/run-checkpoint/run-tests.sh` (74 behavior cases over synthetic journals and summaries). `verify.sh` also runs it.
 
 ## slice-capture.py
 
@@ -606,7 +650,7 @@ Captures the uncommitted diff of one or several repo roots into one file, so the
 Invoke:
 
 ```bash
-python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]... [--repo-base '<dir>=<sha>']...
+python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha> --root <dir> [--repo <dir>]... [--repo-base '<dir>=<sha>']... [--since <file>]
 ```
 
 - `--scratch` is an absolute directory, created when missing, that receives `slice-<hash12>.diff`.
@@ -614,10 +658,11 @@ python3 "$PLUGIN_ROOT/scripts/slice-capture.py" --scratch <dir> --base <HEAD|sha
 - `--root` is the run root, an existing absolute directory. With no `--repo`, it is the one repo captured, and the capture is `git diff <base>` plus one `git diff --no-index -- /dev/null <file>` per untracked file, with `.claude/worktrees/` excluded.
 - Each `--repo` is an existing absolute directory equal to `--root` or under it, given once. With one or more, the script captures each in the order given, prefixes each diff header and each listed path with the repo's path relative to `--root`, and excludes from each repo every other `--repo` nested inside it, so a nested module is captured once.
 - Each `--repo-base '<dir>=<sha>'` gives one repo its own base in place of `--base`. The script splits it at the last `=`, `<dir>` must equal a given `--repo`, `<sha>` takes the same form as `--base`, and a dir is given once. A repo with no `--repo-base` keeps `--base`.
+- `--since <file>` names a file that holds an earlier output of the script, and the output then gains `changedSince`. A missing, unreadable or malformed file, or one with no `pathHashes` list, exits 2 with a `slice-capture: --since ...` line.
 
-Output: one JSON line with `diffPath`, `hash12` (the first 12 hex characters of the sha256 of the whole capture), `empty`, and `paths` (each changed and untracked path, relative to `--root`, read with `core.quotePath=false`). With `--repo`, it adds `parts`: one `{root, hash12, empty}` per repo for the bytes that repo added, so a change in one repo leaves the other parts' hashes unchanged. Exit `2` with one `slice-capture: <reason>` line on stderr for a bad argument, a failed git call, or a failed write. [context-git-tree-state-capture.md](context/context-git-tree-state-capture.md) lists the git quirks it handles.
+Output: one JSON line with `diffPath`, `hash12` (the first 12 hex characters of the sha256 of the whole capture), `empty`, `paths` (each changed and untracked path, relative to `--root`, read with `core.quotePath=false`), and `pathHashes`, one `{path, hash12}` per entry of `paths` in the same order, where `path` is the same string and `hash12` is the first 12 hex characters of the sha256 of the file's content under its own repo root, `link-<12 hex>` of a symlink's target, or `absent` for a path with no file. With `--since`, `changedSince` lists, sorted, each path whose hash differs from the earlier output or that appears in only one of the two lists, because a path in neither list equals the base in both trees. With `--repo`, it adds `parts`: one `{root, hash12, empty}` per repo for the bytes that repo added, so a change in one repo leaves the other parts' hashes unchanged. Exit `2` with one `slice-capture: <reason>` line on stderr for a bad argument, a failed git call, or a failed write. [context-git-tree-state-capture.md](context/context-git-tree-state-capture.md) lists the git quirks it handles.
 
-Tests: `bash plugins/toolkit/scripts/tests/slice-capture/run-tests.sh` (22 behavior cases over fixture repos: one root byte for byte as the single-repo capture, sibling and nested roots, per-repo bases, odd file names, part hashes, and bad arguments). `bash plugins/toolkit/scripts/tests/several-repos/run-tests.sh` (64 cases) runs the execute-flow section 2a, 2b and 11b command forms, the section 2a base warning read, the ship-flow cleanup commands, the plan-guide Closing step ancestry check and the ship-runner commit stage's staged-removal read, each checked verbatim against the skill or the runner that writes it, on fixture repos with no network, and ends with a five-root capture. `verify.sh` runs both. `scripts/tests/lib/several-repos-fixture.sh` is the shared several-repos layout that this suite, the worker-spawn suite and the merge guard suite source: a projects root that is no checkout, two repos with a bare origin and a plan worktree each, and a plan note that records both worktrees on `Seat: worktree` lines.
+Tests: `bash plugins/toolkit/scripts/tests/slice-capture/run-tests.sh` (30 behavior cases over fixture repos: one root byte for byte as the single-repo capture, sibling and nested roots, per-repo bases, odd file names, part hashes, per-path hashes, `--since`, and bad arguments). `bash plugins/toolkit/scripts/tests/several-repos/run-tests.sh` (64 cases) runs the execute-flow section 2a, 2b and 11b command forms, the section 2a base warning read, the ship-flow cleanup commands, the plan-guide Closing step ancestry check and the ship-runner commit stage's staged-removal read, each checked verbatim against the skill or the runner that writes it, on fixture repos with no network, and ends with a five-root capture. `verify.sh` runs both. `scripts/tests/lib/several-repos-fixture.sh` is the shared several-repos layout that this suite, the worker-spawn suite and the merge guard suite source: a projects root that is no checkout, two repos with a bare origin and a plan worktree each, and a plan note that records both worktrees on `Seat: worktree` lines.
 
 ## state.py
 
@@ -693,7 +738,7 @@ Guardrails:
 - A copy that finds a newer layout reads it and refuses to write. A failed upgrade leaves the file at its old layout.
 - `TOOLKIT_STATE_DIR` overrides the state folder for tests only.
 
-Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (293 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (311 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
 
 ## ship-opening.py
 
@@ -719,7 +764,7 @@ The start point rules, in the order the opening applies them, of which the closi
 4. Else, when the PR or MR is open, the start point is `merge`.
 5. Else the PR or MR is merged, and the start point is `release` only under `ceiling: merge`, there when the ask is the closing cleanup, when the merge commit lacks its tag or the tag's release entry under `tag_merge: true`, or when its latest post-merge state is `red`, `pending` or `unread`. Otherwise the script prints `ALREADY_MERGED`, which on a several-repos note is that repo's `merged` result, or `NOT_MERGED` on the closing cleanup.
 
-Output: one status line, an outcome code then detail. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail`, `planName`, `several`, `repoName`, `repoRoot`, `flowOutcome` and `records`, plus `recordCommand` on `FACT_MISSING` and `FACT_MISMATCH` and `handoff` on `HANDOFF_SET_HEAD`. Each record holds `name`, `result`, `root`, `main`, `worktree`, `branch`, `head`, `host`, `repoHeader`, `remotePath`, `defaultBranch`, `baseBranch`, `reviewer`, `reviewComment`, `reviewBot`, `reviewStatuses`, `noCiConfig`, `noPostMergeCi`, `ciScripts`, `template`, `templateText`, `tagTrigger`, `startAt`, `mr`, `mergedSha`, `tagName`, `recordedSha`, `merged`, `stopsAtMr`, `paths` and `dropped`, in that order. `result` is `opened`, `merged` on a several-repos note, or the refusal code of that repo. In the text form each record follows the status line as one tab-separated line in that order. On a several-repos note a repo whose `result` is `merged` never blocks another repo, and the top-level code is the first refusal in ship order.
+Output: one status line, an outcome code then detail. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail`, `planName`, `several`, `repoName`, `repoRoot`, `flowOutcome` and `records`, plus `recordCommand` on `FACT_MISSING` and `FACT_MISMATCH` and `handoff` on `HANDOFF_SET_HEAD`. Each record holds `name`, `result`, `root`, `main`, `worktree`, `branch`, `head`, `host`, `repoHeader`, `remotePath`, `defaultBranch`, `baseBranch`, `reviewer`, `reviewComment`, `reviewBot`, `reviewStatuses`, `noCiConfig`, `noPostMergeCi`, `ciScripts`, `template`, `templateText`, `tagTrigger`, `startAt`, `mr`, `mergedSha`, `tagName`, `recordedSha`, `merged`, `stopsAtMr`, `paths`, `dropped`, `stopsAtMrReasons` and `carriedCheck`, in that order. `result` is `opened`, `merged` on a several-repos note, or the refusal code of that repo. `stopsAtMrReasons` lists why the record stops at mr: `modules` on the project repo of a note with modules, and `carried-validation` on every record of a ship ask while `validate-plan.py`'s `carried_pending` finds, for any record's name, a `Finding for the PR:` line with no later `Carried fix:` line for its key or a `Carried fix:` line that no carried validation settled. `stopsAtMr` is true when the list is not empty. A `Carried validation: <sha> passed` line settles its own fix and every earlier one, and a failed line settles them only when the user's own `Validation step accepted: <n> (` line follows it for each step it names, so a ruling or any other settle line lifts no cap. On a several-repos note `carried_pending` rebuilds the key of a `<name>: Carried fix:` line with that repo's root prefix, the one the paths split uses, and a name with no root matches no key, so the cap stays on. `carriedCheck` is `{sha, since, status, fixOwed}` from the lines of the record's own name while its latest carried fix is unsettled, else null: `sha` is that fix, `since` the earliest unsettled fix, `status` `failed` when the latest carried validation line for `sha` reads failed and `none` otherwise, and `fixOwed` true while the note holds no `Finding for the PR:` line whose title begins `Carried validation failed on `. The closing cleanup sets no `carried-validation` reason and a null `carriedCheck`. In the text form each record follows the status line as one tab-separated line in that order. On a several-repos note a repo whose `result` is `merged` never blocks another repo, and the top-level code is the first refusal in ship order.
 
 Status lines and exit codes:
 
@@ -749,6 +794,7 @@ Status lines and exit codes:
 | `STATE_UNREADABLE <detail>` | 30 | `state.py get` printed no status line or a code other than `READ` |
 | `CALL_REFUSED <detail>` | 31 | a call matched no shape of the read lists |
 | `SEAT_DIFFERS <detail>` | 32 | the root is not the worktree git shows on the plan branch, and the detail names both |
+| `HELD_OPEN <detail>` | 33 | the note holds a `Finding held:` line that no later settle line closes, and the detail names the held keys |
 | `USAGE <detail>` | 2 | a bad subcommand, option or option value |
 | `ENV <detail>` | 3 | a file beside the script cannot load, a git read the script needs failed, or an unexpected error |
 
@@ -765,7 +811,7 @@ Guardrails:
 - The script hands over and never runs the command that sets origin's default branch.
 - `TOOLKIT_OPENING_TEST_CALL` makes one extra call through `read()` for the suite's refusal case, and works only when `state.py`'s `test_seams_on()` holds, which needs `TOOLKIT_STATE_DIR` set. `verify.sh` fails when another shipped file names it or a line of `ship-opening.py` names it without that gate.
 
-Tests: `bash plugins/toolkit/scripts/tests/ship-opening/run-tests.sh` (300 behavior cases that run the script for real on fixture repos under a temporary HOME, with recording `git`, `gh` and `glab` stubs first on `PATH` and the several-repos fixture. Its two Python 3.8 cases skip with their reason when no Python 3.8 is installed, and the `verify.sh` floor leaves them out).
+Tests: `bash plugins/toolkit/scripts/tests/ship-opening/run-tests.sh` (329 behavior cases that run the script for real on fixture repos under a temporary HOME, with recording `git`, `gh` and `glab` stubs first on `PATH` and the several-repos fixture. Its two Python 3.8 cases skip with their reason when no Python 3.8 is installed, and the `verify.sh` floor leaves them out).
 
 ## vault-index.py
 

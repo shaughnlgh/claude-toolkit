@@ -21,7 +21,7 @@ OUTCOMES = {
     "SUMMARY_UNKNOWN": 14, "FACT_MISSING": 15, "FACT_MISMATCH": 16, "EXECUTE_OWNS": 17, "ENV_OLD": 18, "NOT_READY": 19,
     "CLOSING_OWED": 20, "HANDOFF_SET_HEAD": 21, "NO_BRANCH": 22, "NO_WORKTREE": 23, "REFUSED_BRANCH": 24, "REFUSED_MODULE": 25,
     "LOCK_UNREADABLE": 26, "ALREADY_MERGED": 27, "NOT_MERGED": 28, "HOST_READ_FAILED": 29, "STATE_UNREADABLE": 30,
-    "CALL_REFUSED": 31, "SEAT_DIFFERS": 32,
+    "CALL_REFUSED": 31, "SEAT_DIFFERS": 32, "HELD_OPEN": 33,
 }
 # Every file the opening, the state command, the validator, the vault file command and section 8's plan-guide load after the worktree is gone, from the plugin root.
 COPY_SET = ('scripts/state.py', 'scripts/validate-plan.py', 'scripts/ship-opening.py', 'scripts/lib/observe.py',
@@ -29,7 +29,7 @@ COPY_SET = ('scripts/state.py', 'scripts/validate-plan.py', 'scripts/ship-openin
 FIELDS = ('name', 'result', 'root', 'main', 'worktree', 'branch', 'head', 'host', 'repoHeader', 'remotePath', 'defaultBranch',
           'baseBranch', 'reviewer', 'reviewComment', 'reviewBot', 'reviewStatuses', 'noCiConfig', 'noPostMergeCi', 'ciScripts',
           'template', 'templateText', 'tagTrigger', 'startAt', 'mr', 'mergedSha', 'tagName', 'recordedSha', 'merged', 'stopsAtMr',
-          'paths', 'dropped')
+          'paths', 'dropped', 'stopsAtMrReasons', 'carriedCheck')
 ACCEPTED = ('execute-finished', 'execute-finished-seat-fix', 'direct-finished', 'direct-finished-seat-fix', 'seat-finished',
             'ship-stopped', 'ship-finished', 'ship-finished-cleanup')
 EXECUTE_OWNED = ('execute-started', 'execute-blocked', 'execute-adjudicating', 'seat-started', 'seat-blocked')
@@ -497,7 +497,7 @@ def new_record(b: dict) -> dict:
     rec = dict.fromkeys(FIELDS)
     rec.update({'name': b['name'], 'main': b.get('main'), 'branch': b['branch'], 'worktree': '', 'reviewStatuses': [], 'ciScripts': [],
                 'noCiConfig': False, 'noPostMergeCi': False, 'merged': False, 'stopsAtMr': False, 'paths': [], 'dropped': [],
-                'recordedSha': ''})
+                'recordedSha': '', 'stopsAtMrReasons': []})
     return rec
 
 
@@ -731,6 +731,14 @@ def run_block(ctx: dict, b: dict) -> dict:
     return rec
 
 
+def root_prefixes(roots: list, repo_root: str) -> list:
+    prefixes = []
+    for root in roots:
+        rel = os.path.relpath(os.path.realpath(root), os.path.realpath(repo_root)) if root else None
+        prefixes.append(None if rel is None or rel.startswith('..') else ('' if rel == '.' else rel + '/'))
+    return prefixes
+
+
 def split_paths(paths_file: str | None, roots: list, repo_root: str) -> list:
     staged = []
     if paths_file:
@@ -739,10 +747,7 @@ def split_paths(paths_file: str | None, roots: list, repo_root: str) -> list:
                 staged = [x.strip() for x in f.read().splitlines() if x.strip()]
         except FileNotFoundError:
             raise Stop('USAGE', 'the paths file %s does not exist' % paths_file) from None
-    prefixes = []
-    for root in roots:
-        rel = os.path.relpath(os.path.realpath(root), os.path.realpath(repo_root)) if root else None
-        prefixes.append(None if rel is None or rel.startswith('..') else ('' if rel == '.' else rel + '/'))
+    prefixes = root_prefixes(roots, repo_root)
     out = [[] for _ in roots]
     for p in staged:
         best = max((i for i, pre in enumerate(prefixes) if pre is not None and p.startswith(pre)), key=lambda i: len(prefixes[i]), default=None)
@@ -757,6 +762,9 @@ def open_ask(args, base: dict) -> tuple:
     if not VP.SLUG_RE.match(plan):
         raise Stop('BAD_VALUE', 'plan %s fails the slug rule' % plan)
     base['planName'] = plan
+    held = VP.open_held(body)
+    if held:
+        raise Stop('HELD_OPEN', '%d held findings are open on the note: %s' % (len(held), ', '.join(held)))
     status = text_key(fm, 'status')
     if status not in ('in-progress', 'completed'):
         raise Stop('REFUSED_STATUS', 'the note is status %s' % (status or 'blank'))
@@ -793,8 +801,16 @@ def open_ask(args, base: dict) -> tuple:
     for b, paths in zip(blocks, split_paths(args.paths_file, pre_roots, repo_root or projects_root)):
         b['paths'] = paths
     records = [run_block(ctx, b) for b in blocks]
+    prefixes = {} if not several else {b['name']: p for b, p in zip(blocks, root_prefixes(pre_roots, repo_root or projects_root))
+                                       if p is not None}
+    names = [b['name'] for b in blocks] if several else [None]
+    pending = {n: VP.carried_pending(body, prefixes, n) for n in names}
+    carried_cap = args.ask == 'ship' and any(p['findings'] or p['sha'] for p in pending.values())
     for b, rec in zip(blocks, records):
-        rec['stopsAtMr'] = bool(b.get('stopsAtMr'))
+        mine = pending[b['name'] if several else None]
+        rec['stopsAtMrReasons'] = (['modules'] if b.get('stopsAtMr') else []) + (['carried-validation'] if carried_cap else [])
+        rec['stopsAtMr'] = bool(rec['stopsAtMrReasons'])
+        rec['carriedCheck'] = {k: mine[k] for k in ('sha', 'since', 'status', 'fixOwed')} if args.ask == 'ship' and mine['sha'] else None
     first_top = next(r for b, r in zip(blocks, records) if b['kind'] == 'top')
     base.update({'repoName': first_top['name'], 'repoRoot': records[0]['root'] if not several else repo_root})
     outcome, detail, extra = 'OPENED', '%d repo%s opened' % (len(records), '' if len(records) == 1 else 's'), {}

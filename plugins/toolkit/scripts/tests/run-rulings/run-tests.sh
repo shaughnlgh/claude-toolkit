@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Behavior suite for run-rulings.py. Every case runs the script for real against a fixture plan note and a state folder under mktemp -d,
+# with worker-entry, lead-succession and run-ruling rows written through state.py and CLAUDE_CODE_SESSION_ID set per case.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
+RR="$TOOLKIT/scripts/run-rulings.py"
+STATE="$TOOLKIT/scripts/state.py"
+. "$TOOLKIT/scripts/tests/lib/suite.sh"
+suite_args "$@"
+SUITE_SCRIPT="$RR"
+suite_tmp
+T="$(cd "$SUITE_TMP" && pwd -P)"
+unset CLAUDE_CODE_SESSION_ID TOOLKIT_TEST_SEAMS
+export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/config"
+mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR"
+
+L=11111111-1111-4111-8111-111111111111
+L2=22222222-2222-4222-8222-222222222222
+X=33333333-3333-4333-8333-333333333333
+W=a1a1a1a1-0000-4000-8000-000000000001
+W2=a2a2a2a2-0000-4000-8000-000000000002
+P=fixture-plan
+K1="src/a.sh: open check"
+K2="src/b.sh: gap"
+TAB=$'\t'
+
+N=0
+NOTE="" SESS="" CHANGES=""
+# Starts a case: its own state folder and note, the worker W's own sessions entry, and two open held findings.
+case_() {
+  N=$((N + 1)); C="$T/c$N"; mkdir -p "$C"
+  export TOOLKIT_STATE_DIR="$C/state"
+  NOTE="$C/plan - $P.md"
+  SESS="$(entry "$W" worker-execute-p1 'execute-flow adjudicating: 2 findings')"
+  CHANGES="$(held "$K1")"$'\n'"$(held "$K2")"
+}
+entry() { printf '  - date: 2026-12-18\n    id: %s\n    name: %s\n    summary: %s\n' "$1" "$2" "$3"; }
+held() { printf -- '- Finding held: %s [important, score 0.7, final 0.7, bar 0.6] (the approach may be off)' "$1"; }
+writenote() { printf -- '---\ntype: plan\nplan: %s\nsessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$P" "$SESS" "$P" "$CHANGES" > "$NOTE"; }
+st() { python3 -I "$STATE" "$@" >/dev/null; }
+# wentry <worker> <lead> [<event> <from>]: the worker-entry row worker-records.py record writes.
+wentry() {
+  local from=""; [ -z "${4:-}" ] || from=",\"from_session\":\"$4\""
+  st put --plan - --kind worker-entry --writer script --session "$2" --value "{\"worker_session\":\"$1\",\"name\":\"worker-execute-p1\",\"type\":\"execute\",\"plan\":\"$P\",\"lead_session\":\"$2\",\"spawned_by\":\"$2\",\"event\":\"${3:-spawned}\",\"cwd\":\"$T\"$from}"
+}
+succ() { st put --plan - --kind lead-succession --writer script --session "$1" --value "{\"session\":\"$1\",\"previous\":\"$2\"}"; }
+# rule <session> <writer flag> <finding> <outcome> <reason> [<direction>] [<run>]: a run-ruling row stamped with <session>.
+rule() {
+  local dir=""; [ -z "${6:-}" ] || dir=",\"direction\":\"$6\""
+  CLAUDE_CODE_SESSION_ID="$1" st put --plan "$P" --kind run-ruling $2 --value "{\"run_id\":\"${7:-run-1}\",\"finding\":\"$3\",\"outcome\":\"$4\",\"reason\":\"$5\"$dir}"
+}
+# read_ <session> [args]: the read as the calling session.
+read_() { local me=$1; shift; writenote; run env CLAUDE_CODE_SESSION_ID="$me" python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1 "$@"; }
+has() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
+line_ok() { if has "$2"; then ok "$1"; else no "$1" "$(printf '%s' "$OUT" | tr '\n' '|')"; fi; }
+code_ok() { if [ "${STATUS%% *}" = "$2" ] && want_code "$2"; then ok "$1"; else no "$1" "$STATUS (exit $CODE)"; fi; }
+S="$(echo "$L" | cut -c1-8)"
+
+if suite_case main; then
+
+# Refusals
+case_; wentry "$W" "$L"; rule "$W" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "own-session: a script row stamped with the executing session settles nothing" "OPEN${TAB}$K1${TAB}own-session"
+case_; wentry "$W" "$L"; rule "$W" --by-user "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "own-session: a person row stamped with the executing session in a worker settles nothing" "OPEN${TAB}$K1${TAB}own-session"
+case_; wentry "$W" "$L"; rule "$X" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "not-on-lead-chain: a row from a session off the lead chain settles nothing" "OPEN${TAB}$K1${TAB}not-on-lead-chain"
+case_; wentry "$W" "$L"; wentry "$W2" "$L"; succ "$W2" "$L"; rule "$W2" "--writer script" "$K1" for-the-pr "real" "rewrite the guard"
+read_ "$W"; line_ok "worker-on-lead-chain: a sibling worker that links itself to the lead settles nothing" "OPEN${TAB}$K1${TAB}worker-on-lead-chain"
+case_; wentry "$W" "$L"; wentry "$W2" "$L"; succ "$L2" "$W2"; succ "$W2" "$L"; rule "$L2" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "worker-on-lead-chain: a chain to the lead through a worker session settles nothing" "OPEN${TAB}$K1${TAB}worker-on-lead-chain"
+case_; rule "$L" "--writer script" "$K1" did-not-matter "fine"; rule "$L" "--writer script" "$K2" intentional "by design"
+read_ "$W"
+{ has "OPEN${TAB}$K1${TAB}worker-record-missing" && has "OPEN${TAB}$K2${TAB}worker-record-missing"; } \
+  && ok "worker-record-missing: every lead row settles nothing on a worker note with no worker record" || no "worker-record-missing lead rows" "$OUT"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$X" "--writer script" "$K1" did-not-matter "fine"
+read_ "$L"; line_ok "not-person: a script row in a session that is not a worker settles nothing" "OPEN${TAB}$K1${TAB}not-person"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "use x]: then y"
+read_ "$W"; line_ok "direction-malformed: a for-the-pr direction holding ]: settles nothing" "OPEN${TAB}$K1${TAB}direction-malformed"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "$(printf '%01001d' 0)"
+read_ "$W"; line_ok "direction-malformed: a for-the-pr direction over 1000 characters settles nothing" "OPEN${TAB}$K1${TAB}direction-malformed"
+case_; wentry "$W" "$L"; D1000="$(printf '%01000d' 0)"; rule "$L" "--writer script" "$K1" for-the-pr "real" "$D1000"
+read_ "$W"; line_ok "direction: a for-the-pr direction of exactly 1000 characters settles" "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}$D1000"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "see x [nit"
+read_ "$W"; line_ok "reason-malformed: a reason holding a space and [ settles nothing" "OPEN${TAB}$K1${TAB}reason-malformed"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" intentional "see x]: y"
+read_ "$W"; line_ok "reason-malformed: a reason holding ]: settles nothing" "OPEN${TAB}$K1${TAB}reason-malformed"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"
+CLAUDE_CODE_SESSION_ID="$L" st withdraw --plan "$P" --kind run-ruling --key run-1 --key "$K1" --reason "ruled in error" --writer script
+read_ "$W"; line_ok "a withdrawn latest row means no ruling" "OPEN${TAB}$K1${TAB}no-ruling"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine" "" run-2
+read_ "$W"
+{ has "OPEN${TAB}$K1${TAB}no-ruling" && ! printf '%s' "$OUT" | grep -q '^UNUSED'; } && ok "a row for another run id is not read" || no "another run id" "$OUT"
+case_; CHANGES="$(held "api: $K1")"; wentry "$W" "$L"; rule "$L" "--writer script" "web: $K1" did-not-matter "fine"
+read_ "$W"
+{ has "OPEN${TAB}api: $K1${TAB}no-ruling" && has "UNUSED${TAB}web: $K1"; } \
+  && ok "a ruling for a root-prefixed finding that names another repo settles nothing and prints UNUSED" || no "root prefix" "$OUT"
+case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'execute-flow blocked: the fix stage died')"; wentry "$W" "$L"
+read_ "$W"; code_ok "a run whose last summary begins execute-flow blocked: prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; SESS="$(entry "$W" worker-execute-p1 'seat-run blocked: step 3 failed')"; wentry "$W" "$L"
+read_ "$W"; code_ok "a run whose last summary begins seat-run blocked: prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; CHANGES="Fix rounds used: 1"
+read_ "$W"; code_ok "a note with no open Finding held: line prints NO_HELD" NO_HELD
+case_; writenote; run env -u CLAUDE_CODE_SESSION_ID python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1
+code_ok "a missing CLAUDE_CODE_SESSION_ID prints ENV" ENV
+case_; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$RR" read --note "$C/absent.md" --plan "$P" --run run-1
+code_ok "an unreadable note prints NOTE_UNREADABLE" NOTE_UNREADABLE
+case_; printf '# no frontmatter\n' > "$C/bare.md"; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$RR" read --note "$C/bare.md" --plan "$P" --run run-1
+code_ok "a note with no frontmatter block prints NOTE_UNREADABLE" NOTE_UNREADABLE
+case_; wentry "$W" "$L"; succ "$L2" "$X"; succ "$X" "$L2"; rule "$L2" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; code_ok "a lead chain that loops prints CHAIN_BROKEN" CHAIN_BROKEN
+case_; mkdir -p "$TOOLKIT_STATE_DIR"; printf 'not a database at all, only text\n' > "$TOOLKIT_STATE_DIR/state.db"
+read_ "$W"; code_ok "an unreadable state file prints STATE_UNREADABLE" STATE_UNREADABLE
+case_; writenote; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$RR" read --note "$NOTE" --plan "$P"
+code_ok "a read with no --run prints USAGE" USAGE
+case_; writenote; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1 --writer script
+code_ok "an unknown option prints USAGE" USAGE
+case_; CHANGES="$CHANGES"$'\n'"- Validation step held: 3. Run the suite (fails on the base too)"; wentry "$W" "$L"
+rule "$L" "--writer script" "3. Run the suite" did-not-matter "fine"
+read_ "$W"
+{ has "UNUSED${TAB}3. Run the suite" && has "RULINGS 0 2"; } && ok "a row naming a held Validation Step's first line settles nothing and prints UNUSED" || no "validation step row" "$OUT"
+
+# Accepting cases
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "guarded upstream"
+read_ "$W"; line_ok "a lead script row settles its held finding" "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}script${TAB}$S${TAB}guarded upstream"
+code_ok "a read that settles prints RULINGS" RULINGS
+line_ok "the status line counts settled and open held findings" "RULINGS 1 1"
+case_; wentry "$W" "$L"; succ "$L2" "$L"; rule "$L2" "--writer script" "$K1" intentional "by design"
+read_ "$W"; line_ok "a row from a later session on the lead chain settles" "SETTLED${TAB}$K1${TAB}intentional${TAB}script${TAB}22222222${TAB}by design"
+case_; wentry "$W" "$L"; rule "$L" --by-user "$K1" did-not-matter "the user said so"
+read_ "$W"; line_ok "a person row the lead wrote on the user's words settles" "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}person${TAB}$S${TAB}the user said so"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$X" --by-user "$K1" intentional "by design"
+read_ "$L"; line_ok "other-session: a person row from another session settles nothing in a session that is not a worker with its own entry" "OPEN${TAB}$K1${TAB}other-session"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "first"; rule "$L" "--writer script" "$K1" intentional "second"
+read_ "$W"; line_ok "the latest of two rows for one finding settles" "SETTLED${TAB}$K1${TAB}intentional${TAB}script${TAB}$S${TAB}second"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$W"; line_ok "a for-the-pr row prints its direction" "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}move the check into the guard"
+case_; CHANGES="$CHANGES"$'\n'"- Finding did not matter: $K1"; wentry "$W" "$L"; rule "$L" "--writer script" "$K2" did-not-matter "fine"
+read_ "$W"
+{ ! printf '%s' "$OUT" | grep -q "^[A-Z]*${TAB}$K1${TAB}" && has "RULINGS 1 0"; } && ok "a held finding settled on the note is not offered again" || no "settled held" "$OUT"
+case_
+read_ "$W"
+{ has "OPEN${TAB}$K1${TAB}no-ruling" && has "OPEN${TAB}$K2${TAB}no-ruling" && has "RULINGS 0 2"; } \
+  && ok "an empty state file leaves every held finding open with reason no-ruling" || no "empty state" "$OUT"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W" --format json
+printf '%s' "$OUT" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d["records"]; sys.exit(0 if d["outcome"]=="RULINGS" and r[0]["row"]=="settled" and r[1]=={"row":"open","key":"src/b.sh: gap","reason":"no-ruling"} else 1)' \
+  && ok "--format json prints one object with the settled and open records" || no "json form" "$OUT"
+run python3 -I "$RR" --outcomes
+check_lines="$(printf '%s\n' "$OUT" | awk '{print $2}' | tr '\n' ' ')"
+[ "$check_lines" = "RULINGS USAGE ENV NOTE_UNREADABLE REFUSED_BLOCKED NO_HELD STATE_UNREADABLE CHAIN_BROKEN " ] && ok "--outcomes lists every code" || no "--outcomes" "$OUT"
+
+# Key cases
+FPR="- Finding for the PR: $K1 [important, score 0.7, final 0.7] (ruled by $S): move the check into the guard"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
+writenote; before="$(shasum -a 256 "$NOTE")"; rows_before="$(python3 -I "$STATE" get --plan "$P" --kind run-ruling --history | wc -l)"
+read_ "$W" --key "$K1"
+line_ok "--key on a held key section 8 settled for the PR, with a live lead for-the-pr row, prints SETTLED with its direction" \
+  "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}move the check into the guard"
+{ [ "$before" = "$(shasum -a 256 "$NOTE")" ] && [ "$rows_before" = "$(python3 -I "$STATE" get --plan "$P" --kind run-ruling --history | wc -l)" ]; } \
+  && ok "--key read writes nothing to the note or the state file" || no "--key writes" "changed"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; wentry "$W" "$L"
+read_ "$W" --key "$K1"; line_ok "--key on a Finding for the PR: line holding , ruled by with no run-ruling fact prints OPEN no-ruling" "OPEN${TAB}$K1${TAB}no-ruling"
+case_; wentry "$W" "$L"
+read_ "$W" --key "src/c.sh: other"; code_ok "--key on a key with no Finding held: line prints NO_HELD" NO_HELD
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$SESS"$'\n'"$(entry "$W2" worker-ship-p1 'worker-ship-p1: in progress')"
+wentry "$W2" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$W2" --key "$K1"; line_ok "--key from a ship worker that claimed its spawn placeholder entry prints SETTLED for a lead for-the-pr row" \
+  "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}move the check into the guard"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$SESS"$'\n'"  - date: 2026-12-18"$'\n'"    summary: \"worker-ship-p1: in progress\""$'\n'"    id:"$'\n'"    name: \"worker-ship-p1\""
+wentry "$W2" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$W2" --key "$K1"; line_ok "--key from a ship worker whose spawn placeholder entry is unclaimed prints worker-record-missing" "OPEN${TAB}$K1${TAB}worker-record-missing"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$X" --by-user "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$L" --key "$K1"
+{ has "OPEN${TAB}$K1${TAB}other-session" && ! printf '%s' "$OUT" | grep -qF "move the check into the guard"; } \
+  && ok "--key other-session: a for-the-pr person row from another session in a session that is not a worker prints OPEN with no direction" || no "--key other-session" "$OUT"
+case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$L" --by-user "$K1" for-the-pr "real" "move the check into the guard"
+read_ "$L" --key "$K1"; line_ok "--key mode: a for-the-pr person row stamped with the calling session in a session that is not a worker prints SETTLED with its direction" \
+  "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}person${TAB}$S${TAB}move the check into the guard"
+
+# Mode and wake cases
+case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'lead closing step')"; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "mode: a later lead entry after the worker's own entry keeps worker mode and the lead's script row settles" \
+  "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}script${TAB}$S${TAB}fine"
+rule "$W" --by-user "$K2" did-not-matter "mine"
+read_ "$W"; line_ok "mode: on that note the worker's own --by-user row prints own-session" "OPEN${TAB}$K2${TAB}own-session"
+case_; SESS="$(entry "$W" execute-p1 'execute-flow adjudicating: 2 findings')"; wentry "$W" "$L"; rule "$W" --by-user "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "mode: a worker entry in the state file keeps worker mode when the note entry name lacks worker-, so the worker's own row prints own-session" "OPEN${TAB}$K1${TAB}own-session"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$W" --by-user "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "mode: a row stamped with the calling session prints own-session in pending mode" "OPEN${TAB}$K1${TAB}own-session"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$L" --by-user "$K1" intentional "user typed it"
+read_ "$L"; line_ok "mode: a person row stamped with the calling session settles in a session that is not a worker" \
+  "SETTLED${TAB}$K1${TAB}intentional${TAB}person${TAB}$S${TAB}user typed it"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$L" "--writer script" "$K1" intentional "my reading"
+read_ "$L"; line_ok "mode: a script row stamped with the calling session prints not-person in a session that is not a worker" "OPEN${TAB}$K1${TAB}not-person"
+case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"; rule "$L" "--writer script" "$K2" intentional "by design"
+read_ "$W2"
+{ has "OPEN${TAB}$K1${TAB}worker-record-missing" && has "OPEN${TAB}$K2${TAB}worker-record-missing"; } \
+  && ok "woken: a new session id with no sessions entry and no record reads pending and prints worker-record-missing for each lead row" || no "woken pending" "$OUT"
+case_; SESS="$SESS"$'\n'"$(entry "$W2" worker-execute-p1 'execute-flow adjudicating: 2 findings')"; wentry "$W" "$L"
+rule "$L" "--writer script" "$K1" did-not-matter "fine"; rule "$L" "--writer script" "$K2" intentional "by design"
+read_ "$W2"
+{ has "OPEN${TAB}$K1${TAB}worker-record-missing" && has "OPEN${TAB}$K2${TAB}worker-record-missing"; } \
+  && ok "woken: a new id with a worker- sessions entry and no record prints worker-record-missing for each lead row" || no "woken no record" "$OUT"
+wentry "$W2" "$L" woken "$W"
+read_ "$W2"; line_ok "woken: after a woken worker-entry row for the new id, as record --woken-from writes it, the lead's script row settles" \
+  "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}script${TAB}$S${TAB}fine"
+case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$X" --by-user "$K1" intentional "by design"
+read_ "$W"; line_ok "mode: a calling session with no sessions entry on a note with no worker- entry reads pending and prints worker-record-missing for a person row" \
+  "OPEN${TAB}$K1${TAB}worker-record-missing"
+
+fi
+
+# Review cases
+
+suite_end

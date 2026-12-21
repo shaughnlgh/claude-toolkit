@@ -65,6 +65,9 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md): Ship opening reads facts and checks worktrees.
 - [`0035`](decisions/0035-worker-records-follow-the-lead-chain.md): Worker records follow the lead chain. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md), [`0020`](decisions/0020-lead-owns-plan-worktrees.md), [`0021`](decisions/0021-lead-removes-workers-through-a-script.md), [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md) and [`0023`](decisions/0023-lead-never-runs-the-plan-or-execute-flow.md).
 - [`0036`](decisions/0036-receipts-are-observed-not-reported.md): Receipts are observed, not reported.
+- [`0037`](decisions/0037-held-findings-settle-by-ruling.md): Held findings settle by ruling.
+- [`0038`](decisions/0038-validation-steps-declare-what-they-cover.md): Validation Steps declare what they cover.
+- [`0039`](decisions/0039-lower-bar-paths-and-one-test-for-untested-findings.md): Lower-bar paths and one test for untested findings.
 
 ## Context notes
 
@@ -77,6 +80,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-plan-note-section-checks.md`](context/context-plan-note-section-checks.md): Plan note section checks.
 - [`context-plugin-packaging.md`](context/context-plugin-packaging.md): Plugin packaging.
 - [`context-review-scoring.md`](context/context-review-scoring.md): Review scoring.
+- [`context-run-rulings.md`](context/context-run-rulings.md): Run rulings reader.
 - [`context-script-status-lines.md`](context/context-script-status-lines.md): Script status lines.
 - [`context-ship-flow-constraints.md`](context/context-ship-flow-constraints.md): Ship flow constraints.
 - [`context-state-file.md`](context/context-state-file.md): State file.

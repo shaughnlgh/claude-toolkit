@@ -27,6 +27,10 @@ The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the sta
 
 The lead's step after the user says a plan is merged or abandoned. Its stop item removes the plan's workers, it runs the cleanup, and on a merged plan a ship worker started with `--main` runs the ship flow with the closing cleanup ask. On a merged plan it also reads the post-merge runs of the merge commit and reruns a failed one once, under any ceiling. A several-repos plan runs it once per repo from the projects root, hands each repo's cleanup, and finalizes only once every repo is settled. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md) and [ADR 0021](decisions/0021-lead-removes-workers-through-a-script.md).
 
+### Covers line
+
+The body line `Covers: <path>, <path>` in a Validation Step, naming the repo files, or directories ending in `/`, whose change makes the step rerun in a middle validation pass. A step without one reruns in every middle pass, and in the last pass only when it has no real result on the final tree. See [ADR 0038](decisions/0038-validation-steps-declare-what-they-cover.md).
+
 ### Draft MR
 
 An MR or PR the ship flow opens as a draft when the plan asks for one, marks ready once the pipeline is green, and assigns to its reviewer once the bot threads are settled. See [ADR 0019](decisions/0019-draft-mr-opens-at-first-push.md).
@@ -59,6 +63,10 @@ The grill the crawl runs on the wayfinder route, before the work is split into c
 
 A skill whose name ends in `-guide`, the manual a session follows by hand. `plan-guide` holds the plan note contract: artifact locations, naming, frontmatter and sections, the planning steps, the status lifecycle, session recording, and session closure. `execution-guide` holds the execution steps, the progress report format, the Doc Update Pass, and the runtime-evidence debugging method. The flows run the same work for you, and `plan-flow` and `execute-flow` read these guides where they need the contract.
 
+### Hold
+
+The state of a confirmed finding at or above its hold bar, its `bar` when that is above 0, else 0.6, so a doc finding's bar of 0 holds at 0.6, that is still open after its one fix round. The execute run records a `Finding held:` line and finishes its stages, and the finding stays unsettled until a [ruling](#ruling), the cap split, or the ship run's fix under a for-the-pr ruling settles it. See [ADR 0037](decisions/0037-held-findings-settle-by-ruling.md).
+
 ### Investigate
 
 The route for a brief whose outcome is a finding and not a change, run by an `investigate` worker that changes no repo file and reports the finding to the lead.
@@ -83,9 +91,17 @@ All brief notes of a project whose `status` is open.
 
 The `## Lead's notes` section of a brief note, below the user's words, with the items, the decisions made on the user's behalf, and what waits on the user. The lead never edits the user's sections above it.
 
+### Lower-bar path
+
+A path listed under `## Lower-bar paths` in `REVIEW.md` on the base branch, where the reproduction and fix bar for a code finding is 0.3 instead of 0.6. A repo with no such section has none. See [ADR 0039](decisions/0039-lower-bar-paths-and-one-test-for-untested-findings.md).
+
 ### Model ceiling
 
 The strongest model any agent or worker session a lead starts may run on, Opus, unless the user named a higher model in a run option or in their own `~/.claude/toolkit-models.json`. See [ADR 0016](decisions/0016-opus-model-ceiling.md).
+
+### Once step
+
+A Validation Step marked `[once]` after its number, a paid or slow step that the execute run runs in exactly one pass, its own `verify:once` pass on the final tree. A failed once step is held, and it never runs again without the user's `Once step rerun:` line. See [ADR 0038](decisions/0038-validation-steps-declare-what-they-cover.md).
 
 ### Outcome code
 
@@ -131,6 +147,10 @@ The once-per-slice step that routes the durable facts a slice surfaced. One `imp
 
 A `Reviewed by user: <sha>` plan note line naming a commit the user read, which the ship flow's merge check accepts as part of the shipping record. Only the user writes it, or the lead on the user's typed word.
 
+### Ruling
+
+A `run-ruling` [fact](#fact-kind) that settles one held finding as did not matter, intentional or for the PR, written by the worker's lead or on the user's own words, and read only by `run-rulings.py` for execute-flow section 8 and the ship flow's direction read. It is never a permission. See [ADR 0037](decisions/0037-held-findings-settle-by-ruling.md).
+
 ### Run fact
 
 One recorded fact about a run, such as a worker's state, a step's result or a seat's holder. The [state file](#state-file) holds it.
@@ -174,6 +194,10 @@ The one question, asked before any branch or plan name is derived for work with 
 ### Topic recall
 
 The lookup `scripts/topic-recall.py` runs over the vault's topic notes and, when given `--repo-root`, the repo's `docs/` folder. It ranks hits by the query words found in each title and summary. The session-start hook injects the top hits for the current repo. `plan-guide`, `execution-guide`, and `crawl` run it with the task words before they read code.
+
+### Untested finding
+
+A review finding no verifier returned a verdict on, recorded `Finding untested:`. An important one is held for a [ruling](#ruling), and any other stays under To settle. An unreproduced finding differs: a verifier tried it and could not reproduce it. See [ADR 0039](decisions/0039-lower-bar-paths-and-one-test-for-untested-findings.md).
 
 ### Vault
 

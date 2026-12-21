@@ -267,6 +267,52 @@ printf -- '---\ntype: topic\nsummary: Topic index case.\n---\n' > "$VB/Projects/
 out="$(HOME="$BASE/h-both" bash "$VFS" topic-index 2>&1)"; rc=$?
 [ $rc -eq 0 ] && grep -q 'Index Case' "$VB/INDEX.md" && ok "47 topic-index writes the vault root INDEX.md" || no "47 topic-index writes the vault root INDEX.md" "rc=$rc $out"
 
+# Covers, once and --changed cases: one note whose Validation Steps carry each marker and Covers form.
+printf '## Validation Steps\n\n1. Run the suite.\n   Covers: src/\n2. [once] Run the paid check.\n   Covers: pay/\n3. Run the lint.\n4. [e2e] [shots] [once] Run the browser check.\n   Covers: web/a.js\n5. Run x, then [once] more.\n   Covers: a/\n   Covers: b/\n6. Run y.\n   Covers: src/*.py\n7. Run the api check.\n   Covers: api/src/\n\n## Risks\n' > "$V/Projects/plan - cov.md"
+# $1 key, $2 Validation Step number from 1, rest extra index args -> that step's value as JSON, or the index output when it is not JSON.
+step() {
+  local k="$1" n="$2" out; shift 2
+  out="$(run index 'Projects/plan - cov.md' "$@")"
+  printf '%s' "$out" | python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["validationSteps"][int(sys.argv[2]) - 1].get(sys.argv[1])))' "$k" "$n" 2>/dev/null || printf '%s' "$out"
+}
+# $1 file name under BASE, rest lines -> its path.
+changed() { local f="$BASE/$1"; shift; : > "$f"; [ $# -eq 0 ] || printf '%s\n' "$@" > "$f"; printf '%s' "$f"; }
+eq() { [ "$2" = "$3" ] && ok "$1" || no "$1" "got $2, wanted $3"; }
+
+eq "48 covers lists a step's Covers entries" "$(step covers 4)" '["web/a.js"]'
+eq "49 covers is empty for a step with no Covers line" "$(step covers 3)" '[]'
+eq "50 coversError names a step with two Covers lines" "$(step coversError 5)" '"two Covers lines"'
+eq "51 coversError names a malformed Covers line" "$(step coversError 6)" "\"glob character in 'src/*.py'\""
+eq "52 once marks [once] after the step number" "$(step once 2)" 'true'
+eq "53 once marks [once] after [e2e] [shots]" "$(step once 4)" 'true'
+eq "54 once ignores [once] later in the heading text" "$(step once 5)" 'false'
+SRC="$(changed src.txt src/x.py)"
+eq "55 --changed marks a step reached under a directory entry" "$(step reached 1 --changed "$SRC")" 'true'
+eq "56 --changed marks an undeclared step reached" "$(step reached 3 --changed "$SRC")" 'true'
+eq "57 --changed leaves an unmatched step unreached" "$(step reached 4 --changed "$SRC")" 'false'
+eq "58 --changed marks a reached once step reached" "$(step reached 2 --changed "$(changed pay.txt pay/bill.sh)")" 'true'
+out="$(run index 'Projects/plan - cov.md' --changed "$BASE/no-such.txt")"; rc=$?
+[ $rc -eq 1 ] && case "$out" in refused:*) ok "59 --changed refuses a missing file";; *) no "59 --changed refuses a missing file" "$out";; esac || no "59 --changed refuses a missing file" "rc=$rc"
+eq "60 --changed with a file entry matches only the same path" "$(step reached 4 --changed "$(changed web1.txt web/a.jsx)") $(step reached 4 --changed "$(changed web2.txt web/a.js)")" 'false true'
+eq "61 --prefix api/ marks a step reached whose entry carries the root prefix" "$(step reached 7 --changed "$SRC" --prefix api/)" 'true'
+eq "62 --changed with no --prefix leaves the prefixed entry unreached" "$(step reached 7 --changed "$SRC")" 'false'
+out="$(run index 'Projects/plan - cov.md' --changed "$SRC" --prefix api)"; rc=$?
+eq "63 --prefix refuses a value with no trailing slash" "$rc ${out%%:*}" '2 plan-index'
+out="$(run index 'Projects/plan - cov.md' --changed "$SRC" --prefix '')"; rc=$?
+eq "64 --prefix refuses an empty value" "$rc ${out%%:*}" '2 plan-index'
+EMPTY="$(changed empty.txt)"
+eq "65 --changed with an empty file marks only undeclared steps reached" "$(for n in 1 2 3 4 5 6 7; do step reached $n --changed "$EMPTY"; done | tr '\n' ' ')" 'false false true false true true false '
+DUP="$(changed dup.txt src/x.py src/x.py)"
+eq "66 --changed with a duplicate line gives the flags of one line" "$(for n in 1 2 3 4 5 6 7; do step reached $n --changed "$DUP"; done | tr '\n' ' ')" "$(for n in 1 2 3 4 5 6 7; do step reached $n --changed "$SRC"; done | tr '\n' ' ')"
+out="$(run index 'Projects/plan - cov.md' --changed "$(changed abs.txt /src/x.py)")"; rc=$?
+eq "67 --changed refuses an absolute line" "$rc ${out%%:*}" '2 plan-index'
+out="$(run index 'Projects/plan - cov.md' --changed "$(changed up.txt src/../x.py)")"; rc=$?
+eq "68 --changed refuses a line with a .. segment" "$rc ${out%%:*}" '2 plan-index'
+NUL="$BASE/nul.txt"; printf 'docs/caf\303\251.md\000src/x.py\000' > "$NUL"
+eq "69 --changed reads NUL-separated paths as git diff -z prints them" "$(step reached 1 --changed "$NUL")" 'true'
+out="$(run index 'Projects/plan - cov.md' --changed "$(changed quoted.txt '"src/caf\303\251.py"')")"; rc=$?
+eq "70 --changed refuses a C-quoted line" "$rc ${out%%:*}" '2 plan-index'
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

@@ -162,6 +162,53 @@ expect REFUSED_WRITER "--by-user refuses a write without a session id" put --pla
 run st get --plan fixture-plan --kind execute-cap-raised
 check "a person kind records writer person and the stamped session" "$(records | cut -f10,11)" "person	fixture-session"
 
+# run-ruling
+fresh; RR="$T/rr-repo"; git init -q "$RR"
+RV='{"run_id":"run-1","finding":"src/a.sh: open check","outcome":"did-not-matter","reason":"guarded upstream"}'
+SID=fixture-session
+expect WROTE "run-ruling accepts did-not-matter from a script writer" put --plan fixture-plan --kind run-ruling --value "$RV" --writer script
+run st get --plan fixture-plan --kind run-ruling
+check "run-ruling stamps a script row with the session from the environment" "$(records | cut -f10,11)" "script	fixture-session"
+expect WROTE "run-ruling accepts for-the-pr with direction" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/b.sh: gap","outcome":"for-the-pr","reason":"real","direction":"move the check into the guard"}' --writer script
+expect REFUSED_VALUE "run-ruling refuses for-the-pr without direction" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/b.sh: gap","outcome":"for-the-pr","reason":"real"}' --writer script
+case $STATUS in *'outcome for-the-pr requires direction'*) ok "the run-ruling refusal names the direction rule" ;; *) no "run-ruling requires text" "$STATUS" ;; esac
+expect REFUSED_VALUE "run-ruling refuses an unknown outcome" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/a.sh: open check","outcome":"wont-fix","reason":"x"}' --writer script
+expect REFUSED_WRITER "run-ruling refuses a --session that differs from the environment" put --plan fixture-plan --kind run-ruling --value "$RV" --writer script --session other-session
+run st put --stdin --writer script <<< "{\"plan\":\"fixture-plan\",\"kind\":\"run-ruling\",\"value\":$RV,\"session\":\"other-session\"}"
+{ [ "${STATUS%% *}" = REFUSED_WRITER ] && want_code REFUSED_WRITER; } && ok "run-ruling refuses a stdin session that differs from the environment" || no "run-ruling stdin session" "$STATUS (exit $CODE)"
+expect REFUSED_VALUE "run-ruling refuses --repo" put --plan fixture-plan --kind run-ruling --repo "$RR" --value "$RV" --writer script
+expect REFUSED_VALUE "run-ruling refuses a misspelt field" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/a.sh: open check","outcome":"intentional","reson":"x"}' --writer script
+expect REFUSED_VALUE "run-ruling refuses a finding with a newline" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/a.sh: open\ncheck","outcome":"intentional","reason":"x"}' --writer script
+expect WROTE "run-ruling accepts a person row with --by-user" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/c.sh: nit","outcome":"intentional","reason":"by design"}' --by-user
+run st get --plan fixture-plan --kind run-ruling --key run-1 --key "src/c.sh: nit"
+check "run-ruling records a --by-user row as writer person" "$(records | cut -f10,11)" "person	fixture-session"
+SID=withdraw-session
+expect WROTE "run-ruling withdraw writes" withdraw --plan fixture-plan --kind run-ruling --key run-1 --key "src/a.sh: open check" --reason "ruled in error" --writer script
+check "run-ruling withdraw stamps the session from the environment" "$(sql "$D/state.db" "SELECT session FROM facts WHERE kind = 'run-ruling' AND withdrawn = 1")" "withdraw-session"
+SID=""
+expect REFUSED_WRITER "run-ruling refuses a write without CLAUDE_CODE_SESSION_ID" put --plan fixture-plan --kind run-ruling --value "$RV" --writer script
+case $STATUS in *'needs CLAUDE_CODE_SESSION_ID'*) ok "the run-ruling refusal names CLAUDE_CODE_SESSION_ID" ;; *) no "run-ruling env text" "$STATUS" ;; esac
+EARLIER_KINDS="$(cat <<'KINDS_EOF'
+reviewed-by-user	1	person	required	optional		0	reviewed-by-user expects {"shas": "<sha40 list>"} plan required repo optional
+validation-step-accepted	1	person	required	empty	step	0	validation-step-accepted expects {"step": "<text>", "reason": "<text>"} plan required repo empty
+execute-cap-raised	1	person	required	empty		0	execute-cap-raised expects {"reason": "<text>"} plan required repo empty
+resume-from-journal	1	person	required	empty	run_id	0	resume-from-journal expects {"run_id": "<token>", "from_stage": "<token>" optional} plan required repo empty
+merge-permission-recorded	1	script	required	empty	worker	0	merge-permission-recorded expects {"worker": "<worker name>", "ceiling": "<text>"} plan required repo empty
+plan-closed	1	script	required	empty		0	plan-closed expects {} plan required repo empty
+flow-outcome	1	script	required	empty		0	flow-outcome expects {"code": "<one of: execute-started|execute-finished-seat-fix|execute-finished|execute-blocked|execute-adjudicating|execute-stopped|seat-started|seat-finished|seat-blocked|direct-finished-seat-fix|direct-finished|ship-stopped|ship-finished-cleanup|ship-finished>", "run_id": "<token>" optional} plan required repo empty
+ship-commit	1	script	required	required	name	0	ship-commit expects {"name": "<text>", "sha": "<commit sha>"} plan required repo required
+ship-post-merge-state	1	script	required	required	sha,name	0	ship-post-merge-state expects {"sha": "<commit sha>", "name": "<text>", "state": "<one of: green|red|pending|unread|none|skipped>"} plan required repo required
+worker-entry	1	script,person	empty	empty	worker_session	0	worker-entry expects {"worker_session": "<uuid>", "name": "<worker session name>", "type": "<one of: investigate|plan|execute|ship|build>", "plan": "<plan name or ->", "lead_session": "<uuid>", "spawned_by": "<uuid>", "event": "<one of: spawned|woken|adopted|removed|superseded>", "cwd": "<text>", "from_session": "<uuid>" optional} plan empty repo empty
+lead-succession	1	hook,script	empty	empty	session	0	lead-succession expects {"session": "<uuid>", "previous": "<uuid>"} plan empty repo empty
+message-sent	1	hook,script	empty	empty	worker_session,message_id	0	message-sent expects {"worker_session": "<uuid>", "message_id": "<uuid>", "lead_session": "<uuid>", "sent_at": "<timestamp>", "result": "<one of: sent|failed>", "via": "<one of: send|resume|observed>"} plan empty repo empty
+message-receipt	1	script	empty	empty	worker_session,message_id	0	message-receipt expects {"worker_session": "<uuid>", "message_id": "<uuid>", "received_at": "<timestamp>", "shape": "<one of: user-origin|queued-attachment|resume-user>"} plan empty repo empty
+worker-watch-state	1	script	empty	empty	lead_session,worker_session	0	worker-watch-state expects {"lead_session": "<uuid>", "worker_session": "<uuid>", "sig": "<text>", "since": "<timestamp>", "pushed_at": "<timestamp>" optional, "reset": "<token>" optional, "unread_through": "<timestamp>" optional, "shape_at": "<timestamp>" optional} plan empty repo empty
+lead-watch-state	1	hook,script	empty	empty	lead_session	0	lead-watch-state expects {"lead_session": "<uuid>", "unowned": "<uuid list>" optional, "self_reset": "<token>" optional, "succession_checked": "<timestamp>" optional} plan empty repo empty
+KINDS_EOF
+)"
+run st kinds
+check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v '^run-ruling	')" "$EARLIER_KINDS"
+
 # merge permission is a record only
 fresh; closed >/dev/null
 run st get --plan fixture-plan --kind merge-permission-recorded
@@ -290,7 +337,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 15" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 16" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds

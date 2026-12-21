@@ -320,5 +320,30 @@ run "$B" "$(dir wf_resumed)" --from remember:pass --tree-hash eeeeeeeeeeee
 [ "$(q '[s["run"] + " " + s["label"] for s in d["stages"] if s["phase"] != "▸ review-mr"]')" = "['wf_blocked plan:index', 'wf_blocked implement:1', 'wf_blocked diff:red-team', 'wf_resumed plan:index', 'wf_resumed fix:1']" ] \
   && ok "a second resume drops the stages the first resume cut and ran live, so the older blocked result never replays" || no "second resume (rc=$RC): $(labels) $(cat "$T/err")"
 
+# A run whose journal holds both review-mr children: the panel, then the verify:untested child after the fix round and the cold read.
+{
+  started u1 plan:index Prep; result u1 '{"sha256":"u"}'
+  started u2 implement:1 Implement; result u2 '{"changedPaths":["src/a.js"]}'
+  started u3 diff:red-team 'Red team'; result u3 "{\"diffPath\":\"$T/slice-a.diff\",\"hash12\":\"aaaaaaaaaaaa\",\"empty\":false,\"paths\":[\"src/a.js\"]}"
+  started u4 review:code-reviewer '▸ review-mr'; result u4 '{"findings":[]}'
+  started u5 verify:code-reviewer '▸ review-mr'; result u5 '{"verdicts":[]}'
+  started u6 fix:1 Fix; result u6 '{"changedPaths":["src/b.js"]}'
+  started u7 cold:read 'Cold read'; result u7 '{"findings":[]}'
+  started u8 untested:verify '▸ review-mr'; result u8 '{"verdicts":[]}'
+  started u9 diff:blocked Finish; result u9 "{\"diffPath\":\"$T/slice-b.diff\",\"hash12\":\"ffffffffffff\",\"empty\":false,\"paths\":[\"src/a.js\",\"src/b.js\"]}"
+} | journal wf_untested; summary wf_untested completed
+U="$(dir wf_untested)"
+rm -f "$T/out/copy.js"
+run "$U" --from review --tree-hash ffffffffffff --replay "$T/out/copy.js" "${PLAN[@]}"
+[ "$RC.$(copied)" = "0.['diff:red-team', 'implement:1'] ['review:code-reviewer', 'verify:code-reviewer']" ] \
+  && ok "review cut: a cut at review on a journal that holds both children keeps no untested:verify result in the replay record" || no "review cut at review (rc=$RC): $(copied) $(cat "$T/err")"
+rm -f "$T/out/copy.js"
+run "$U" --from review:code-reviewer --tree-hash ffffffffffff --replay "$T/out/copy.js" "${PLAN[@]}"
+[ "$RC.$(copied)" = "0.['diff:red-team', 'implement:1'] ['verify:code-reviewer']" ] \
+  && ok "review cut: --from review:<reviewer> keeps no untested:verify result and no result for that reviewer" || no "review cut at a reviewer (rc=$RC): $(copied) $(cat "$T/err")"
+rm -f "$T/out/copy.js"
+run "$U" --from review:untested:verify --tree-hash ffffffffffff --replay "$T/out/copy.js" "${PLAN[@]}"
+refused 1 'the verify:untested child is not a resume point' && ok "review cut: --from review:untested:verify exits 1 with no replay copy written" || no "review cut at the untested child (rc=$RC): $(cat "$T/err")"
+
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
