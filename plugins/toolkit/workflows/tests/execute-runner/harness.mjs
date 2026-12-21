@@ -121,6 +121,8 @@ const DOCS_ONLY = ['toolkit:code-reviewer']
 const stepOf = (changedPaths, extra = {}) => ({ changedPaths, deviations: [], checksRun: ['unit tests'], result: 'Done.', blockers: [], topicMaterial: 'none', ...extra })
 const resultOf = (status) => ({ step: '1. Run the unit tests.', status, evidence: `unit tests: ${status}` })
 const validationOf = (status) => ({ results: [resultOf(status), { step: '2. Export one widget by hand.', status: 'pass', evidence: 'one row exported' }] })
+const preOf = (failingChecks) => ({ results: [{ ...resultOf('pre-existing'), failingChecks }, validationOf('pass').results[1]] })
+const FAILING_RULE = 'Return failingChecks for each STEP as the name of each check that failed in it, or an empty list when the STEP passed. When a failing check is one that PRE-EXISTING CHECKS names, copy its name exactly as that list writes it.'
 const PASS = validationOf('pass')
 const FAIL = validationOf('fail')
 const ONCE_STEP = '3. [once] Export one paid widget.'
@@ -407,11 +409,34 @@ const cases = [
     return same({ blocked: result.blocked, child: calls.length }, { blocked: ['Validation step failed after one fix: 1. Run the unit tests.'], child: 0 })
   }],
   ['a pre-existing step on a check baselineFailing names runs no fix and does not block', async () => {
-    const { result, prompts } = await run({ 'verify:validation': validationOf('pre-existing') }, { ...ARGS, baselineFailing: ['unit tests'] })
+    const { result, prompts } = await run({ 'verify:validation': preOf(['unit tests']) }, { ...ARGS, baselineFailing: ['unit tests'] })
     return same({ fix: 'fix:validation' in prompts, blocked: result.blocked, preExisting: result.validation.preExisting }, { fix: false, blocked: [], preExisting: ['1. Run the unit tests: unit tests: pre-existing'] })
   }],
+  ['a pre-existing step whose failing check baselineFailing does not name turns into fail and goes to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': preOf(['unit tests']) }, { ...ARGS, baselineFailing: ['lint'] })
+    return (prompts['fix:validation'] || '').includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
+  }],
+  ['a pre-existing step whose failing check differs from a baselineFailing name in case or by a suffix turns into fail and goes to fix:validation', async () => {
+    const sent = async (names) => 'fix:validation' in (await run({ 'verify:validation': preOf(names) }, { ...ARGS, baselineFailing: ['unit tests'] })).prompts
+    return same([await sent(['Unit tests']), await sent(['unit tests e2e'])], [true, true])
+  }],
+  ['a pre-existing step with an empty failingChecks turns into fail and goes to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': preOf([]) }, { ...ARGS, baselineFailing: ['unit tests'] })
+    return (prompts['fix:validation'] || '').includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
+  }],
+  ['a pre-existing step with one failing check baselineFailing does not name among named ones turns into fail and goes to fix:validation', async () => {
+    const { prompts } = await run({ 'verify:validation': preOf(['unit tests', 'lint']) }, { ...ARGS, baselineFailing: ['unit tests'] })
+    return (prompts['fix:validation'] || '').includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
+  }],
+  ['every validation prompt asks for failingChecks with names copied exactly from PRE-EXISTING CHECKS, and the schema requires it', async () => {
+    const listed = await run(FULL_RUN, { ...ARGS, baselineFailing: ['lint'] })
+    const none = await run(FULL_RUN)
+    const asks = (r) => labelsWhere(r.prompts, (p) => p.includes(FAILING_RULE))
+    const labels = ['verify:final', 'verify:revalidation', 'verify:validation']
+    return same({ listed: asks(listed), none: asks(none), schema: labels.map((k) => listed.agents[k].schema.properties.results.items.required.includes('failingChecks')) }, { listed: labels, none: labels, schema: [true, true, true] })
+  }],
   ['without baselineFailing a step reported pre-existing turns into fail and goes to fix:validation', async () => {
-    const { prompts } = await run({ 'verify:validation': validationOf('pre-existing') })
+    const { prompts } = await run({ 'verify:validation': preOf(['unit tests']) })
     return 'fix:validation' in prompts && prompts['fix:validation'].includes('FAILING VALIDATION STEPS:\n1. Run the unit tests.\nEVIDENCE: unit tests: pre-existing')
   }],
   ['without baselineFailing a step verify:revalidation reports pre-existing turns into fail and blocks after one fix', async () => {
@@ -1227,7 +1252,7 @@ const cases = [
     return prompts['fix:validation'].includes(`FAILING VALIDATION STEPS:\n${E2E_STEP}\nEVIDENCE: widget page: pre-existing`)
   }],
   ['a seat run whose baselineFailing names a check still sends a pre-existing end-to-end step to fix:validation', async () => {
-    const { prompts } = await run({ 'verify:validation': e2eValidationOf('pre-existing') }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
+    const { prompts } = await run({ 'verify:validation': { results: [resultOf('pass'), { step: E2E_STEP, status: 'pre-existing', evidence: 'widget page: pre-existing', failingChecks: ['unit tests'] }] } }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
     return (prompts['fix:validation'] || '').includes(`FAILING VALIDATION STEPS:\n${E2E_STEP}\nEVIDENCE: widget page: pre-existing`)
   }],
   ['a seat run with an empty baselineFailing turns an unmarked pre-existing step into fail and sends it to fix:validation', async () => {
@@ -1281,7 +1306,7 @@ const cases = [
     return same({ blocked: result.blocked, ran: 'prep:baseline' in prompts }, { blocked: [], ran: true })
   }],
   ['a seat run keeps an unmarked pre-existing step on a check baselineFailing names pre-existing and runs no validation fix', async () => {
-    const { result, prompts } = await run({ 'verify:validation': { results: [resultOf('pre-existing'), { step: E2E_STEP, status: 'pass', evidence: 'widget page: pass' }] } }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
+    const { result, prompts } = await run({ 'verify:validation': { results: [{ ...resultOf('pre-existing'), failingChecks: ['unit tests'] }, { step: E2E_STEP, status: 'pass', evidence: 'widget page: pass' }] } }, { ...SEAT_ARGS, baselineFailing: ['unit tests'] })
     return same({ fix: 'fix:validation' in prompts, preExisting: result.validation.preExisting }, { fix: false, preExisting: ['1. Run the unit tests: unit tests: pre-existing'] })
   }],
   ['a worktree run keeps the verifier status of a step that names [e2e] mid-heading', async () => {

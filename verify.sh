@@ -936,7 +936,7 @@ fi
 echo "== execute-runner control flow =="
 if command -v node >/dev/null 2>&1; then
   out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 487
+  suite_ok "execute-runner control-flow suite" "$out" 492
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi

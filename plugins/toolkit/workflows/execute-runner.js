@@ -283,10 +283,12 @@ const E2E_RULE = E2E_OUTCOME && e2eSteps.length ? `End-to-end STEPs: ${e2eSteps.
 const SEAT_STACK = MULTI ? 'The running local stack serves the main checkouts under REPOS, and serves each module from its installed copy in the project\'s main checkout. No worker edits an installed copy, and a module fix goes to that module\'s root under REPOS. ' : `The running local stack serves ${a.repoRoot}. `
 const SEAT_RUN_RULE = SEAT_RUN ? `${SEAT_STACK}Run every STEP against it${E2E_RULE ? ' apart from the end-to-end STEPs named above' : ', the end-to-end STEPs included'}, and report manual only for a step that needs a human. An end-to-end STEP is never pre-existing. ` : ''
 const SEAT_SYNC_RULE = SEAT_RUN && SEAT_SYNC.length ? `Before the first STEP, run each of these sync commands in order, each as its own Bash call, and run them no other time:\n${SEAT_SYNC.map((x) => `cd '${x.dir}' && ${x.command}`).join('\n')}\nThey write the installed module files by design, so running them edits no file of the slice. If one exits non-zero, run no STEP and return every STEP as fail with the sync output as evidence. ` : ''
+// A pre-existing status stands only when the step names at least one failing check and every one is on baselineFailing.
+const onBaseline = (r) => isStrList(r.failingChecks) && r.failingChecks.length > 0 && r.failingChecks.every((c) => (a.baselineFailing || []).includes(c))
 // ns holds the step number of each result in order.
 const settleE2E = (v, ns) => (v ? { ...v, results: v.results.map((r, i) => {
   const n = ns[i] || 0
-  const s = { ...r, status: r.status === 'pre-existing' && !(a.baselineFailing || []).length ? 'fail' : r.status, screenshots: isStop(r) ? [] : shotsOf(r, n) }
+  const s = { ...r, status: r.status === 'pre-existing' && !onBaseline(r) ? 'fail' : r.status, screenshots: isStop(r) ? [] : shotsOf(r, n) }
   if (!e2eSteps.includes(n) || isStop(r)) return s
   if (E2E_OUTCOME) return { ...s, ...E2E_OUTCOME, screenshots: [] }
   return SEAT_RUN && s.status === 'pre-existing' ? { ...s, status: 'fail' } : s
@@ -347,7 +349,7 @@ const withCorroboration = (all) => all.map((f) => ({ ...f, corroboratedBy: [...n
 const BASELINE = obj({ branch: str, status: strList, verify: obj({ command: str, exitCode: num, failing: strList }) })
 const STEP = obj({ changedPaths: strList, deviations: strList, checksRun: strList, result: str, blockers: strList, topicMaterial: str })
 const FIX = obj({ ...STEP.properties, skipped: list(obj({ key: str, step: str })) })
-const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList }
+const RESULT = { step: str, status: { type: 'string', enum: ['pass', 'fail', 'manual', 'pre-existing'].concat(a.inWorktree ? ['deferred'] : []) }, evidence: str, screenshots: strList, failingChecks: strList }
 const VALIDATION = obj({ results: list(obj(RESULT)) })
 // The first pass also relays each step's Covers line as read and its entries missing from the tree.
 const VALIDATION_FIRST = obj({ results: list(obj({ ...RESULT, coversSeen: str, coversMissing: strList })) })
@@ -678,6 +680,7 @@ phase('Verify')
 const SEAT_RULE = a.inWorktree ? `${MULTI ? "This run sits in git worktrees, and the running local stack serves each repo's main checkout, not the trees under REPOS." : `This run sits in a git worktree, and the running local stack serves the main checkout, not ${a.repoRoot}.`} Do not run a STEP that needs the running local stack: the site's URL, a browser check, a request to the local stack, or anything else that the main checkout's running services serve. Report such a STEP as deferred with needs the seat as evidence, and run every other STEP. Create nothing outside ${a.repoRoot}: no container, no database clone, no media mount, no hostname. ` : ''
 const COVERS_RULE = `For each STEP, also return coversSeen as the text after Covers: on the STEP's own Covers: line exactly as you read it, trimmed, or an empty string when the STEP has no such line, and coversMissing as each comma-separated entry on that line for which test -e '${a.repoRoot}/<entry>' fails, or an empty list. `
 const NO_BASELINE = `No baseline ran before the build. ${a.baselineFailing && a.baselineFailing.length ? `An earlier run of this plan recorded these checks as failing: ${a.baselineFailing.join(', ')}. Report as fail every step with a failing check that this list does not name, and name each failing check in its evidence. status is pre-existing when a step fails only on a check this list names.` : 'Report every step with a failing check as fail, and name each failing check in its evidence. No step is pre-existing.'}`
+const FAILING_RULE = 'Return failingChecks for each STEP as the name of each check that failed in it, or an empty list when the STEP passed. When a failing check is one that PRE-EXISTING CHECKS names, copy its name exactly as that list writes it.'
 const validateGroup = (label, phaseName, ns, prior, sync, first) => call(`${CONTEXT}
 
 ${planRead(FAIL)}
@@ -688,7 +691,7 @@ ${blockOf(ns)}
 PRE-EXISTING CHECKS:
 ${NO_BASELINE}
 
-Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. If a command is denied, report its step as fail with the denial as evidence. ${NAME_RULE}${first ? COVERS_RULE : ''}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
+Run each STEP above that an agent can run here, against ${a.repoRoot}. Return exactly ${ns.length} results, one per STEP, in order, with step set to the STEP number and the step's first line, as in STEP 1: <first line>. status is pass or fail with the command output as evidence, never a guessed pass. status is manual, with the reason as evidence, for a step that needs a human or another session. If a command is denied, report its step as fail with the denial as evidence. ${FAILING_RULE} ${NAME_RULE}${first ? COVERS_RULE : ''}${SEAT_RULE}${E2E_RULE}${SEAT_RUN_RULE}${sync ? SEAT_SYNC_RULE : ''}${SCREENSHOT_RULE} ${STDIN_RULE} ${HOOK_RULE} ${COMMAND_FORM_RULE} Change no file${sync && SEAT_SYNC_RULE ? ' but through the sync commands above' : ''}. ${GIT_RULE} Return raw structured data only.`,
   { label, phase: phaseName, schema: first ? VALIDATION_FIRST : VALIDATION, agentType: 'toolkit:verifier', ...modelOpts('verifier') })
 // Groups run in written order. A stop or a short count in one group runs no later group, and a null group is recorded dead under its own label. Only the first group syncs, so a run syncs once.
 const runValidation = async (label, phaseName, steps, first) => {
