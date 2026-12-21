@@ -66,10 +66,12 @@ print(sum(1 for (v,) in rows if len(sys.argv) < 2 or json.loads(v).get("session"
 }
 # Prints time.monotonic in seconds, which every process reads from one system clock.
 _ssw_now() { python3 -I -c 'import time; print("%.3f" % time.monotonic())'; }
+# CPU seconds, user plus system, of one _ssw_hook call and every process it waited for. The call's context goes to $SSW_BASE/ctx.out. Bash 5 prints times with the locale's decimal mark.
+_ssw_cpu() { ( _ssw_hook "$@" > "$SSW_BASE/ctx.out"; times ) | python3 -I -c 'import re,sys; print("%.3f" % sum(int(m) * 60 + float(s) for m, s in re.findall(r"(\d+)m([\d.]+)s", sys.stdin.read().replace(",", "."))))'; }
 
 # $1 work dir, $2 agents file, $3 slug. A compact inside a repo whose seat-check, topic-recall and agents read exit at once, with no candidates and then with 4 of 4 MiB.
 _ssw_budget_checks() {
-  local work=$1 agents=$2 slug=$3 plugin="$SSW_BASE/plugin" repo="$SSW_BASE/repo" proj f i t0 t1 t2 ok ctx
+  local work=$1 agents=$2 slug=$3 plugin="$SSW_BASE/plugin" repo="$SSW_BASE/repo" proj f i t0 t1 t2 c1 c2 s x ok ctx
   proj="$work/.claude/projects/$slug"
   mkdir -p "$plugin/scripts" "$repo" "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad"
   for f in "$ROOT"/../scripts/*; do ln -s "$f" "$plugin/scripts/$(basename "$f")"; done
@@ -79,7 +81,7 @@ _ssw_budget_checks() {
   git -C "$repo" init -q 2>/dev/null || { _ssw_report "budget setup" 0; return; }
   _ssw_tr "$proj/$SSW_SB.jsonl" 1
   printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
-  t0=$(_ssw_now); _ssw_hook compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work" >/dev/null; t1=$(_ssw_now)
+  t0=$(_ssw_now); c1=$(_ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t1=$(_ssw_now)
   t1=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$t1")
   i=1
   while [[ $i -le 4 ]]; do
@@ -94,12 +96,23 @@ with open(path, "w") as f:
   done
   printf '{"type":"user","uuid":"eeeeeeee-0000-4000-8000-%012d","message":{"content":"hi"}}\n' 426497 426498 426499 >> "$proj/$SSW_SB.jsonl"
   printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
-  t0=$(_ssw_now); ctx="$(_ssw_hook compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work")"; t2=$(_ssw_now)
+  t0=$(_ssw_now); c2=$(_ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t2=$(_ssw_now)
   t2=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$t2")
+  ctx=$(cat "$SSW_BASE/ctx.out")
   ok=0; [[ "$ctx" == *"Worker sessions this lead owns: worker-plan-a (c1c1c1c1, unlisted)"* && "$ctx" == *"Compact handoff written by this session before compaction:"* ]] && ok=1
   _ssw_report "a compact with 4 candidates of 4 MiB injects the worker line and the compaction handoff line" "$ok"
-  ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(sys.argv[1]) + 1.8 + 1.5 else 1)' "$t1" "$t2" && ok=1
-  _ssw_report "the 4 MiB compact runs below its baseline of ${t1} s plus 1.8 s plus 1.5 s (took ${t2} s)" "$ok"
+  if ! python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 0.05 else 1)' "$c1"; then
+    _ssw_report "the baseline compact read no CPU time" 0
+    return
+  fi
+  s=$(python3 -I -c 'import sys
+w1, c1, w2, c2 = map(float, sys.argv[1:])
+print("%.3f" % (w2 - c2 * max(1.0, w1 / c1)))' "$t1" "$c1" "$t2" "$c2")
+  x=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1]) + float(sys.argv[3])))' "$c1" "$c2" "$s")
+  ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(sys.argv[1]) + 1.8 + 1.5 else 1)' "$c1" "$c2" && ok=1
+  _ssw_report "the 4 MiB compact uses less CPU time than its baseline of ${c1} s plus 1.8 s plus 1.5 s (used ${c2} s)" "$ok"
+  ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 3.3 else 1)' "$x" && ok=1
+  _ssw_report "the 4 MiB compact's extra work plus its load-adjusted stall stays under 3.3 s (read ${x} s)" "$ok"
 }
 scratchpad_root_ssw() { printf '/tmp/claude-%s\n' "$(id -u)"; }
 

@@ -53,37 +53,37 @@ user '{"agents":{"no-such-agent":{"model":"opus","effort":"high"}}}'; run
 [ "$(printf '%s' "$OUT" | jq -r '.agents | has("no-such-agent")')" = "false" ] && ok "user key not in the template is dropped" || no "unknown key kept: $OUT"
 
 user '{"agents":{"implmenter":{"model":"sonnet"}}}'; run --agent implementer
-{ [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q '^toolkit resolve-models: unknown agent implmenter in the user file layer; ignored$'; } && ok "an unknown user agent name warns, also under --agent" || no "unknown agent name: $OUT / $ERR"
+{ [ "$(field implementer model)" = "opus" ] && grep -q '^toolkit resolve-models: unknown agent implmenter in the user file layer; ignored$' <<<"$ERR"; } && ok "an unknown user agent name warns, also under --agent" || no "unknown agent name: $OUT / $ERR"
 
 nouser; run; BASE_AGENTS="$(printf '%s' "$OUT" | jq -c .agents)"
 user '{"agents":{"general-purpose":{"model":"inherit"},"Plan":"inherit","Explore":"sonnet","claude":"opus"}}'; run
 { [ -z "$ERR" ] && [ "$(printf '%s' "$OUT" | jq -c .agents)" = "$BASE_AGENTS" ]; } && ok "user entries for the four built-in types warn nothing and leave the agents map unchanged" || no "built-in entries: $OUT / $ERR"
 
 user '{"agents":{"implementer":"Sonnet"}}'; run --alias
-{ [ "$(field implementer model)" = "sonnet" ] && printf '%s' "$ERR" | grep -q 'model Sonnet is not an Agent-tool alias, sent as sonnet'; } && ok "--alias maps a capitalized family name to its alias" || no "capitalized alias: $OUT / $ERR"
+{ [ "$(field implementer model)" = "sonnet" ] && grep -q 'model Sonnet is not an Agent-tool alias, sent as sonnet' <<<"$ERR"; } && ok "--alias maps a capitalized family name to its alias" || no "capitalized alias: $OUT / $ERR"
 
 user '{"agents":{"explorer":"haiku"}}'; run
-{ [ "$(field explorer model)" = "sonnet" ] && printf '%s' "$ERR" | grep -q 'haiku is refused'; } && ok "haiku in the user file falls to the template and warns" || no "user haiku: $OUT / $ERR"
+{ [ "$(field explorer model)" = "sonnet" ] && grep -q 'haiku is refused' <<<"$ERR"; } && ok "haiku in the user file falls to the template and warns" || no "user haiku: $OUT / $ERR"
 
 mkdir -p "$T/tmpl"; cp "$RESOLVE" "$T/tmpl/resolve-models.sh"
 printf '%s' '{"agents":{"explorer":{"model":"claude-haiku-4","effort":"low"}}}' > "$T/tmpl/toolkit-models.json.template"
 nouser; run_script "$T/tmpl/resolve-models.sh"
-{ [ "$(field explorer model)" = "" ] && printf '%s' "$ERR" | grep -q 'haiku is refused'; } && ok "haiku in the template falls to blank and warns" || no "template haiku: $OUT / $ERR"
+{ [ "$(field explorer model)" = "" ] && grep -q 'haiku is refused' <<<"$ERR"; } && ok "haiku in the template falls to blank and warns" || no "template haiku: $OUT / $ERR"
 
 user '{"agents":{"implementer":"sonnet"}}'; run --worker-model haiku
-{ [ "$(field implementer model)" = "sonnet" ] && printf '%s' "$ERR" | grep -q 'haiku is refused'; } && ok "haiku in --worker-model falls to the user file and warns" || no "flag haiku: $OUT / $ERR"
+{ [ "$(field implementer model)" = "sonnet" ] && grep -q 'haiku is refused' <<<"$ERR"; } && ok "haiku in --worker-model falls to the user file and warns" || no "flag haiku: $OUT / $ERR"
 
 user '{"agents":{"implementer":"bad model!"}}'; run
-{ [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q '\[implementer\] invalid model value'; } && ok "invalid user model warns and falls to the template" || no "invalid model: $OUT / $ERR"
+{ [ "$(field implementer model)" = "opus" ] && grep -q '\[implementer\] invalid model value' <<<"$ERR"; } && ok "invalid user model warns and falls to the template" || no "invalid model: $OUT / $ERR"
 
 nouser; run --verifier-effort extreme
-{ [ "$(field verifier effort)" = "xhigh" ] && printf '%s' "$ERR" | grep -q '\[verifier\] invalid effort value'; } && ok "invalid --verifier-effort warns and falls below" || no "invalid effort: $OUT / $ERR"
+{ [ "$(field verifier effort)" = "xhigh" ] && grep -q '\[verifier\] invalid effort value' <<<"$ERR"; } && ok "invalid --verifier-effort warns and falls below" || no "invalid effort: $OUT / $ERR"
 
 user '{"agents": {'; run
-{ [ "$RC" -eq 0 ] && [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q 'ignored'; } && ok "malformed user file warns and applies the template defaults" || no "malformed (rc=$RC): $OUT / $ERR"
+{ [ "$RC" -eq 0 ] && [ "$(field implementer model)" = "opus" ] && grep -q 'ignored' <<<"$ERR"; } && ok "malformed user file warns and applies the template defaults" || no "malformed (rc=$RC): $OUT / $ERR"
 
 user '{"implementer":"sonnet"}'; run
-{ [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q 'no "agents" object'; } && ok "user file with no agents object warns" || no "no agents (rc=$RC): $OUT / $ERR"
+{ [ "$(field implementer model)" = "opus" ] && grep -q 'no "agents" object' <<<"$ERR"; } && ok "user file with no agents object warns" || no "no agents (rc=$RC): $OUT / $ERR"
 
 printf 'plan: example-plan\nworker_model: sonnet\nverifier_model: fable\nverifier_effort: max\nnits: fix\n' > "$T/options"
 nouser; run --options "$T/options"
@@ -105,11 +105,11 @@ nouser; run --verifier-effort max
 [ "$(field verifier effort)/$(field implementer effort)" = "max/high" ] && ok "--verifier-effort sets the verifier effort only" || no "verifier effort flag: $OUT"
 
 nouser; run --options "$T/missing-options"
-{ [ "$RC" -eq 0 ] && [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q 'options file not found'; } && ok "missing options file warns and continues" || no "missing options (rc=$RC): $OUT / $ERR"
+{ [ "$RC" -eq 0 ] && [ "$(field implementer model)" = "opus" ] && grep -q 'options file not found' <<<"$ERR"; } && ok "missing options file warns and continues" || no "missing options (rc=$RC): $OUT / $ERR"
 
 mkdir -p "$T/notmpl"; cp "$RESOLVE" "$T/notmpl/resolve-models.sh"
 nouser; run_script "$T/notmpl/resolve-models.sh"
-{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -q '^error: '; } && ok "missing template exits 2 with an error line" || no "missing template (rc=$RC): $ERR"
+{ [ "$RC" -eq 2 ] && grep -q '^error: ' <<<"$ERR"; } && ok "missing template exits 2 with an error line" || no "missing template (rc=$RC): $ERR"
 
 nouser; run --bogus
 [ "$RC" -eq 2 ] && ok "unknown option exits 2" || no "unknown option (rc=$RC): $ERR"
@@ -118,24 +118,24 @@ user '{"agents":{"verifier":{"model":"inherit","effort":"inherit"}}}'; run
 [ "$(field verifier model)/$(field verifier effort)" = "/" ] && ok "inherit in the user file clears the template value" || no "inherit: $OUT"
 
 user '{"agents":{"explorer":"haiku","implementer":"haiku"}}'; run --agent explorer
-{ [ "$(printf '%s\n' "$ERR" | grep -c 'haiku is refused')" -eq 1 ] && printf '%s' "$ERR" | grep -q '\[explorer\]'; } && ok "--agent prints only that agent's warnings" || no "agent filter: $ERR"
+{ [ "$(printf '%s\n' "$ERR" | grep -c 'haiku is refused')" -eq 1 ] && grep -q '\[explorer\]' <<<"$ERR"; } && ok "--agent prints only that agent's warnings" || no "agent filter: $ERR"
 
 printf 'plan: example-plan\n  worker_model:   sonnet  \n' > "$T/padded-options"
 nouser; run --options "$T/padded-options"
 [ "$(field implementer model)" = "sonnet" ] && ok "an indented, padded options line is read" || no "padded options: $OUT / $ERR"
 
 user '{"agents":{"verifier":{"model":"sonnet","Effort":"low"}}}'; run
-{ [ "$(field verifier model)/$(field verifier effort)" = "sonnet/xhigh" ] && printf '%s' "$ERR" | grep -q '\[verifier\] unknown key Effort'; } && ok "an unknown key inside a user object warns" || no "unknown inner key: $OUT / $ERR"
+{ [ "$(field verifier model)/$(field verifier effort)" = "sonnet/xhigh" ] && grep -q '\[verifier\] unknown key Effort' <<<"$ERR"; } && ok "an unknown key inside a user object warns" || no "unknown inner key: $OUT / $ERR"
 
 user '{"agents":{"implementer":{"model":["opus"]}}}'; run
-{ [ "$(field implementer model)" = "opus" ] && printf '%s' "$ERR" | grep -q '\[implementer\] invalid model value'; } && ok "a non-string user field warns and falls to the template" || no "non-string field: $OUT / $ERR"
+{ [ "$(field implementer model)" = "opus" ] && grep -q '\[implementer\] invalid model value' <<<"$ERR"; } && ok "a non-string user field warns and falls to the template" || no "non-string field: $OUT / $ERR"
 
 user '{"agents":{"explorer":5}}'; run
-{ [ "$(field explorer model)" = "sonnet" ] && printf '%s' "$ERR" | grep -q '\[explorer\] invalid model value'; } && ok "a user value that is neither a string nor an object warns" || no "number value: $OUT / $ERR"
+{ [ "$(field explorer model)" = "sonnet" ] && grep -q '\[explorer\] invalid model value' <<<"$ERR"; } && ok "a user value that is neither a string nor an object warns" || no "number value: $OUT / $ERR"
 
 mkdir -p "$T/noagents"; cp "$RESOLVE" "$T/noagents/resolve-models.sh"; printf '{}' > "$T/noagents/toolkit-models.json.template"
 nouser; run_script "$T/noagents/resolve-models.sh"
-{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -q '^error: template is not valid JSON or has no "agents" object'; } && ok "a template with no agents object exits 2 naming the template" || no "template no agents (rc=$RC): $ERR"
+{ [ "$RC" -eq 2 ] && grep -q '^error: template is not valid JSON or has no "agents" object' <<<"$ERR"; } && ok "a template with no agents object exits 2 naming the template" || no "template no agents (rc=$RC): $ERR"
 
 printf '{"agents":{"implementer":{"model":"fable","effort":"low"}}}' > "$T/crafted-template.json"
 export TOOLKIT_MODELS_TEMPLATE="$T/crafted-template.json"; nouser; run; unset TOOLKIT_MODELS_TEMPLATE

@@ -11,7 +11,8 @@ PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 
-T="$(mktemp -d -t seatq.XXXXXX)"
+unset TOOLKIT_TEST_CLOCK
+T="$(mktemp -d "${TMPDIR:-/tmp}/seatq.XXXXXX")"
 sleep 120 & LIVE=$!
 sleep 120 & L2=$!
 sleep 120 & L3=$!
@@ -44,11 +45,21 @@ row() { printf '{"pid":%s,"sessionId":"%s","cwd":"%s","name":"session %s","statu
 agents() { local IFS=,; printf '[%s]' "$*" > "$TOOLKIT_AGENTS_FILE"; }
 stub() { local f=$1 IFS=,; shift; printf '[%s]' "$*" > "$S/$f"; }
 enter() { mkdir -p "$Q"; if [ -n "${3:-}" ]; then printf 'seated\n' > "$Q/$1-$2"; else : > "$Q/$1-$2"; fi; }
-aged() { perl -e '$t = time - $ARGV[0]; utime $t, $t, $ARGV[1]' "$1" "$2"; }
-q() { OUT="$(bash "$SQ" "$@" 2>>"$T/err")"; RC=$?; }
-qe() { OUT="$(bash "$SQ" "$@" 2>"$T/e")"; RC=$?; }
-qs() { OUT="$(env -u TOOLKIT_AGENTS_FILE STUB="$S" PATH="$T/bin:$PATH" bash "$SQ" "$@" 2>>"$T/err")"; RC=$?; }
-reset() { rm -rf "$Q" "$S"; mkdir -p "$S"; }
+# The suite's test clock: the wall clock plus the skew the queue's skipped waits wrote.
+tnow() { local s=0; read -r s 2>/dev/null < "$T/test-clock"; echo $(( $(date +%s) + ${s:-0} )); }
+aged() { perl -e '$t = $ARGV[2] - $ARGV[0]; utime $t, $t, $ARGV[1]' -- "$1" "$2" "$(tnow)"; }
+# The clock path of a call: the suite's test clock, or with REAL=1 a path that does not exist, so the call runs on the real clock.
+clk() { if [ -n "${REAL:-}" ]; then echo "$T/no-clock/test-clock"; else echo "$T/test-clock"; fi; }
+# Checks that the first stderr line of a test-clock call is the announce line, then drops it.
+announced() {
+  [ -z "${REAL:-}" ] || return 0
+  local first=""; IFS= read -r first < "$1"
+  case $first in "seat-queue: on the test clock "*) tail -n +2 "$1" > "$1.t" && mv "$1.t" "$1" ;; *) no "a test-clock call printed no announce line first: $first" ;; esac
+}
+q() { OUT="$(TOOLKIT_TEST_CLOCK="$(clk)" bash "$SQ" "$@" 2>"$T/e1")"; RC=$?; announced "$T/e1"; cat "$T/e1" >> "$T/err"; }
+qe() { OUT="$(TOOLKIT_TEST_CLOCK="$(clk)" bash "$SQ" "$@" 2>"$T/e")"; RC=$?; announced "$T/e"; }
+qs() { OUT="$(env -u TOOLKIT_AGENTS_FILE STUB="$S" PATH="$T/bin:$PATH" TOOLKIT_TEST_CLOCK="$(clk)" bash "$SQ" "$@" 2>"$T/e1")"; RC=$?; announced "$T/e1"; cat "$T/e1" >> "$T/err"; }
+reset() { rm -rf "$Q" "$S"; mkdir -p "$S"; echo 0 > "$T/test-clock"; }
 names() { ls -1 "$Q" 2>/dev/null | grep -E '^[0-9]{10}-[A-Za-z0-9-]+$' | tr '\n' ' '; }
 tagged() { printf '%s\n' "$OUT" | grep -E '^(seated|waiter): ' | awk -F'\t' '{ split($1, a, ":"); printf "%s %s;", a[1], $4 }'; }
 
@@ -92,6 +103,11 @@ agents "$(row "$LIVE" me "$WT")" "$(row "$DEAD" s2 "$WT2")"; q join "$MAIN" --se
 reset; enter 1000000000 s2; touch "$Q/.miss-s2"; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s2 "$WT2")"; q join "$MAIN" --self me
 [ ! -e "$Q/.miss-s2" ] && ok "13 a live read removes the miss marker" || no "13 marker kept (rc=$RC): $OUT"
 
+reset; enter 1000000000 s2; touch "$Q/.miss-s2"; aged -100000 "$Q/.miss-s2"
+agents "$(row "$LIVE" me "$WT")" "$(row "$DEAD" s2 "$WT2")"; q join "$MAIN" --self me
+m=$(stat -c %Y "$Q/.miss-s2" 2>/dev/null || stat -f %m "$Q/.miss-s2" 2>/dev/null || echo 0)
+{ [ "$RC" -eq 10 ] && [ "$m" -le "$(tnow)" ]; } && ok "13b a miss marker stamped ahead of the clock is stamped again at the current time" || no "13b future marker (rc=$RC): $OUT, mark at $m"
+
 reset; agents "$(row null me "$WT")"; q join "$MAIN" --self me
 { [ "$RC" -eq 2 ] && [ -z "$(names)" ]; } && ok "14 a null-pid self row exits 2 and keeps no entry" || no "14 null pid (rc=$RC): $OUT [$(names)]"
 
@@ -126,6 +142,11 @@ bash "$SQ" join "$MAIN" --self me > "$T/bg.out" 2>>"$T/err" & BG=$!
 sleep 2; HELD="$(cat "$T/bg.out")"; rmdir "$Q/.grant"; wait "$BG"
 { [ -z "$HELD" ] && [ "$(cat "$T/bg.out")" = TURN ]; } && ok "23 a join waits for a fresh grant lock, then gets TURN" || no "23 fresh lock: held '$HELD', after '$(cat "$T/bg.out")'"
 
+reset; echo 100 > "$T/test-clock"; mkdir -p "$Q/.grant"; agents "$(row "$LIVE" me "$WT")"
+TOOLKIT_TEST_CLOCK="$T/test-clock" bash "$SQ" join "$MAIN" --self me > "$T/bg.out" 2>>"$T/err" & BG=$!
+sleep 2; HELD="$(cat "$T/bg.out")"; rmdir "$Q/.grant"; wait "$BG"
+{ [ -z "$HELD" ] && [ "$(cat "$T/bg.out")" = TURN ]; } && ok "23b a fresh grant lock still holds a join with the test clock 100 s ahead" || no "23b fresh lock on a skewed clock: held '$HELD', after '$(cat "$T/bg.out")'"
+
 # A stub ls holds a2 between its last listing and its seated write, and a stub date gives both
 # joins one epoch, so a1 sorts first and lists while a2 holds a turn it has not marked yet.
 R="$T/rbin"; mkdir -p "$R"
@@ -152,8 +173,9 @@ reset; enter 1000000000 s1; agents "$(row "$LIVE" s1 "$MAIN")" "$(row "$L2" s2 "
 reset; enter 1000000000 me; agents "$(row "$LIVE" me "$WT")"; q wait "$MAIN" --self me --interval 1 --bound 5s
 { [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "28 wait prints TURN on the first round" || no "28 wait turn (rc=$RC): $OUT"
 
-reset; enter 1000000000 me; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s1 "$MAIN")"; q wait "$MAIN" --self me --interval 1 --bound 2s
-{ [ "$RC" -eq 12 ] && [ "$OUT" = "BOUND 0 0 1 1 0" ]; } && ok "29 wait prints BOUND with the counts of its last WAIT and exits 12 on a held seat" || no "29 bound (rc=$RC): $OUT"
+reset; enter 1000000000 me; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s1 "$MAIN")"; START=$SECONDS; REAL=1 q wait "$MAIN" --self me --interval 1 --bound 2s
+{ [ "$RC" -eq 12 ] && [ "$OUT" = "BOUND 0 0 1 1 0" ] && ! grep -q 'on the test clock' "$T/e1" && [ $((SECONDS - START)) -ge 2 ]; } \
+  && ok "29 wait prints BOUND with the counts of its last WAIT and exits 12 on a held seat on the real clock" || no "29 wait prints BOUND on a held seat on the real clock (rc=$RC, $((SECONDS - START))s): $OUT"
 
 reset; mkdir -p "$Q"; agents "$(row "$LIVE" me "$WT")"; q wait "$MAIN" --self me --interval 1 --bound 5s
 { [ "$RC" -eq 13 ] && [ "$OUT" = LEFT ]; } && ok "30 wait with no own entry prints LEFT" || no "30 no entry (rc=$RC): $OUT"
@@ -223,7 +245,7 @@ reset; printf '{}' > "$TOOLKIT_AGENTS_FILE"; qe join "$MAIN" --self me
 reset; printf '{}' > "$TOOLKIT_AGENTS_FILE"; q list "$MAIN"
 [ "$RC" -eq 2 ] && ok "50 list on a failed seat check exits 2" || no "50 list seat failure (rc=$RC): $OUT"
 
-mkdir -p "$T/alt"; cp "$SQ" "$T/alt/seat-queue.sh"; printf '#!/usr/bin/env bash\nexit 137\n' > "$T/alt/seat-check.sh"
+mkdir -p "$T/alt/lib"; cp "$SQ" "$T/alt/seat-queue.sh"; cp "$HERE/../../lib/test-clock.sh" "$T/alt/lib/"; printf '#!/usr/bin/env bash\nexit 137\n' > "$T/alt/seat-check.sh"
 reset; enter 1000000000 me; enter 1000000001 s1 seated; touch "$Q/.miss-s1"; aged 60 "$Q/.miss-s1"
 OUT="$(bash "$T/alt/seat-queue.sh" join "$MAIN" --self me 2>>"$T/err")"; RC=$?
 { [ "$RC" -eq 2 ] && [ -e "$Q/1000000001-s1" ]; } && ok "51 a seat check killed with 137 fails the join and removes no live entry" || no "51 killed seat check (rc=$RC): $OUT [$(names)]"
@@ -266,6 +288,17 @@ stub agents.last.json "$(row "$LIVE" me "$T")" "$(row "$L3" s3 "$T")"
 qs wait "$MAIN2" --self me --interval 1 --bound 30s
 { [ "$RC" -eq 0 ] && [ "$OUT" = TURN ]; } && ok "57 the session's wait on the second queue prints no LEFT and ends in TURN once the holder leaves" || no "57 wait on the second queue (rc=$RC): $OUT"
 
+reset; rm -rf "$Q2"; mkdir -p "$Q2"; printf 'seated\n' > "$Q2/1000000000-s1"
+agents "$(row "$LIVE" me "$T")" "$(row "$L2" s1 "$MAIN2")"
+q join "$MAIN" --self me; R1=$RC
+q join "$MAIN2" --self me; R2=$RC
+q leave "$MAIN" --self me; R3=$RC
+stub agents.last.json "$(row "$LIVE" me "$T")" "$(row "$L2" s1 "$MAIN2")"
+qs wait "$MAIN2" --self me --interval 600 --bound 60
+Q1_ME="$(ls -A "$Q" 2>/dev/null | grep -E '^([0-9]{10}-|[.]miss-)me$')"; Q2_ALL="$(ls -1 "$Q2" | grep -E '^[0-9]{10}-' | tr '\n' ' ')"; BEHIND='^1000000000-s1 [0-9]{10}-me $'
+{ [ "$R1" -eq 0 ] && [ "$R2" -eq 10 ] && [ "$R3" -eq 0 ] && [ "$RC" -eq 12 ] && [[ $OUT == "BOUND 60 "* ]] && [ -z "$Q1_ME" ] && [[ $Q2_ALL =~ $BEHIND ]]; } \
+  && ok "61 a wait in the second of two queues on the test clock ends BOUND while its holder lives and leaves the first queue as it was" || no "61 a wait in the second of two queues on the test clock ($R1 $R2 $R3 rc=$RC): $OUT [first: $Q1_ME] [second: $Q2_ALL]"
+
 reset; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" p "$WT2")" "$(row "$L3" s1 "$MAIN")"; q join "$MAIN" --self me --lead p
 { [ "$RC" -eq 10 ] && [ "$OUT" = "WAIT 0 1 1 0" ]; } && ok "58 an unqueued session in the main checkout that is not the --lead id still gives WAIT" || no "58 other holder (rc=$RC): $OUT"
 
@@ -277,6 +310,16 @@ qs list "$MAIN"
 
 reset; enter 1000000000 s1; agents "$(row "$LIVE" s1 "$MAIN")" "$(row "$L2" p "$MAIN")" "$(row "$L3" s2 "$MAIN")"; q list "$MAIN" --lead p
 [ "$(printf '%s\n' "$OUT" | grep '^unqueued: ' | cut -f4 | tr '\n' ' ')" = "s2 " ] && ok "60 list with --lead prints no unqueued line for the own lead" || no "60 list own lead (rc=$RC): $OUT"
+
+reset; enter 1000000000 me; agents "$(row "$LIVE" me "$WT")" "$(row "$L2" s1 "$MAIN")"; q wait "$MAIN" --self me --interval 600 --bound 60
+{ [ "$RC" -eq 12 ] && [ "$OUT" = "BOUND 60 0 1 1 0" ]; } && ok "62 a held seat with --interval 600 --bound 60 on the test clock ends BOUND and never TURN" || no "62 a held seat with --interval 600 --bound 60 on the test clock ends BOUND and never TURN (rc=$RC): $OUT"
+
+# s2 is live for five rounds, so its first miss falls at round 6 on a clock 600 s ahead, where a mark stamped on the real clock reads 600 s old.
+reset; enter 1000000000 me; enter 1000000001 s2 seated
+for i in 1 2 3 4 5; do stub "agents.$i.json" "$(row "$LIVE" me "$WT")" "$(row "$L2" s2 "$WT2")"; done
+stub agents.last.json "$(row "$LIVE" me "$WT")"
+qs wait "$MAIN" --self me --interval 120 --bound 60
+{ [ "$RC" -eq 0 ] && [ "$OUT" = TURN ] && [ "$(cat "$S/n")" -ge 7 ]; } && ok "63 a miss marker stamped at a 600 s skew is read on the moved clock" || no "63 a miss marker stamped at a 600 s skew is read on the moved clock (rc=$RC, reads $(cat "$S/n")): $OUT"
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

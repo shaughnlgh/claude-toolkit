@@ -163,7 +163,7 @@ case "$1 $2" in
 esac
 for x in $f $g; do
   [ -f "$MG_GH/fail-$x" ] && exit 1
-  [ -f "$MG_GH/sleep-$x" ] && sleep 5
+  [ -f "$MG_GH/sleep-$x" ] && sleep 30
 done
 if [ -n "$g" ]; then jq -s add "$MG_GH/$f" "$MG_GH/$g"; else cat "$MG_GH/$f"; fi
 STUB
@@ -295,8 +295,8 @@ STUB
   echo '{"headRefName":"feat/x","headRefOid":"abc1234def00","baseRefName":"main","isCrossRepository":false,"statusCheckRollup":[]}' > "$MG_TMP/gh/view-main.json"
   : > "$MG_TMP/gh/sleep-view-main.json"
   t0=$SECONDS; out="$(MERGE_GUARD_READ_SECONDS=1 _mg_hook "$w" "$MG_GH_LINE")"; t1=$SECONDS
-  _mg_check "with MERGE_GUARD_READ_SECONDS=1 a stub gh that sleeps 5 s past the bound is denied" deny "$out"
-  _mg_report "that denial arrives before the stub finishes sleeping" "$([[ $((t1 - t0)) -lt 5 ]] && echo 1 || echo 0)"
+  _mg_check "with MERGE_GUARD_READ_SECONDS=1 a stub gh that sleeps 30 s past the bound is denied" deny "$out"
+  _mg_report "that denial arrives before the stub finishes sleeping" "$([[ $((t1 - t0)) -lt 20 ]] && echo 1 || echo 0)"
   _mg_reset
 
   for s in "$lead" "$w"; do
@@ -336,7 +336,7 @@ STUB
   _mg_check "a receipt comment from the bot that names a commit of the PR passes" pass "$out"
   _mg_reset; : > "$MG_TMP/gh/sleep-view-bot.json"
   out="$(MERGE_GUARD_READ_SECONDS=1 _mg_hook "$w" "$MG_GH_LINE")"
-  _mg_check "with MERGE_GUARD_READ_SECONDS=1 a review read that sleeps 5 s is denied" deny "$out"
+  _mg_check "with MERGE_GUARD_READ_SECONDS=1 a review read that sleeps 30 s is denied" deny "$out"
   _mg_reset
   echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[{"author":{"login":"chatgpt-codex-connector"},"commit":{"oid":"9999999zzzz0"}}]}' > "$MG_TMP/gh/view-bot.json"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"

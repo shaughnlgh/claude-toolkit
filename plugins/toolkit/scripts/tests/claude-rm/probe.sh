@@ -96,7 +96,7 @@ start_session() {  # $1 case, $2 cwd. Sets ID. Exits 3 when claude --bg refuses 
 
 lost() {  # $1 case. Prints each thing that rm took and must not have.
   [ -d "$WT" ] || printf 'directory '
-  git -C "$REPOROOT" worktree list --porcelain | grep -qxF "worktree $WT" || printf 'worktree-entry '
+  grep -qxF "worktree $WT" <<<"$(git -C "$REPOROOT" worktree list --porcelain)" || printf 'worktree-entry '
   [ -z "$BR" ] || git -C "$REPOROOT" rev-parse --verify -q "refs/heads/$BR" >/dev/null 2>&1 || printf 'branch '
   case $1 in
     b-dirty)

@@ -87,7 +87,7 @@ check_prl_subagent() {
     _prl_fail "$label :: hook exited $PRL_RC"; return
   fi
   ctx="$(printf '%s' "$PRL_OUT" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
-  if ! printf '%s\n' "$ctx" | grep -qxF -- "$PRL_PREFIX $2"; then
+  if ! grep -qxF -- "$PRL_PREFIX $2" <<<"$ctx"; then
     _prl_fail "$label :: no root line naming $2"; return
   fi
   _prl_pass "$label"
@@ -129,10 +129,10 @@ check_prl_missing_lib() {
       _prl_fail "$label :: $hook exited $PRL_RC"; return
     fi
     ctx="$(printf '%s' "$PRL_OUT" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)"
-    if ! printf '%s\n' "$ctx" | grep -qF -- "toolkit $hook: hooks/lib/plugin-root-line.sh not found"; then
+    if ! grep -qF -- "toolkit $hook: hooks/lib/plugin-root-line.sh not found" <<<"$ctx"; then
       _prl_fail "$label :: $hook printed no not-found line"; return
     fi
-    if printf '%s\n' "$ctx" | grep -qF -- "$PRL_PREFIX"; then
+    if grep -qF -- "$PRL_PREFIX" <<<"$ctx"; then
       _prl_fail "$label :: $hook printed a root line"; return
     fi
   done

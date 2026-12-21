@@ -64,6 +64,8 @@ conn.execute("ROLLBACK")
 conn.close()
 HOLD
 printf '#!/usr/bin/env bash\nprintf "%%s" "$3" > "%s"\n' "$T/watch.arg" > "$T/stubwatch.sh"
+# A python3 first on PATH that logs its arguments and runs the real python3.
+mkdir -p "$T/pybin"; printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' "$T/py.log" "$(command -v python3)" > "$T/pybin/python3"; chmod +x "$T/pybin/python3"
 
 N=0
 ROWS=""
@@ -92,8 +94,8 @@ ad() { local s=$1 e=$2; shift 2; adv --source "$s" --exit "$e" --scratchpad "$SP
 is() { [ "${STATUS%% *}" = "$1" ] && want_code "$1"; }
 do_of() { printf '%s\n' "$OUT" | K="line: $1" awk 'f { sub(/^do: /, ""); print; exit } $0 == ENVIRON["K"] { f = 1 }'; }
 dsub() { [[ $(do_of "$1") == *"$2"* ]]; }
-has() { printf '%s\n' "$OUT" | grep -qF -- "$1"; }
-hasx() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
+has() { grep -qF -- "$1" <<<"$OUT"; }
+hasx() { grep -qxF -- "$1" <<<"$OUT"; }
 last() { printf '%s\n' "$OUT" | tail -n 1; }
 nline() { printf '%s\n' "$OUT" | grep -c '^line: '; }
 nblock() { local w; w=${STATUS#* }; printf '%s' "${w%% *}"; }
@@ -450,17 +452,18 @@ rm -f "$CASE/ready" "$CASE/release"
 python3 -I "$T/xhold.py" "$TOOLKIT_STATE_DIR/state.db" "$CASE/ready" "$CASE/release" &
 HOLD_PID=$!
 if wait_for "$CASE/ready" 100; then
-  inp "IDLE worker-execute-demo a1a1a1a1 done"; ad watch 0
+  inp "IDLE worker-execute-demo a1a1a1a1 done"; : > "$T/py.log"; PATH="$T/pybin:$PATH" ad watch 0 --busy-ms 300
+  grep -q 'worker-records.py status .*--busy-ms 300' "$T/py.log" && ok "advise passes --busy-ms 300 on to its worker-records.py status call" || no "busy-ms forwarded" "$(cat "$T/py.log")"
   { is RECORDS_UNREAD && [ "$CODE" -eq 12 ] && dsub "IDLE worker-execute-demo a1a1a1a1 done" "worker-records.py status gave BUSY" && dsub "(watch exit 0)" "$ARM"; } \
     && ok "status BUSY under a held lock gives RECORDS_UNREAD for an IDLE line and the re-arm block still prints" || no "records unread" "$(dump)"
   [ ! -e "$IN" ] && ok "lifecycle: RECORDS_UNREAD removes lead-next.in" || no "lifecycle: RECORDS_UNREAD" "lead-next.in left"
-  inp "IDLE worker-execute-demo a1a1a1a1 done" "BOGUS line here"; ad watch 0
+  inp "IDLE worker-execute-demo a1a1a1a1 done" "BOGUS line here"; ad watch 0 --busy-ms 300
   { is UNMATCHED && [ "$CODE" -eq 10 ]; } && ok "an unread IDLE line beside an unknown line gives UNMATCHED and exit 10" || no "unmatched over records unread" "$(dump)"
   touch "$CASE/release"; wait "$HOLD_PID"
 else
   touch "$CASE/release"; wait "$HOLD_PID"
   no "records unread" "the lock holder never became ready"; no "lifecycle: RECORDS_UNREAD" "the lock holder never became ready"
-  no "unmatched over records unread" "the lock holder never became ready"
+  no "unmatched over records unread" "the lock holder never became ready"; no "busy-ms forwarded" "the lock holder never became ready"
 fi
 
 # The --task path.
@@ -630,6 +633,9 @@ case_
 inp "CWD x"; adv --source bogus --exit 0 --scratchpad "$SP"; is USAGE && ok "args: a bad --source gives USAGE" || no "args: source" "$(dump)"
 inp "CWD x"; adv --source spawn --exit 1.5 --scratchpad "$SP"; is USAGE && ok "args: a non-integer --exit gives USAGE" || no "args: exit" "$(dump)"
 inp "CWD x"; adv --source spawn --scratchpad "$SP"; is USAGE && ok "args: no --exit without --task gives USAGE" || no "args: no exit" "$(dump)"
+inp "CWD x"; ad spawn 0 --busy-ms abc; { is USAGE && [[ $STATUS == *"--busy-ms abc is not a whole number"* ]]; } && ok "args: a non-integer --busy-ms gives USAGE" || no "args: busy-ms" "$(dump)"
+inp "CWD x"; ad spawn 0 --busy-ms 0; is USAGE && ok "args: --busy-ms 0 gives USAGE" || no "args: busy-ms 0" "$(dump)"
+inp "CWD x"; ad spawn 0 --busy-ms 60000; is USAGE && ok "args: a --busy-ms at the 60 s status timeout gives USAGE" || no "args: busy-ms 60000" "$(dump)"
 mkdir -p "$T/$L/notpad"; inp "CWD x"; adv --source spawn --exit 0 --scratchpad "$T/$L/notpad"; is USAGE && ok "args: a scratchpad not named scratchpad gives USAGE" || no "args: notpad" "$(dump)"
 CLAUDE_CODE_SESSION_ID=$OTHER adv --source spawn --exit 0 --scratchpad "$SP"; is USAGE && ok "args: a CLAUDE_CODE_SESSION_ID that differs from the scratchpad's parent gives USAGE" || no "args: session" "$(dump)"
 rm -f "$IN"

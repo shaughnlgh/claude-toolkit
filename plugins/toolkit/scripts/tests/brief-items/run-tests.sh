@@ -213,8 +213,8 @@ root_rule() { # $1 case name, $2 vault_path with @HOME@ for the case HOME, $3 ro
   mkdir -p "$HOME/vault/AI/Projects/demo/d"; cp "$FIXTURE" "$HOME/vault/AI/$REL"
   printf '{"vault_path": "%s", "root_folder": "%s"}\n' "${2//@HOME@/$HOME}" "$3" > "$HOME/.claude/toolkit-vault.json"
   (cd "$CASE" && bash "$S/vault-fs.sh" sha256 "$REL") >/dev/null 2>&1 && vf=0
-  (cd "$CASE" && env PATH="$T/gbin:$PATH" python3 -I "$BI" write --note "$REL" --item "Root" --direction - --plan - --state open </dev/null 2>/dev/null) \
-    | head -n 1 | grep -qE '^(WROTE|SAME) ' && bf=0
+  grep -qE '^(WROTE|SAME) ' <<<"$( (cd "$CASE" && env PATH="$T/gbin:$PATH" python3 -I "$BI" write --note "$REL" --item "Root" --direction - --plan - --state open </dev/null 2>/dev/null) \
+    | head -n 1)" && bf=0
   { [ "$vf" = "$bf" ] && [ "${4:-$vf}" = "$vf" ]; } && ok "root rule: vault-fs.sh and brief-items.py agree on $1" || no "root rule: $1" "vault-fs.sh found=$((1 - vf)) brief-items.py found=$((1 - bf))"
 }
 root_rule "an absolute vault_path" "@HOME@/vault" AI 0

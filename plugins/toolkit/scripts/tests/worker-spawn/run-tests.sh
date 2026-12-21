@@ -167,7 +167,7 @@ case_; mkdir -p "$T/ctl"$'\n'"dir"; run "${BASE[@]}" --cwd "$T/ctl"$'\n'"dir"
 { [ "$RC" -eq 2 ] && [ -z "$FULL" ] && no_spawn; } && ok "a --cwd whose real path holds a control character exits 2 and starts nothing" || no "control character cwd (rc=$RC): $FULL $ERR"
 
 case_; run "${BASE[@]}" --worktree proj-12
-{ [ "$RC" -eq 2 ] && printf '%s' "$ERR" | grep -qF -- '--cwd' && no_spawn && [ "$(nent)" -eq 0 ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no worker entry" || no "--worktree (rc=$RC): $ERR"
+{ [ "$RC" -eq 2 ] && grep -qF -- '--cwd' <<<"$ERR" && no_spawn && [ "$(nent)" -eq 0 ]; } && ok "--worktree exits 2 naming --cwd with no spawn call and no worker entry" || no "--worktree (rc=$RC): $ERR"
 
 case_; printf 'Starting background service…\nbackgrounded · a1b2c3d4 · worker-execute-proj-12\n' > "$CASE/out"; run "${BASE[@]}"
 [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && ok "id read below a Starting background service line" || no "service line (rc=$RC): $OUT"
@@ -328,9 +328,9 @@ case_; vnote "$OLD"; printf keep > "$T/victim"; ln -s "$T/victim" "$VAULT/Projec
 case_; vnote "$OLD"; VROOT="$VAULT/plan - proj-12.md"; cp "$VNOTE" "$VROOT"; VR=("${BASE[@]}"); VR[9]=$VROOT; run "${VR[@]}"
 { [ "$RC" -eq 0 ] && [ -z "$ERR" ] && grep -qF 'name: "worker-execute-proj-12"' "$VROOT"; } && ok "a note placed directly in the vault root gets its entry" || no "root note (rc=$RC): $ERR"
 case_; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && printf '%s' "$ERR" | grep -qF 'outside the vault root'; } && ok "a note outside the vault warns that it sits outside the vault root" || no "outside vault (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && grep -qF 'outside the vault root' <<<"$ERR"; } && ok "a note outside the vault warns that it sits outside the vault root" || no "outside vault (rc=$RC): $ERR"
 case_; vnote -; run "${VBASE[@]}"
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(printf '%s' "$ERR" | grep -c '^warning: ')" -eq 1 ] && printf '%s' "$ERR" | grep -qF 'sessions key'; } \
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(printf '%s' "$ERR" | grep -c '^warning: ')" -eq 1 ] && grep -qF 'sessions key' <<<"$ERR"; } \
   && ok "a failed note write warns once with its cause and the spawn still prints STARTED and exits 0" || no "failed write (rc=$RC): $OUT $ERR"
 [ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ] && ok "a failed note write leaves no temp file" || no "temp file left: $(ls "$VAULT/Projects/proj")"
 

@@ -187,6 +187,10 @@ The one local file that holds the facts of a run, written only by scripts and ho
 
 The route that builds with no plan note, run by a build worker in a worktree the lead made. Its note records `route: execute`, and an older note that records `direct-chain` or `direct-drive` reads the same.
 
+### Test clock
+
+A clock file inside a test's own temp folder that a watcher script, `worker-watch.sh`, `watch-mr.sh` or `seat-queue.sh`, reads in place of the wall clock, and whose wait moves forward without sleeping. See [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md).
+
 ### Thread mode
 
 The `thread_mode` run option, `manual` or `automatic`, which decides how the ship flow handles third-party review bot threads. Manual reports a verdict and a recommendation per thread and posts nothing. Automatic fixes the real threads, posts a pushback on the false ones, and resolves them. A note without the key reads as manual. See [ADR 0017](decisions/0017-bot-thread-modes.md).

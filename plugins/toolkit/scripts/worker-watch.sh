@@ -25,6 +25,8 @@ sub=$1; shift
 case $sub in wait | name) ;; *) die "unknown subcommand: $sub. $USAGE" ;; esac
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || fail "scripts/lib/agents-list.sh not found"
+. "$HERE/lib/test-clock.sh" 2>/dev/null || fail "scripts/lib/test-clock.sh not found"
+clock_init worker-watch
 . "$HERE/../hooks/lib/session-scratchpad.sh" 2>/dev/null || fail "hooks/lib/session-scratchpad.sh not found"
 
 # input errors on empty stdin, so a stalled call that printed nothing counts as a failed read.
@@ -92,7 +94,7 @@ limit_of() {
   [ -f "$f" ] || return 0
   local t; t=$(tail -c 65536 "$f") || return 0
   grep -q usage_limit_reached <<<"$t" || return 0
-  local mt; mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || mt=$(date +%s)
+  local mt; mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || mt=$(now)
   jq -Rrn --argjson mt "$mt" '[inputs | fromjson? | objects | select(.type == "assistant")] | last
     | select(. != null and .apiError == "usage_limit_reached")
     | ((.quotaLimits.resetsAt // .apiErrorParams.rate_limit_info.resetsAt
@@ -114,7 +116,7 @@ trap 'rm -f "$L/pid"; rmdir "$L" 2>/dev/null' EXIT
 trap 'exit 130' INT TERM HUP
 echo $$ > "$L/pid" || fail "cannot write $L/pid"
 
-start=$(date +%s)
+start=$(now)
 held='{}' selfkey="" cursor_warned=""
 
 # Event order within one exit: NEEDS permission 0, NEEDS input 1, PUSH 2, UNREAD 3, SHAPE 4, IDLE 5, NOSTART 6, GONE 7, UNOWNED 8, LIMIT 9.
@@ -180,7 +182,7 @@ def needs($n; $w; $i): ev(if $n == "permission" then 0 else 1 end; $i; "NEEDS \(
 
 MAX_BAD_ROUNDS=3   # one stalled claude agents call, busy state file or refused watch write must not end the watch
 bad=0
-pause() { [ -z "$bound" ] || [ $(($(date +%s) - start)) -lt "$bound_s" ] || finish 10 BOUND; sleep "$interval"; }
+pause() { [ -z "$bound" ] || [ $(($(now) - start)) -lt "$bound_s" ] || finish 10 BOUND; nap "$interval"; }
 bad_round() {
   bad=$((bad + 1)); [ "$bad" -lt "$MAX_BAD_ROUNDS" ] || fail "$1 in $MAX_BAD_ROUNDS rounds in a row"
   pause
@@ -191,7 +193,7 @@ while :; do
   l=$(limit_of "$self_sid"); [ -z "$l" ] || selfl=$(jq -cRn "input | $LIMIT_OBJ" <<<"$l") || fail "cannot read the lead's usage limit"
   # While the lead's own limit holds the round reads and stores nothing, so each event fires on the first round after.
   # Before the first read selfkey is empty, which holds the same rounds, because a stored key names a limit whose reset has passed.
-  [ "$selfl" = null ] || jq -en --argjson s "$selfl" --arg k "$selfkey" --argjson now "$(date +%s)" '$s.key == $k or $s.at + 60 <= $now' >/dev/null \
+  [ "$selfl" = null ] || jq -en --argjson s "$selfl" --arg k "$selfkey" --argjson now "$(now)" '$s.key == $k or $s.at + 60 <= $now' >/dev/null \
     || { pause; continue; }
   rows=$(read_rows) || { bad_round "agents source gave no JSON array"; continue; }
   # The heal reads the same rows, so a worker it records is owned in this round.
@@ -220,10 +222,10 @@ while :; do
     | {(.[:$c]): (.[$c + 1:] | '"$LIMIT_OBJ"')}] | add // {}' <<<"$lim") || fail "cannot read the usage limits"
   # An account-wide five hour limit holds every event: the lead's own, or a worker's of type five_hour or none.
   hold_until=$(jq -n --argjson l "$limits" --argjson s "$selfl" '[($l[] | select(.type == "five_hour" or .type == "none") | .at), ($s | objects | .at)] | max // 0') || fail "cannot read the usage limit hold"
-  [ "$(date +%s)" -ge $((hold_until + 60)) ] || { bad=0; pause; continue; }
+  [ "$(now)" -ge $((hold_until + 60)) ] || { bad=0; pause; continue; }
   res=$(jq -c --arg wr "$wr" --arg me "$self_sid" --argjson held "$held" --arg uuid "$UUID_RE" \
     --argjson limits "$limits" --argjson self "$selfl" --arg selfId "$self_sid" \
-    --argjson now "$(date +%s)" --argjson start "$start" --argjson grace "$grace" --argjson pa "$push_after" "$ROUND" <<<"$rows") \
+    --argjson now "$(now)" --argjson start "$start" --argjson grace "$grace" --argjson pa "$push_after" "$ROUND" <<<"$rows") \
     || fail "the watch round could not read the agents rows"
   text=$(jq -r .text <<<"$res")
   old=$(awk -F'\t' '$1 == "state" || $1 == "lead"' <<<"$wr")

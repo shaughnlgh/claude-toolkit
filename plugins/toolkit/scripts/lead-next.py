@@ -356,9 +356,11 @@ def classify_status_line(line: str, words: list[str]) -> tuple[str, dict] | None
     return None
 
 
-def status_records(scratchpad: str) -> tuple[str, str, list[dict]]:
+def status_records(scratchpad: str, busy_ms: int | None = None) -> tuple[str, str, list[dict]]:
     """One worker-records.py status call: (outcome, detail, records), with outcome NONE_READ when no outcome could be read."""
     cmd = ["python3", "-I", os.path.join(HERE, "worker-records.py"), "status", "--scratchpad", scratchpad, "--format", "json"]
+    if busy_ms is not None:
+        cmd += ["--busy-ms", str(busy_ms)]
     try:
         done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=STATUS_TIMEOUT_S)
     except FileNotFoundError:
@@ -413,8 +415,8 @@ def idle_advice(row: dict, remove_cmd: str, nostart: bool = False) -> tuple[str,
 
 
 class Ctx:
-    def __init__(self, source, exit_code, scratchpad, lead, repeat):
-        self.source, self.exit, self.sp, self.lead, self.repeat = source, exit_code, scratchpad, lead, repeat
+    def __init__(self, source, exit_code, scratchpad, lead, repeat, busy_ms=None):
+        self.source, self.exit, self.sp, self.lead, self.repeat, self.busy_ms = source, exit_code, scratchpad, lead, repeat, busy_ms
         self.records = None
         self.partial = False
         self.unread = None
@@ -608,7 +610,7 @@ def advise(ctx: Ctx, lines: list[str], killed: bool) -> tuple[str, list[tuple[st
                % (ctx.watch(), os.path.join(ctx.sp.rstrip("/") or ctx.sp, INPUT_NAME)))
     cases = [classify(ctx.source, ctx.exit, line) for line in distinct]
     if any(c is not None and c[0] in NEEDS_RECORD for c in cases):
-        outcome, detail, recs = status_records(ctx.sp)
+        outcome, detail, recs = status_records(ctx.sp, ctx.busy_ms)
         if outcome in ("STATUS", "PARTIAL"):
             ctx.records, ctx.partial = recs, outcome == "PARTIAL"
         else:
@@ -638,6 +640,12 @@ def exit_arg(text: str) -> int:
     return int(text)
 
 
+def busy_arg(text: str) -> int:
+    if not re.match(r"[0-9]+\Z", text) or not 1 <= int(text) < STATUS_TIMEOUT_S * 1000:
+        raise argparse.ArgumentTypeError("--busy-ms %s is not a whole number from 1 to %d" % (one_line(text)[:32], STATUS_TIMEOUT_S * 1000 - 1))
+    return int(text)
+
+
 def build_parser() -> Parser:
     parser = Parser(prog="lead-next.py", allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
@@ -647,6 +655,7 @@ def build_parser() -> Parser:
     p.add_argument("--task", action=Once)
     p.add_argument("--scratchpad", required=True, action=Once)
     p.add_argument("--repeat", nargs=0, default=False, action=Once)
+    p.add_argument("--busy-ms", dest="busy_ms", type=busy_arg, action=Once)
     return parser
 
 
@@ -677,7 +686,7 @@ def run(argv: list[str]) -> None:
         exit_code, lines = read_task(args.scratchpad, args.task, args.exit_code)
     else:
         exit_code, lines = read_input(args.exit_code)
-    ctx = Ctx(args.source, exit_code, args.scratchpad, lead, bool(args.repeat))
+    ctx = Ctx(args.source, exit_code, args.scratchpad, lead, bool(args.repeat), args.busy_ms)
     summary, blocks, synthetic = advise(ctx, lines, killed=args.task is not None and exit_code is None)
     unmatched_n = sum(1 for b in blocks if b[0] == "UNMATCHED")
     print("%s %d blocks, %d unmatched" % (summary, len(blocks), unmatched_n))
