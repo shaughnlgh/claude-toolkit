@@ -71,6 +71,10 @@ The state of a confirmed finding at or above its hold bar, its `bar` when that i
 
 The route for a brief whose outcome is a finding and not a change, run by an `investigate` worker that changes no repo file and reports the finding to the lead.
 
+### Items line
+
+One bullet under a brief note's `### Items` of the form `- <item> | <direction> | <worker or -> | <plan note link or -> | <state>`. `scripts/brief-items.py write` writes or replaces one such line and fills the worker field from the worker records. See [Brief note](#brief-note).
+
 ### Lead chain
 
 The sessions one lead has run under, linked by lead-succession facts from the newest id back. See [context-worker-records.md](context/context-worker-records.md).
@@ -98,6 +102,10 @@ A path listed under `## Lower-bar paths` in `REVIEW.md` on the base branch, wher
 ### Model ceiling
 
 The strongest model any agent or worker session a lead starts may run on, Opus, unless the user named a higher model in a run option or in their own `~/.claude/toolkit-models.json`. See [ADR 0016](decisions/0016-opus-model-ceiling.md).
+
+### Next-step script
+
+`scripts/lead-next.py`, which reads the status lines of one worker script call and prints the one action the lead takes for each line and its reason, and never acts. See [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md).
 
 ### Once step
 

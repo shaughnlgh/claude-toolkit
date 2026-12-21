@@ -135,6 +135,7 @@ Later readers of these records read these, all at version 1, and a change to any
 - The `message-sent` and `message-receipt` pairs per worker and message id.
 - The `sig` and `since` fields of `worker-watch-state`.
 - The records of `worker-records.py status --format json`, where the `pending` record counts this lead's pending rows and the `outside` record is always last.
+- `scripts/lead-next.py` and `scripts/brief-items.py` read worker facts only through `status --format json`, and take the last matching `worker` row as the newest live entry, because rows follow entry order: lead-next.py matches the short id of the line it advises on, and brief-items.py the plan, or the `--worker` short id.
 
 `lead-watch-state` and the cursor file belong to the watch, and no other reader reads them. A reader that needs more adds its own kinds and changes none of these.
 
@@ -150,7 +151,7 @@ A lead finds its workers by its chain, never by cwd or repo, so a lead in a proj
 - In the succession rule, candidates are sorted newest file first and then by id, so a full tie on shared offset and file time keeps the lower id.
 - `orchestration.md` backticks the `worker-records.py` codes only on its Worker status bullet. Its other bullets write ENV_OLD without backticks, because the call-site check allows each code on exactly one line of a file. plan-guide points at that bullet and never names the status call itself.
 - `verify.sh` allows only `scripts/state.py` and `scripts/worker-records.py` among the shipped `.sh`, `.py` and `.js` files outside `tests/` to name a worker kind. A file named after a kind, such as `hooks/message-sent.sh`, must not spell the kind name in its comments or its output. The six names sit once in `WORKER_KINDS` in `verify.sh`, which the merge guard lib ban shares.
-- `verify.sh` requires that `worker-records.py`, `worker-watch.sh` and `worker-remove.sh` hold no git invocation, and that `worker-spawn.sh` runs git only for `rev-parse` and `config --get`, so the scripts a lead calls stay outside its git limit.
+- `verify.sh` requires that `worker-records.py`, `worker-watch.sh`, `worker-remove.sh`, `lead-next.py` and `brief-items.py` hold no git invocation, and that `worker-spawn.sh` runs git only for `rev-parse` and `config --get`, so the scripts a lead calls stay outside its git limit.
 - `worker-spawn.sh` matches only the `Scratchpad moved:` prefix of the carry-over line from `hooks/lib/session-scratchpad.sh`, so a change to the rest of that line keeps spawn's fixed stderr text.
 - Decisions 0015, 0020, 0021, 0022 and 0023 keep the earlier scratchpad record wording in their bodies under their `Amended by [0035]` lines, so a grep for the old terms hits those bodies by design.
 
