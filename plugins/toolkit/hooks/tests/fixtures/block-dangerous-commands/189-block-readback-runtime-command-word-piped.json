@@ -1,0 +1,12 @@
+{
+  "name": "deny a piped read-back call whose command word is a variable",
+  "stdin": {
+    "tool_input": {
+      "command": "cat /tmp/sp/in | $py /tmp/plugin/scripts/read-back.py --scratchpad '/tmp/sp/scratchpad'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "read-back.py runs only as one plain call"
+  ]
+}

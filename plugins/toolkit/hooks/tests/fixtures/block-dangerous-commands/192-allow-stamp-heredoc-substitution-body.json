@@ -1,0 +1,9 @@
+{
+  "name": "allow a short here-document body of command substitutions beside a session id mention",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<EOF\n$(a) $(b) $(c) $(d)\nEOF\necho CLAUDE_CODE_SESSION_ID"
+    }
+  },
+  "expect_exit": 0
+}

@@ -200,12 +200,12 @@ case "$stamp_t" in *CLAUDE_CODE_SESSION_ID*|*read-back.py*) stamp_hit=1 ;; *scri
 esac
 if [ -n "$stamp_hit" ]; then
   . "$(dirname "${BASH_SOURCE[0]}")/lib/session-stamp.sh" || emit_deny "Blocked: the session id check could not load hooks/lib/session-stamp.sh."
-  stamp_check "$COMMAND"
+  stamp_check_timed "$COMMAND"
   case $? in
     1) emit_deny "Blocked: a command may not set or clear CLAUDE_CODE_SESSION_ID. Run it without that, because the toolkit's scripts read the id Claude Code sets. Text that only names it, such as a search pattern, must sit inside quotes." ;;
     2) emit_deny "Blocked: this command names CLAUDE_CODE_SESSION_ID, or writes a variable name, in a form this check cannot read: inline code, arithmetic, a name held in another variable or built at run time, or a command that may run the rest of the line. Name CLAUDE_CODE_SESSION_ID only inside quotes in a plain command, or run the command without naming it." ;;
     3) emit_deny "Blocked: read-back.py runs only as one plain call, python3 -I <plugin root>/scripts/read-back.py --scratchpad '<scratchpad>', with nothing set before it and nothing chained, piped or redirected after it." ;;
-    4) emit_deny "Blocked: this command is too long for the session id check, which reads up to 256 KB in all, 16 KB outside here-document bodies and 4 KB per line. Put the script in a file and run the file, and pass a long commit message or PR body by a file, such as git commit -F <file> or gh pr create --body-file <file>." ;;
+    4) emit_deny "Blocked: this command is too long for the session id check, which reads up to 256 KB in all, 16 KB outside here-document bodies and 4 KB per line, within $STAMP_BUDGET seconds. Put the script in a file and run the file, and pass a long commit message or PR body by a file, such as git commit -F <file> or gh pr create --body-file <file>." ;;
   esac
 fi
 

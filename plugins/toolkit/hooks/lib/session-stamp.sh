@@ -1,6 +1,6 @@
 # Sourced by block-dangerous-commands.sh when its pre-match finds a Bash call that this check reads.
 # stamp_check "$cmd": 0 passes, 1 sets or clears CLAUDE_CODE_SESSION_ID, 2 names it or a setter's name in a form the check cannot read, 3 runs read-back.py other than as one plain call,
-# 4 is longer than the check reads.
+# 4 is longer than the check reads. stamp_check_timed returns the same codes and 4 when the check runs out of its time budget.
 STAMP=CLAUDE_CODE_SESSION_ID
 STAMP_WRAPPERS=' command builtin exec nice nohup timeout time stdbuf sudo arch '
 STAMP_SETTERS=' env export declare typeset local readonly unset read printf mapfile readarray getopts let for select '
@@ -25,6 +25,8 @@ STAMP_SEPS=$'\n;|&()`'
 # Size bounds that keep the check well inside the hook's timeout under bash 3.2: the whole text, the text outside here-document bodies
 # and one line of it. A larger command returns 4.
 STAMP_MAX_ALL=262144 STAMP_MAX_CODE=16384 STAMP_MAX_LINE=4096
+# Seconds of wall time the check may take, well inside the 10 second timeout that hooks.json gives the hook.
+STAMP_BUDGET=4
 STAMP_ASCII=' !"#$%&'\''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~'
 
 # Sets STAMP_U to $1 with its quotes and backslashes removed. It splits on them, because ${v//[...]/} takes quadratic time under bash 3.2.
@@ -259,6 +261,7 @@ stamp_seg() {
         env:--unset=*) stamp_name "${u#--unset=}" ;;
         env:-u?*) stamp_name "${u#-u}" ;;
         env:-S* | env:--split-string*) STAMP_SEG_INLINE=1 ;;
+        arch:-arch) i=$((i + 1)) ;;
         arch:-e) stamp_unq "${W[i]-}"; [[ $STAMP_U =~ $STAMP_WORD_ASSIGN_RE ]] && [ "${BASH_REMATCH[1]}" = "$STAMP" ] && stamp_flag 1 1; i=$((i + 1)) ;;
         arch:-d) stamp_name "${W[i]-}"; i=$((i + 1)) ;;
         env:-C | env:-P | nice:-n | timeout:-s | timeout:-k | stdbuf:-[ioe] | exec:-a | sudo:-[ugCDhprtUT]) i=$((i + 1)) ;;
@@ -268,7 +271,7 @@ stamp_seg() {
   done
   if [ "$i" -lt "$n" ]; then
     stamp_unq "${W[i]}"; u=$STAMP_U
-    [[ $u =~ $STAMP_PLAIN_RE ]] || { [[ $sx == *"$STAMP"* ]] && stamp_flag 1 2; }
+    [[ $u =~ $STAMP_PLAIN_RE ]] || { [[ $sx == *"$STAMP"* ]] && stamp_flag 1 2; [[ $sx == *read-back.py* ]] && STAMP_PLAIN_NEEDED=1; }
     cw=${u##*/}
     case $STAMP_SETTERS in *" $cw "*) stamp_setter "$cw" "${W[@]:i+1}" ;; esac
     stamp_inline "$cw" "${W[@]:i+1}" && STAMP_SEG_INLINE=1
@@ -516,4 +519,17 @@ stamp_check() {
     i=$((i + 1))
   done
   return 0
+}
+
+# Runs stamp_check "$1" in a subshell that a timer stops after STAMP_BUDGET seconds, and returns its code, or 4 when the timer stopped it.
+stamp_check_timed() {
+  local pid wd rc
+  ( stamp_check "$1" ) &
+  pid=$!
+  ( sleep "$STAMP_BUDGET"; kill -TERM "$pid" ) >/dev/null 2>&1 &
+  wd=$!
+  wait "$pid" 2>/dev/null; rc=$?
+  kill "$wd" 2>/dev/null
+  [ "$rc" -le 4 ] || rc=4
+  return "$rc"
 }
