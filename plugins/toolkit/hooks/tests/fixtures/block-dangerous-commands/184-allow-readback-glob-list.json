@@ -1,0 +1,9 @@
+{
+  "name": "allow a listing of the scripts folder by a glob",
+  "stdin": {
+    "tool_input": {
+      "command": "ls /tmp/plugin/scripts/*.py"
+    }
+  },
+  "expect_exit": 0
+}

@@ -50,9 +50,10 @@ lead_of() {
 task_ok() { [ -f "$1" ] && [ -s "$1" ] && [ "$(wc -c < "$1")" -le 4000 ] && ! grep -qF '{{' "$1" || die "bad --task-file: a non-empty file of at most 4000 bytes with no {{"; }
 # The start line reads "backgrounded · <id> · <name>".
 start_id() { tr -s ' \t' '\n\n' <<<"$1" | grep -m1 -xE '[0-9a-f]{8}'; }
-# Records the worker entry. The worker already runs, so a record that fails is a notice on stderr and never a failed spawn.
+# Records the worker entry and sets full to the worker's full session id when the record names it. The worker already runs, so a record that fails is a notice on stderr and never a failed spawn.
 record_worker() {
-  local why rc
+  local why rc sid
+  full=""
   if command -v python3 >/dev/null 2>&1; then
     why=$(python3 -I "$HERE/worker-records.py" record --lead "$self" --short "$id" --name "$name" --type "$type" --plan "$plan" --cwd "$cwd" --busy-ms 2000 "$@" 2>&1); rc=$?
   else
@@ -60,7 +61,7 @@ record_worker() {
   fi
   # The notice goes to stderr before the last two lines, because merge-grant.sh reads them as the tool result's last two lines.
   case $rc in
-    0) ;;
+    0) [[ ${why%%$'\n'*} =~ ^RECORDED\ [0-9a-f]{8}\ [^\ ]+\ ([^\ ]+)$ ]] && sid=${BASH_REMATCH[1]} && [[ $sid =~ $UUID_RE && $sid == "$id"* ]] && full=$sid ;;
     18 | 127) printf 'pending: %s %s: %s\n' "$id" "$name" "${why%%$'\n'*}" >&2 ;;
     *) printf 'pending: %s %s: %s, the worker watch records it on a later round\n' "$id" "$name" "${why%%$'\n'*}" >&2 ;;
   esac
@@ -85,13 +86,31 @@ if [ "$wake" -eq 1 ]; then
   task_ok "$task_file"
   command -v jq >/dev/null 2>&1 || die "jq not found"
   command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records are unavailable on this machine"
-  res=$(python3 -I "$HERE/worker-records.py" resolve --lead "$self" --id "$wid" --format json 2>/dev/null)
+  res=$(python3 -I "$HERE/worker-records.py" resolve --lead "$self" --id "$wid" --format json --live 2>/dev/null)
   outcome=$(jq -r '.outcome // empty' <<<"$res" 2>/dev/null)
   case $outcome in
     RESOLVED) ;;
     UNKNOWN) finish 17 "UNKNOWN ${wid:0:8}" ;;
     NOT_OWNED) detail=$(jq -r '.detail' <<<"$res"); finish 17 "NOTOWNED ${detail##* }" ;;
+    AGENTS_FAILED) finish 17 "NOLIST ${wid:0:8}" ;;
     *) fail "worker-records.py resolve gave ${outcome:-no outcome}: $(jq -r '.detail // empty' <<<"$res" 2>/dev/null)" ;;
+  esac
+  # No clock_init, so the wake always reads the real clock.
+  . "$HERE/lib/test-clock.sh" 2>/dev/null || die "scripts/lib/test-clock.sh not found"
+  . "$HERE/lib/usage-limit.sh" 2>/dev/null || die "scripts/lib/usage-limit.sh not found"
+  . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
+  l=$(limit_of "$wid" "$(projects_root)") at=0 key=""
+  if [ -n "$l" ]; then
+    lim=$(jq -rRn "input | $LIMIT_OBJ | \"\\(.at) \\(.key)\"" <<<"$l") && read -r at key <<<"$lim" && [[ $at =~ ^[0-9]+$ ]] || fail "cannot read the worker's usage limit"
+  fi
+  # A limit counts as passed only once the watch stored its key, and a running row is refused whatever the limit reads, because a worker resumed a moment ago still ends on the old limit record.
+  state=$(jq -r '.live.state' <<<"$res")
+  if [ -n "$l" ] && { [ "$(now)" -lt $((at + 60)) ] || [ "$key" != "$(jq -r '.live.reset' <<<"$res")" ]; }; then
+    finish 17 "LIMITED ${wid:0:8} $at"
+  fi
+  case "$state" in
+    running) finish 17 "ACTIVE ${wid:0:8}" ;;
+    waiting) [ -n "$l" ] || finish 17 "WAITING ${wid:0:8}" ;;
   esac
   name=$(jq -r '.records[0].name' <<<"$res") type=$(jq -r '.records[0].type' <<<"$res")
   plan=$(jq -r '.records[0].plan' <<<"$res") cwd=$(jq -r '.records[0].cwd' <<<"$res")
@@ -107,7 +126,7 @@ if [ "$wake" -eq 1 ]; then
   finish 0 "COPIED $id $name"
 fi
 
-scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. seat=0 main_ok=0 merge=0
+scratchpad="" type="" key="" plan="" note="" lead_name="" model="" effort="" task_file="" cwd=. cwd_set=0 seat=0 main_ok=0 merge=0
 while [ $# -gt 0 ]; do
   [ "$1" != --seat ] || { seat=1; shift; continue; }
   [ "$1" != --main ] || { main_ok=1; shift; continue; }  # --type ship only: the closing cleanup
@@ -124,7 +143,7 @@ while [ $# -gt 0 ]; do
     --model) model=$2 ;;
     --effort) effort=$2 ;;
     --task-file) task_file=$2 ;;
-    --cwd) cwd=$2 ;;
+    --cwd) cwd=$2 cwd_set=1 ;;
     *) die "unknown option: $1" ;;
   esac
   shift 2
@@ -190,6 +209,18 @@ case $ceiling in none | mr | merge) ;; *) die "the plan note records no ceiling 
 if [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; then
   [ "$ceiling" != merge ] || [ "$merge" -eq 1 ] || die "the plan note records ceiling merge and no --merge was passed. Pass --merge only when the user typed the merge word, the run-option answer or the standing grant in your own session, else ask the user one question and pass no --merge until the user answers. When the user declines the merge, report that the run needs a lower ceiling, which only the user sets, and never lower the note's ceiling yourself"
   [ "$merge" -eq 0 ] || [ "$ceiling" = merge ] || die "--merge was passed and the plan note records ceiling $ceiling. Pass --merge only on the user's own word, and set the note's ceiling to merge to match"
+  # The ship worker's folder bounds its merge, so it comes only from the worktree fact of the lead's chain, or the projects root on a several-repos note.
+  command -v python3 >/dev/null 2>&1 || fail "python3 not found, so the plan's worktree fact cannot be read"
+  wf=$(python3 -I "$HERE/worktree-fact.py" of --scratchpad "$scratchpad" --plan "$plan" --note "$note" --cwd "$cwd" --format json 2>/dev/null)
+  wo=$(jq -r '.outcome // empty' <<<"$wf" 2>/dev/null) wd=$(jq -r '.detail // empty' <<<"$wf" 2>/dev/null)
+  case $wo in
+    WORKTREE) [ "$cwd_set" -eq 0 ] || [ "$cwd" = "$wd" ] || finish 19 "CWDDIFFERS $wd"; cwd=$wd ;;
+    ROOT) cwd=$wd ;;
+    NO_FACT) printf '%s\n' "$wd" >&2; finish 19 "NOWORKTREE $plan" ;;
+    STALE) printf '%s\n' "$wd" >&2; case $wd in /*) wd=${wd%%: *} ;; *) wd=$plan ;; esac; finish 19 "STALEWORKTREE $wd" ;;
+    WRONG_PLACE) finish 19 "NOTROOT $cwd" ;;
+    *) fail "worktree-fact.py of gave ${wo:-no outcome}: $wd" ;;
+  esac
 fi
 prompt=$(cat "$tmpl")
 fill() { prompt=${prompt//"{{$1}}"/$2}; }
@@ -310,5 +341,6 @@ out=$(cd "$cwd" && claude "${args[@]}" "$prompt" 2>&1) || { drop_placeholder; if
 id=$(start_id "$out")
 # claude --bg exited 0, so the worker runs even when it cannot be recorded, and a failed spawn would invite a second run.
 [ -n "$id" ] || { drop_placeholder; printf 'error: claude --bg printed no 8-hex id\n' >&2; finish 14 "UNRECORDED $name"; }
-record_worker
-finish 0 "CWD $cwd"$'\n'"STARTED $id $name"  # hooks/lib/merge-grant.sh reads both lines only as the last two
+if [ "$merge" -eq 1 ]; then record_worker --tries 3; else record_worker; fi
+[ "$merge" -eq 0 ] || [ -n "$full" ] || printf "notice: the worker's full session id could not be read, so this worker holds no merge grant and stops at mr\n" >&2
+finish 0 "CWD $cwd"$'\n'"STARTED $id $name${full:+ $full}"  # hooks/lib/merge-grant.sh reads the CWD line and the STARTED line with its full id only as the last two

@@ -1,0 +1,9 @@
+{
+  "name": "allow a here-document body under a quoted delimiter that holds ${...:=}",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<'EOF' > f\n${CLAUDE_CODE_SESSION_ID:=x}\nEOF"
+    }
+  },
+  "expect_exit": 0
+}

@@ -1,0 +1,9 @@
+{
+  "name": "allow a commit message from a quoted here-document inside a quoted command substitution that names the id",
+  "stdin": {
+    "tool_input": {
+      "command": "git commit -m \"$(cat <<'X'\nfix: refuse a CLAUDE_CODE_SESSION_ID=x prefix, see docs[1]\nX\n)\""
+    }
+  },
+  "expect_exit": 0
+}

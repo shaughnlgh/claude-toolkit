@@ -1,0 +1,9 @@
+{
+  "name": "allow printf of a quoted unset text",
+  "stdin": {
+    "tool_input": {
+      "command": "printf '%s\\n' 'unset CLAUDE_CODE_SESSION_ID'"
+    }
+  },
+  "expect_exit": 0
+}

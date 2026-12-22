@@ -1,0 +1,12 @@
+{
+  "name": "deny let of a quoted session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "let 'CLAUDE_CODE_SESSION_ID=1'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

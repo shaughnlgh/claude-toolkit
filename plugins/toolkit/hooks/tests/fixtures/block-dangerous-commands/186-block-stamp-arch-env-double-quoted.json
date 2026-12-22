@@ -1,0 +1,12 @@
+{
+  "name": "deny arch -e with a double-quoted session id assignment from a variable",
+  "stdin": {
+    "tool_input": {
+      "command": "arch -arm64 -e \"CLAUDE_CODE_SESSION_ID=$other\" python3 -I /tmp/plugin/scripts/worktree-fact.py record --scratchpad /tmp/x"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

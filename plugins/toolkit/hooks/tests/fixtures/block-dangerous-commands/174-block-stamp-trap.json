@@ -1,0 +1,12 @@
+{
+  "name": "deny a trap whose action sets the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "trap 'CLAUDE_CODE_SESSION_ID=y env' EXIT"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

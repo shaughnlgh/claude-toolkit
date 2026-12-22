@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import errno
+import fcntl
 import functools
 import importlib.util
 import json
@@ -30,6 +32,7 @@ SCHEMA_VERSION = 2
 BUSY_MS = 10000
 WAL_RETRY_S = 0.05
 STATE_FILE = "state.db"
+LOCK_FILE = "state.lock"
 TS_FORM = "%Y-%m-%dT%H:%M:%SZ"
 STAMP_FORM = "%Y%m%dT%H%M%SZ"
 HERE = Path(__file__).resolve().parent
@@ -59,9 +62,9 @@ SUBCOMMANDS = {
     "check-env": ("ENV_OK",),
     "backup": ("BACKED_UP", "BUSY", "REFUSED_LOCATION", "REFUSED_TARGET", "NEEDS_SETUP"),
     "prune": ("PRUNED", "REFUSED_VALUE", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "REFUSED_OPEN", "NEEDS_SETUP"),
-    "downgrade": ("DOWNGRADED", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "REFUSED_TARGET", "NEEDS_SETUP"),
+    "downgrade": ("DOWNGRADED", "REFUSED_VALUE", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "REFUSED_TARGET", "NEEDS_SETUP"),
     "upgrade": ("UPGRADED", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "NEEDS_SETUP"),
-    "set-aside": ("SET_ASIDE", "BUSY", "REFUSED_LOCATION", "REFUSED_TARGET"),
+    "set-aside": ("SET_ASIDE", "REFUSED_VALUE", "BUSY", "REFUSED_LOCATION", "REFUSED_TARGET"),
 }
 LOCATION_CHECKED = ("put", "withdraw", "get", "where", "backup", "prune", "downgrade", "upgrade", "set-aside")
 
@@ -160,32 +163,32 @@ KINDS: dict = {
     "ship-post-merge-state": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["sha", "name"], "timed": False, "version": 1,
                               "forms": {1: {"sha": {"type": "commit sha"}, "name": {"type": "text"},
                                             "state": {"type": "one of", "values": list(POST_MERGE_STATES)}}}},
-    # Worker kinds: no guard, grant or permission check reads them, writers is a label the caller declares, and worker-entry's person
+    # Worker kinds: no guard reads them. The ship spawn reads the lead's chain and the worker entries only to narrow which seat-worktree facts it accepts. writers is a label the caller declares, and worker-entry's person
     # writer is for the user's own adopt, which worker-records.py holds to event adopted.
     "worker-entry": {"writers": ["script", "person"], "plan": "empty", "repo": "empty", "key": ["worker_session"], "timed": False, "version": 1,
-                     "session": "uuid", "forms": {1: {"worker_session": U, "name": {"type": "worker session name"},
+                     "session": "uuid", "withdraw": "never", "forms": {1: {"worker_session": U, "name": {"type": "worker session name"},
                                                       "type": {"type": "one of", "values": ["investigate", "plan", "execute", "ship", "build"]},
                                                       "plan": {"type": "plan name or -"}, "lead_session": U, "spawned_by": U,
                                                       "event": {"type": "one of", "values": list(WORKER_EVENTS)}, "cwd": {"type": "text"},
                                                       "from_session": {"type": "uuid", "optional": True}}}},
     "lead-succession": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["session"], "timed": False, "version": 1,
-                        "session": "uuid", "forms": {1: {"session": U, "previous": U}}},
+                        "session": "uuid", "withdraw": "never", "forms": {1: {"session": U, "previous": U}}},
     "message-sent": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["worker_session", "message_id"], "timed": False,
-                     "version": 1, "session": "uuid",
+                     "version": 1, "session": "uuid", "withdraw": "never",
                      "forms": {1: {"worker_session": U, "message_id": U, "lead_session": U, "sent_at": {"type": "timestamp"},
                                    "result": {"type": "one of", "values": ["sent", "failed"]},
                                    "via": {"type": "one of", "values": ["send", "resume", "observed"]}}}},
     "message-receipt": {"writers": ["script"], "plan": "empty", "repo": "empty", "key": ["worker_session", "message_id"], "timed": False,
-                        "version": 1, "session": "uuid",
+                        "version": 1, "session": "uuid", "withdraw": "never",
                         "forms": {1: {"worker_session": U, "message_id": U, "received_at": {"type": "timestamp"},
                                       "shape": {"type": "one of", "values": ["user-origin", "queued-attachment", "resume-user"]}}}},
     # A worker-watch-state fact is written only when one of its fields changes on a watch event, and it holds no transcript read position.
     "worker-watch-state": {"writers": ["script"], "plan": "empty", "repo": "empty", "key": ["lead_session", "worker_session"], "timed": False,
-                           "version": 1, "session": "uuid",
+                           "version": 1, "session": "uuid", "withdraw": "never",
                            "forms": {1: {"lead_session": U, "worker_session": U, "sig": {"type": "text"}, "since": {"type": "timestamp"},
                                          "pushed_at": T, "reset": {"type": "token", "optional": True}, "unread_through": T, "shape_at": T}}},
     "lead-watch-state": {"writers": ["hook", "script"], "plan": "empty", "repo": "empty", "key": ["lead_session"], "timed": False, "version": 1,
-                         "session": "uuid", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
+                         "session": "uuid", "withdraw": "never", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
                                                           "self_reset": {"type": "token", "optional": True}, "succession_checked": T}}},
     # A ruling settles one held finding for execute-flow section 8 and is never a permission. finding is the runner's <file>: <title> key.
     "run-ruling": {"writers": ["script", "person"], "plan": "required", "repo": "empty", "key": ["run_id", "finding"],
@@ -194,6 +197,9 @@ KINDS: dict = {
                    "forms": {1: {"run_id": {"type": "token"}, "finding": {"type": "text"},
                                  "outcome": {"type": "one of", "values": ["did-not-matter", "intentional", "for-the-pr"]},
                                  "reason": {"type": "text"}, "direction": {"type": "text", "optional": True}}}},
+    # repo holds the main checkout of the worktree's repo, so the latest view keeps one fact per plan and main checkout.
+    "seat-worktree": {"writers": ["script"], "plan": "required", "repo": "required", "key": [], "timed": False, "version": 1,
+                      "session": "env", "forms": {1: {"worktree": {"type": "text"}}}},
 }
 
 
@@ -330,9 +336,58 @@ def rollback(conn):
         conn.execute("ROLLBACK")
 
 
-def connect(path, busy_ms):
-    conn = sqlite3.connect(str(path), timeout=busy_ms / 1000, isolation_level=None)
-    conn.execute("PRAGMA busy_timeout=%d" % int(busy_ms))
+def take_lock(busy_ms, exclusive=False):
+    """An fd holding a shared or exclusive flock on the lock file beside the state file, or None when a read-only folder holds none."""
+    p = state_dir() / LOCK_FILE
+    try:
+        fd = os.open(str(p), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        if exclusive or not isinstance(e, PermissionError) and e.errno != errno.EROFS:
+            raise
+        try:
+            fd = os.open(str(p), os.O_RDONLY)
+        except OSError:
+            return None
+    op = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB
+    deadline = time.monotonic() + busy_ms / 1000
+    while True:
+        try:
+            fcntl.flock(fd, op)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                os.close(fd)
+                raise Busy("another state command holds %s" % p)
+            time.sleep(WAL_RETRY_S)
+
+
+if sqlite3 is not None:
+    class LockedConnection(sqlite3.Connection):
+        lock_fd = None
+
+        def close(self):
+            try:
+                super().close()
+            finally:
+                if self.lock_fd is not None:
+                    os.close(self.lock_fd)
+                    self.lock_fd = None
+
+
+def connect(path, busy_ms, lock=True):
+    fd = take_lock(busy_ms) if lock else None
+    try:
+        conn = sqlite3.connect(str(path), timeout=busy_ms / 1000, isolation_level=None, factory=LockedConnection)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        raise
+    conn.lock_fd = fd
+    try:
+        conn.execute("PRAGMA busy_timeout=%d" % int(busy_ms))
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -363,6 +418,13 @@ def set_wal(conn, busy_ms):
             time.sleep(WAL_RETRY_S)
     if str(mode).lower() != "wal":
         raise Outcome("ENV", "journal mode is %s, not wal" % mode)
+
+
+def check_pages(conn, path):
+    # The header alone reads on a file whose later pages are corrupt, so the check reads every page as a write would.
+    checked = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+    if checked != "ok":
+        raise NeedsSetup("state file %s cannot be read: %s" % (path, checked))
 
 
 def upgrade_backup(conn, from_v):
@@ -404,6 +466,7 @@ def migrate(conn):
         if have > SCHEMA_VERSION:
             raise Outcome("SCHEMA_NEWER", "file %d this copy %d" % (have, SCHEMA_VERSION))
         if 0 < have < SCHEMA_VERSION:
+            check_pages(conn, state_path())
             upgrade_backup(conn, have)
         for step in range(have + 1, SCHEMA_VERSION + 1):
             for statement in MIGRATIONS[step - 1][0]:
@@ -527,7 +590,11 @@ def check_fact(kind, plan, repo, value):
     return spec
 
 
-def put(facts, writer, session, busy_ms):
+# Kinds that only an in-process caller writes, with that caller. A command-line put of one is refused, so no allow rule writes it.
+RECORD_ONLY = {"seat-worktree": "worktree-fact.py record"}
+
+
+def put(facts, writer, session, busy_ms, cli=False):
     rows = []
     for fact in facts:
         repo = fact.get("repo") or ""
@@ -542,6 +609,8 @@ def put(facts, writer, session, busy_ms):
         if spec.get("session") == "uuid" and not type_ok("uuid", fact_session):
             raise Refused("REFUSED_VALUE", "%s expects --session with the writing session's full id" % fact["kind"])
         check_session(fact_session)
+        if cli and fact["kind"] in RECORD_ONLY:
+            raise Refused("REFUSED_WRITER", "%s is written only by %s, which asks the user" % (fact["kind"], RECORD_ONLY[fact["kind"]]))
         rows.append((fact["plan"], repo, fact["value"]["run_id"] if spec.get("timed") else "", fact["kind"], spec["version"],
                      make_key(spec, fact["value"]), json.dumps(fact["value"], separators=(",", ":")), writer, fact_session, 0))
     return insert(rows, busy_ms)
@@ -549,6 +618,8 @@ def put(facts, writer, session, busy_ms):
 
 def withdraw(plan, kind, keys, repo, reason, writer, session, busy_ms):
     spec = check_scope(kind, plan, repo)
+    if spec.get("withdraw") == "never":
+        raise Refused("REFUSED_WRITER", "%s is never withdrawn, a new fact records each change" % kind)
     if writer not in spec["writers"]:
         raise Refused("REFUSED_WRITER", "%s takes writer %s" % (kind, " or ".join(spec["writers"])))
     fields = key_fields(spec)
@@ -712,29 +783,34 @@ def file_stamp() -> str:
 
 
 def set_aside(busy_ms):
-    # TODO(toolkit): a state command still open on the file when it moves can commit into the moved file or unlink the fresh file's -wal by name, so setup asks the user to stop other sessions first. A lock file that every connection holds would close that window.
     path = state_path()
     if not path.is_file():
         return "no state file"
-    conn = connect(path, busy_ms)
+    fd = take_lock(busy_ms, exclusive=True)
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute("ROLLBACK")
-    except sqlite3.DatabaseError as e:
-        if is_busy(e):
-            raise Busy("set-aside: %s" % e)
-        if type(e) is not sqlite3.DatabaseError or not any(m in str(e) for m in ("file is not a database", "malformed")):
-            raise
+        if not path.is_file():
+            return "no state file"
+        conn = connect(path, busy_ms, lock=False)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ROLLBACK")
+        except sqlite3.DatabaseError as e:
+            if is_busy(e):
+                raise Busy("set-aside: %s" % e)
+            if type(e) is not sqlite3.DatabaseError or not any(m in str(e) for m in ("file is not a database", "malformed")):
+                raise
+        finally:
+            conn.close()
+        kept = path.parent / ("state-broken-%s.db" % file_stamp())
+        pairs = [(path, kept)] + [(Path(str(path) + s), Path(str(kept) + s)) for s in ("-wal", "-shm") if Path(str(path) + s).exists()]
+        for _, dst in pairs:
+            if dst.exists():
+                raise Refused("REFUSED_TARGET", "%s already exists" % dst)
+        for src, dst in pairs:
+            os.rename(str(src), str(dst))
+        return str(kept)
     finally:
-        conn.close()
-    kept = path.parent / ("state-broken-%s.db" % file_stamp())
-    pairs = [(path, kept)] + [(Path(str(path) + s), Path(str(kept) + s)) for s in ("-wal", "-shm") if Path(str(path) + s).exists()]
-    for _, dst in pairs:
-        if dst.exists():
-            raise Refused("REFUSED_TARGET", "%s already exists" % dst)
-    for src, dst in pairs:
-        os.rename(str(src), str(dst))
-    return str(kept)
+        os.close(fd)
 
 
 def inside(path, folder):
@@ -796,9 +872,9 @@ def writer_of(args):
     return "person", sid
 
 
-def stdin_facts(writer, session):
+def stdin_facts(writer, session, text):
     facts = []
-    for n, line in enumerate(sys.stdin.read().splitlines(), 1):
+    for n, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         fact = parse_value(line)
@@ -834,12 +910,9 @@ def where():
     conn = connect(path, BUSY_MS)
     try:
         have = user_version(conn)
-        # The header alone reads on a file whose later pages are corrupt, so where reads every page as a write would.
-        checked = conn.execute("PRAGMA quick_check(1)").fetchone()[0]
+        check_pages(conn, path)
     finally:
         conn.close()
-    if checked != "ok":
-        raise NeedsSetup("state file %s cannot be read: %s" % (path, checked))
     return "%s layout %d%s" % (path, have, " upgrade pending" if have < SCHEMA_VERSION else " newer than this copy" if have > SCHEMA_VERSION else "")
 
 
@@ -852,12 +925,13 @@ def backup(to):
     if not state_path().is_file():
         return "no state file"
     dest = target / ("state-%s.db" % file_stamp())
+    src = connect(state_path(), BUSY_MS)
     try:
-        os.close(os.open(str(dest), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
-    except FileExistsError:
-        raise Refused("REFUSED_TARGET", "%s already exists" % dest)
-    try:
-        src = connect(state_path(), BUSY_MS)
+        check_pages(src, state_path())
+        try:
+            os.close(os.open(str(dest), os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
+        except FileExistsError:
+            raise Refused("REFUSED_TARGET", "%s already exists" % dest)
         try:
             dst = sqlite3.connect(str(dest), isolation_level=None)
             try:
@@ -865,11 +939,11 @@ def backup(to):
                 dst.execute("PRAGMA journal_mode=DELETE")
             finally:
                 dst.close()
-        finally:
-            src.close()
-    except BaseException:
-        dest.unlink()
-        raise
+        except BaseException:
+            dest.unlink()
+            raise
+    finally:
+        src.close()
     return str(dest)
 
 
@@ -917,6 +991,7 @@ def upgrade():
         return "none"
     conn = connect(path, BUSY_MS)
     try:
+        check_pages(conn, path)
         have = user_version(conn)
         set_wal(conn, BUSY_MS)
         migrate(conn)
@@ -943,12 +1018,12 @@ def run(args):
         if args.stdin:
             if any(v is not None for v in (args.plan, args.kind, args.value, args.repo)):
                 raise Outcome("USAGE", "put --stdin takes no --plan, --kind, --value or --repo")
-            facts = stdin_facts(writer, session)
+            facts = stdin_facts(writer, session, args.stdin_text)
         else:
             if args.plan is None or args.kind is None or args.value is None:
                 raise Outcome("USAGE", "put needs --plan, --kind and --value, or --stdin")
             facts = [{"plan": plan_arg(args.plan), "kind": args.kind, "value": parse_value(args.value), "repo": repo_arg(args.repo)}]
-        return "WROTE", "%d" % put(facts, writer, session, args.busy_ms), None
+        return "WROTE", "%d" % put(facts, writer, session, args.busy_ms, cli=True), None
     if c == "withdraw":
         writer, session = writer_of(args)
         return "WROTE", "%d" % withdraw(plan_arg(args.plan), args.kind, args.key or [], repo_arg(args.repo), args.reason, writer, session, args.busy_ms), None
@@ -978,6 +1053,23 @@ def run(args):
     if c == "upgrade":
         return "UPGRADED", upgrade(), None
     return "SET_ASIDE", set_aside(args.busy_ms), None
+
+
+RULE_TAIL_RE = re.compile(r"/scripts/[A-Za-z0-9._-]+[.](py|sh)( |$)")
+
+
+# Subcommands that no setup allow rule covers, so their permission prompt stays. verify.sh reads this list to check setup.md.
+UNCOVERED = ("prune", "downgrade", "set-aside")
+
+
+def uncovered(args):
+    """True for a call that no setup allow rule covers, so its permission prompt must stay."""
+    return args.command in UNCOVERED or (args.command in ("put", "withdraw") and args.by_user)
+
+
+def refuse_script_path(args, words):
+    if uncovered(args) and any(RULE_TAIL_RE.search(w) for w in words):
+        raise Refused("REFUSED_VALUE", "an argument holds a toolkit script path, pass the text without it")
 
 
 def positive(text):
@@ -1065,6 +1157,8 @@ def main(argv=None):
     Parser.fmt = fmt
     args = build_parser().parse_args(argv)
     try:
+        args.stdin_text = sys.stdin.read() if getattr(args, "stdin", False) else ""
+        refuse_script_path(args, argv[argv.index(args.command) + 1:] + args.stdin_text.splitlines())
         code, detail, records = run(args)
         finish(code, detail, fmt, records)
     except Outcome as o:

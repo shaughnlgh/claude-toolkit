@@ -1,0 +1,12 @@
+{
+  "name": "deny an assignment whose quoted value is the session id name",
+  "stdin": {
+    "tool_input": {
+      "command": "n='CLAUDE_CODE_SESSION_ID'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

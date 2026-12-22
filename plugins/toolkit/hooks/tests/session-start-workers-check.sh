@@ -99,8 +99,10 @@ with open(path, "w") as f:
   t0=$(_ssw_now); c2=$(_ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t2=$(_ssw_now)
   t2=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$t2")
   ctx=$(cat "$SSW_BASE/ctx.out")
-  ok=0; [[ "$ctx" == *"Worker sessions this lead owns: worker-plan-a (c1c1c1c1, unlisted)"* && "$ctx" == *"Compact handoff written by this session before compaction:"* ]] && ok=1
-  _ssw_report "a compact with 4 candidates of 4 MiB injects the worker line and the compaction handoff line" "$ok"
+  # The hook's CPU time holds the 1200 ms bound. Its output shows no fired link deadline, so the worker line is owed in every run.
+  ok=0; [[ "$ctx" == *"Worker sessions this lead owns: worker-plan-a (c1c1c1c1, unlisted)"* ]] && [[ "$ctx" == *"Compact handoff written by this session before compaction:"* ]] \
+    && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 1.2 else 1)' "$c2" && ok=1
+  _ssw_report "a compact with 4 candidates of 4 MiB injects the worker line and the compaction handoff line within 1200 ms of the hook's CPU time (used ${c2} s, ${t2} s by the wall clock)" "$ok"
   if ! python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 0.05 else 1)' "$c1"; then
     _ssw_report "the baseline compact read no CPU time" 0
     return
@@ -115,6 +117,23 @@ print("%.3f" % (w2 - c2 * max(1.0, w1 / c1)))' "$t1" "$c1" "$t2" "$c2")
   _ssw_report "the 4 MiB compact's extra work plus its load-adjusted stall stays under 3.3 s (read ${x} s)" "$ok"
 }
 scratchpad_root_ssw() { printf '/tmp/claude-%s\n' "$(id -u)"; }
+# $1 transcript, $2 scratchpad. Prints the start of the read-back line the hook injects for that lead, with the transcript's physical path.
+_ssw_rb_line() {
+  printf "Lead after compaction: before asking the user again for a yes, run python3 -I '%s' --scratchpad '%s' as one plain call. Its first line must name %s as the file it read," \
+    "$(cd "$ROOT/.." && pwd)/scripts/read-back.py" "$2" "$(cd -P "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+}
+# A Bash call that runs worker-spawn.sh, as a lead's transcript records it, and one that only reads and searches the file.
+SSW_SPAWN='[{"type":"tool_use","name":"Bash","input":{"command":"bash /tmp/plugin/scripts/worker-spawn.sh --type plan"}}]'
+SSW_NOSPAWN='[{"type":"tool_use","name":"Read","input":{"file_path":"/tmp/plugin/scripts/worker-spawn.sh"}},{"type":"tool_use","name":"Bash","input":{"command":"grep -n bash /tmp/plugin/scripts/worker-spawn.sh"}}]'
+# The same call with the script path in double quotes, and after a command that holds a quoted word.
+SSW_SPAWN_DQ='[{"type":"tool_use","name":"Bash","input":{"command":"bash \"/tmp/plugin dir/scripts/worker-spawn.sh\" --type plan"}}]'
+SSW_SPAWN_QW='[{"type":"tool_use","name":"Bash","input":{"command":"P=/tmp/plugin; echo \"go\"; bash $P/scripts/worker-spawn.sh --type plan"}}]'
+# $1 transcript, $2 session id, $3 first prompt, $4 the Bash call's content, SSW_SPAWN when absent. A transcript whose session ran worker-spawn.sh.
+_ssw_lead_tr() {
+  mkdir -p "$(dirname "$1")"
+  printf '{"type":"user","uuid":"%s","message":{"content":"%s"}}\n' "$(_ssw_uu 60)" "$3" > "$1"
+  printf '{"type":"assistant","uuid":"%s","message":{"content":%s}}\n' "$(_ssw_uu 61)" "${4:-$SSW_SPAWN}" >> "$1"
+}
 
 run_session_start_workers_checks() {
   local tmp made_tmp="" slug work agents proj sp ctx ok n
@@ -176,10 +195,14 @@ run_session_start_workers_checks() {
   ctx="$(TOOLKIT_STATE_DIR="$SSW_BASE/junk" _ssw_hook resume "$SSW_SN" "$agents" "$work" "$proj/$SSW_SN.jsonl")"
   ok=0; [[ "$ctx" != *"Worker sessions"* ]] && ok=1
   _ssw_report "a session-start call that exits non-zero in a session that never ran worker-spawn.sh injects no worker line" "$ok"
-  printf '{"type":"assistant","uuid":"%s","message":{"content":"bash worker-spawn.sh --type plan"}}\n' "$(_ssw_uu 4)" >> "$proj/$SSW_SN.jsonl"
+  printf '{"type":"assistant","uuid":"%s","message":{"content":%s}}\n' "$(_ssw_uu 4)" "$SSW_SPAWN" >> "$proj/$SSW_SN.jsonl"
   ctx="$(TOOLKIT_STATE_DIR="$SSW_BASE/junk" _ssw_hook resume "$SSW_SN" "$agents" "$work" "$proj/$SSW_SN.jsonl")"
   ok=0; [[ "$ctx" == *"$SSW_UNLISTED"* && "$ctx" != *"$SSW_LINE"* ]] && ok=1
   _ssw_report "a session-start call that exits non-zero in a lead that ran worker-spawn.sh injects the could-not-list line" "$ok"
+  printf '{"type":"assistant","uuid":"%s","message":{"content":%s}}\n' "$(_ssw_uu 6)" "$SSW_SPAWN" >> "$proj/$SSW_WK.jsonl"
+  ctx="$(TOOLKIT_STATE_DIR="$SSW_BASE/junk" _ssw_hook resume "$SSW_WK" "$agents" "$work" "$proj/$SSW_WK.jsonl")"
+  ok=0; [[ "$ctx" != *"Worker sessions"* && "$ctx" != *"$SSW_UNLISTED"* ]] && ok=1
+  _ssw_report "a session-start call that exits non-zero in a worker transcript that names worker-spawn.sh injects no worker line" "$ok"
 
   mkdir -p "$SSW_BASE/fresh"
   ctx="$( (cd "$SSW_BASE/fresh" && jq -nc --arg s "$SSW_SN" --arg t "$proj/$SSW_SN.jsonl" '{source:"resume",session_id:$s,transcript_path:$t}' \
@@ -205,6 +228,46 @@ run_session_start_workers_checks() {
   ctx="$(_ssw_hook startup "$SSW_ST" "$agents" "$work" "$proj/$SSW_ST.jsonl")"
   ok=0; [[ "$(_ssw_succ "$SSW_ST")" -eq 1 && "$ctx" == *"Worker sessions this lead owns: worker-plan-a (a1a1a1a1, running)"* ]] && ok=1
   _ssw_report "a startup whose transcript holds a predecessor's records writes the succession fact and lists the predecessor's worker" "$ok"
+
+  local SSW_RL=45454545-4545-4545-8545-454545454545 SSW_RR=48484848-4848-4848-8848-484848484848 SSW_RW=46464646-4646-4646-8646-464646464646
+  local SSW_RN=47474747-4747-4747-8747-474747474747 rb_root="$SSW_BASE/projects-root" rb_proj="$work/.claude/projects/$slug-root"
+  _ssw_lead_tr "$proj/$SSW_RL.jsonl" "$SSW_RL" "start the lead"
+  ctx="$(_ssw_hook compact "$SSW_RL" "$agents" "$work" "$proj/$SSW_RL.jsonl")"
+  ok=0; [[ "$ctx" == *"$(_ssw_rb_line "$proj/$SSW_RL.jsonl" "$sp/$SSW_RL/scratchpad")"* ]] && ok=1
+  _ssw_report "a compact of a lead transcript that names worker-spawn.sh injects the read-back line with its own scratchpad and transcript path" "$ok"
+  local SSW_RD=49494949-4949-4949-8949-494949494949 SSW_RQ=4a4a4a4a-4a4a-4a4a-8a4a-4a4a4a4a4a4a
+  _ssw_lead_tr "$proj/$SSW_RD.jsonl" "$SSW_RD" "start the lead" "$SSW_SPAWN_DQ"
+  ctx="$(_ssw_hook compact "$SSW_RD" "$agents" "$work" "$proj/$SSW_RD.jsonl")"
+  ok=0; [[ "$ctx" == *"$(_ssw_rb_line "$proj/$SSW_RD.jsonl" "$sp/$SSW_RD/scratchpad")"* ]] && ok=1
+  _ssw_report "a compact of a lead transcript that runs worker-spawn.sh by a double-quoted path injects the read-back line" "$ok"
+  _ssw_lead_tr "$proj/$SSW_RQ.jsonl" "$SSW_RQ" "start the lead" "$SSW_SPAWN_QW"
+  ctx="$(_ssw_hook compact "$SSW_RQ" "$agents" "$work" "$proj/$SSW_RQ.jsonl")"
+  ok=0; [[ "$ctx" == *"$(_ssw_rb_line "$proj/$SSW_RQ.jsonl" "$sp/$SSW_RQ/scratchpad")"* ]] && ok=1
+  _ssw_report "a compact of a lead transcript that runs worker-spawn.sh after a command holding a quoted word injects the read-back line" "$ok"
+  mkdir -p "$rb_root/shop" "$rb_root/payments" && git -C "$rb_root/shop" init -q && git -C "$rb_root/payments" init -q || _ssw_report "read-back projects root setup" 0
+  _ssw_lead_tr "$rb_proj/$SSW_RR.jsonl" "$SSW_RR" "start the lead"
+  ctx="$(_ssw_hook compact "$SSW_RR" "$agents" "$rb_root" "$rb_proj/$SSW_RR.jsonl" "" "$work")"
+  ok=0; [[ "$ctx" == *"$(_ssw_rb_line "$rb_proj/$SSW_RR.jsonl" "$tmp/$slug-root/$SSW_RR/scratchpad")"* ]] && ok=1
+  _ssw_report "several-repos: a compact of a lead transcript in a projects root that holds two repos injects the read-back line with its own scratchpad and transcript path" "$ok"
+  rm -rf "$tmp/$slug-root"
+  _ssw_lead_tr "$proj/$SSW_RW.jsonl" "$SSW_RW" "You are the worker session worker-plan-c. Your lead is the session lead-x."
+  ctx="$(_ssw_hook compact "$SSW_RW" "$agents" "$work" "$proj/$SSW_RW.jsonl")"
+  ok=0; [[ "$ctx" == *"Standing rules after compaction"* && "$ctx" != *"Lead after compaction:"* ]] && ok=1
+  _ssw_report "a compact of a worker transcript that names worker-spawn.sh injects no read-back line" "$ok"
+  _ssw_tr "$proj/$SSW_RN.jsonl" 62
+  ctx="$(_ssw_hook compact "$SSW_RN" "$agents" "$work" "$proj/$SSW_RN.jsonl")"
+  ok=0; [[ "$ctx" == *"Standing rules after compaction"* && "$ctx" != *"Lead after compaction:"* ]] && ok=1
+  _ssw_report "a compact of a session that never ran worker-spawn.sh injects no read-back line" "$ok"
+  printf '{"type":"assistant","uuid":"%s","message":{"content":%s}}\n' "$(_ssw_uu 63)" "$SSW_NOSPAWN" >> "$proj/$SSW_RN.jsonl"
+  ctx="$(_ssw_hook compact "$SSW_RN" "$agents" "$work" "$proj/$SSW_RN.jsonl")"
+  ok=0; [[ "$ctx" == *"Standing rules after compaction"* && "$ctx" != *"Lead after compaction:"* ]] && ok=1
+  _ssw_report "a compact of a session that only read and searched worker-spawn.sh injects no read-back line" "$ok"
+  ctx="$(TOOLKIT_STATE_DIR="$SSW_BASE/junk" _ssw_hook resume "$SSW_RN" "$agents" "$work" "$proj/$SSW_RN.jsonl")"
+  ok=0; [[ "$ctx" != *"Worker sessions"* ]] && ok=1
+  _ssw_report "a session-start call that exits non-zero in a session that only read and searched worker-spawn.sh injects no worker line" "$ok"
+  ctx="$(_ssw_hook startup "$SSW_RL" "$agents" "$work" "$proj/$SSW_RL.jsonl")"
+  ok=0; [[ -n "$ctx" && "$ctx" != *"Lead after compaction:"* ]] && ok=1
+  _ssw_report "a startup of a lead transcript injects no read-back line" "$ok"
 
   rm -rf "$SSW_BASE" "$sp"
   [[ -n "$made_tmp" ]] && rmdir "$tmp" 2>/dev/null

@@ -1,0 +1,12 @@
+{
+  "name": "deny a leading assignment of the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "CLAUDE_CODE_SESSION_ID=abc cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

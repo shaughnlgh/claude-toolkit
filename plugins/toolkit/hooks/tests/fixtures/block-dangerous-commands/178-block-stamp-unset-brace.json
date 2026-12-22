@@ -1,0 +1,12 @@
+{
+  "name": "deny unset of a brace list that holds the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "unset {CLAUDE_CODE_SESSION_ID,A}"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

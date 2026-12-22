@@ -32,6 +32,7 @@ LATER = ", the worker watch records it on a later round"
 INMAIN_HEAD = "a worker of type "
 INMAIN_MID = " is inside a main checkout or a bare repo"
 QUOTED = ("Scratchpad moved:", "Scratchpad carry failed:")
+NOFULL = "notice: the worker's full session id could not be read"
 # The status and adopt codes of worker-records.py at their exits, as its --outcomes prints them.
 STATUS_CODES = {"STATUS": 0, "USAGE": 2, "ENV": 3, "BAD_ID": 11, "BUSY": 13, "PARTIAL": 14, "ENV_OLD": 18, "NEEDS_SETUP": 19,
                 "CHAIN_BROKEN": 20}
@@ -39,9 +40,11 @@ ADOPT_CODES = {"ADOPTED": 0, "USAGE": 2, "ENV": 3, "BAD_ID": 11, "BUSY": 13, "EN
                "LEAD_LIVE": 22, "WORKER_NOT_LIVE": 23, "ALREADY_OWNED": 24, "UNREADABLE": 26, "PROOF_UNREADABLE": 30, "REFUSED_WRITER": 31,
                "NO_ENTRY": 33}
 SPAWN_WORDS = {("READY", 0): "ready", ("NOBG", 12): "nobg", ("NOMODE", 13): "nomode", ("UNRECORDED", 14): "unrecorded",
-               ("INMAIN", 15): "inmain", ("UNTRUSTED", 16): "untrusted", ("SEATED", 18): "seated"}
+               ("INMAIN", 15): "inmain", ("UNTRUSTED", 16): "untrusted", ("SEATED", 18): "seated", ("NOWORKTREE", 19): "noworktree",
+               ("STALEWORKTREE", 19): "noworktree", ("CWDDIFFERS", 19): "cwddiffers", ("NOTROOT", 19): "notroot"}
 WAKE_WORDS = {("NOBG", 12): "wake_nobg", ("UNRECORDED", 14): "wake_unrecorded", ("UNTRUSTED", 16): "wake_untrusted", ("NOTLEAD", 17): "notlead",
-              ("UNKNOWN", 17): "wake_unknown", ("NOTOWNED", 17): "wake_notowned"}
+              ("UNKNOWN", 17): "wake_unknown", ("NOTOWNED", 17): "wake_notowned", ("ACTIVE", 17): "wake_active", ("WAITING", 17): "wake_waiting",
+              ("LIMITED", 17): "wake_limited", ("NOLIST", 17): "wake_nolist"}
 WATCH_EXITS = {("BOUND", 10): "bound", ("NONE", 11): "none", ("RUNNING", 12): "running"}
 REMOVE_WORDS = {("UNKNOWN", 12): "remove_unknown", ("NOTOWNED", 13): "remove_notowned"}
 STATUS_CONTEXT = ("worker:", "linked:", "pending:", "note:")
@@ -251,6 +254,8 @@ def classify(source: str, exit_code: int | None, line: str) -> tuple[str, dict] 
     if source in ("spawn", "wake"):
         if line.startswith("pending:") and exit_code == 0:
             return ("pending_later" if line.endswith(LATER) else "pending_unavailable"), {}
+        if source == "spawn" and line.startswith(NOFULL):
+            return ("nofull", {}) if exit_code == 0 else None
         if source == "spawn" and (line.startswith("warning:") or line.startswith(QUOTED)):
             return ("quote_start" if exit_code in (0, 14) else "quote_failed"), {}
         if line.startswith("error:"):
@@ -261,11 +266,14 @@ def classify(source: str, exit_code: int | None, line: str) -> tuple[str, dict] 
             return None
         if source == "spawn" and exit_code == 15 and line.startswith(INMAIN_HEAD) and INMAIN_MID in line:
             return "context_inmain", {}
+        if source == "spawn" and exit_code == 19 and (word, 19) not in SPAWN_WORDS:
+            return "context_worktree", {}
         if exit_code == 0:
             if source == "spawn" and word == "CWD" and len(words) >= 2:
                 return "context", {}
-            if source == "spawn" and word == "STARTED" and len(words) >= 3 and SHORT_RE.match(words[1]):
-                return "started", {"short": words[1], "name": " ".join(words[2:])}
+            if source == "spawn" and word == "STARTED" and len(words) in (3, 4) and SHORT_RE.match(words[1]) \
+                    and (len(words) == 3 or UUID_RE.match(words[3])):
+                return "started", {"short": words[1], "name": words[2]}
             if source == "spawn" and word == "READY" and len(words) >= 2:
                 return "ready", {}
             if source == "wake" and word in ("WOKEN", "COPIED") and len(words) >= 3 and SHORT_RE.match(words[1]):
@@ -481,6 +489,7 @@ def advice(ctx: Ctx, case: str, data: dict) -> tuple[str, str, str]:
         "context": ("nothing, context", "this line informs the other blocks"),
         "context_unrecorded": ("nothing, context", "the UNRECORDED block quotes this line"),
         "context_inmain": ("nothing, context", "the INMAIN block carries the action"),
+        "context_worktree": ("nothing, context", "the exit 19 block carries the action"),
         "context_live": ("nothing, context", "a live lead owns this worker"),
         "pending_later": ("nothing, context", "the worker runs, and the watch armed for its start records it on a later round"),
         "pending_unavailable": ("tell the user in one line that worker records are unavailable on this machine and why, from this line",
@@ -488,6 +497,9 @@ def advice(ctx: Ctx, case: str, data: dict) -> tuple[str, str, str]:
         "quote_start": ("quote this line to the user in one line, the start stands", "a notice on stderr changes no other block"),
         "quote_failed": ("quote this line to the user in one line, no worker started, and the other blocks give the failure",
                          "a notice on stderr changes no other block"),
+        "nofull": ("say in one line that this worker holds no merge grant and stops at mr, the start stands, and when it reports at mr follow "
+                   "the orchestration Grant bullet for a worker stopped at mr", "the merge grant needs the worker's full session id on the "
+                   "STARTED line"),
         "quote_events": ("quote this line to the user in one line, the events stand", "a notice on stderr changes no other block"),
         "started": ("if no watch runs: arm it with %s and no --hold, whatever the record state. Otherwise: nothing, the running watch picks up "
                     "the new worker on its next round." % ctx.arm(),
@@ -518,6 +530,11 @@ def advice(ctx: Ctx, case: str, data: dict) -> tuple[str, str, str]:
                       "Claude Code refuses claude --bg in a main checkout it has not recorded as trusted"),
         "seated": ("start no closing ship worker while a seat run holds %s, and offer it again after the seat run's report" % (rest or "it"),
                    "the closing cleanup runs in the main checkout"),
+        "noworktree": ("ready the plan's worktree again by plan-guide, After approval, Readying the worktree, which records the worktree fact, "
+                       "then %s" % again, "a ship worker starts only in the worktree that a worktree fact of the lead's chain records"),
+        "cwddiffers": ("%s with --cwd set to the path this line names" % again, "the worktree fact records another folder than the --cwd passed"),
+        "notroot": ("%s from the projects root that holds every repo of the note" % again,
+                    "a ship worker of a several-repos note starts in the projects root"),
         "spawn_failed": ("say in one line why the start failed, from its error: line when it printed one, name the user's fix (a single quote "
                          "in a path is one such case) and %s, and never offer the lead's own session as the place to run the flow" % again,
                          "worker-spawn.sh exits 2 on a refused argument and 3 on a failed step, and no worker started"),
@@ -526,6 +543,13 @@ def advice(ctx: Ctx, case: str, data: dict) -> tuple[str, str, str]:
                         "step, and no session was woken"),
         "notlead": ("run --wake only from the lead's own session with its own scratchpad", "--wake needs the session that --scratchpad names"),
         "wake_unknown": ("act on no worker", "no worker entry on the lead chain records the id"),
+        "wake_active": ("wait for its report or message it, and never resume it", "the session list shows the worker running"),
+        "wake_waiting": ("answer what it owes, or tell the user it waits on them, and never resume it",
+                         "the session list shows the worker waiting"),
+        "wake_limited": ("wait until the reset at epoch %s plus 60 seconds and for the worker watch's LIMIT line for it, then run the same --wake "
+                         "call again" % (rest.split()[-1] if len(rest.split()) > 1 else "<reset>"),
+                         "the worker's usage limit has not reset by the worker watch's record"),
+        "wake_nolist": ("run the same --wake call again shortly and never resume it another way", "the session list could not be read"),
         "wake_notowned": ("ask the user before an adopt, as the orchestration Worker status bullet says", "the worker is on another lead's chain"),
         "watch_exit0": ("re-arm now with %s before you act on any other block" % ctx.arm(),
                         "a watch exit 0 ends the watch, and a usage limit that hits the lead while it acts must still find a watch armed"),

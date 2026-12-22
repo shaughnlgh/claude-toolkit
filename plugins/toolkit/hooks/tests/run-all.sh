@@ -149,6 +149,11 @@ source "$ROOT/tests/notify-osascript-argv-check.sh" || { echo "FATAL: cannot sou
 declare -F run_notify_checks >/dev/null || { echo "FATAL: run_notify_checks not defined" >&2; exit 2; }
 run_check notify-osascript-argv-check.sh run_notify_checks "notify"
 
+# Checks that time the session id check on long commands, which JSON fixtures can't express.
+source "$ROOT/tests/session-stamp-size-check.sh" || { echo "FATAL: cannot source session-stamp-size-check.sh" >&2; exit 2; }
+declare -F run_session_stamp_size_checks >/dev/null || { echo "FATAL: run_session_stamp_size_checks not defined" >&2; exit 2; }
+run_check session-stamp-size-check.sh run_session_stamp_size_checks "session-stamp size"
+
 # Checks that need an oversized rule body, which JSON fixtures can't express.
 source "$ROOT/tests/session-start-size-guard-check.sh" || { echo "FATAL: cannot source session-start-size-guard-check.sh" >&2; exit 2; }
 declare -F run_session_start_size_guard_checks >/dev/null || { echo "FATAL: run_session_start_size_guard_checks not defined" >&2; exit 2; }

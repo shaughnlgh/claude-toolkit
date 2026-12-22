@@ -1,0 +1,9 @@
+{
+  "name": "allow a state.py put that reads the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I state.py put --writer script --session \"$CLAUDE_CODE_SESSION_ID\""
+    }
+  },
+  "expect_exit": 0
+}

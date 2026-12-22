@@ -1,0 +1,13 @@
+{
+  "name": "deny a session id assignment after cd in a projects root with two repos, the same as anywhere because the check reads only the command text",
+  "stdin": {
+    "tool_input": {
+      "command": "cd repo-a && CLAUDE_CODE_SESSION_ID=x cmd"
+    },
+    "cwd": "/tmp/projects"
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

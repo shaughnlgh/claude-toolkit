@@ -179,4 +179,34 @@ for pat in "${publish_patterns[@]}"; do
   fi
 done
 
+# ── Session id stamp and the read-back plain call ───────────────────────
+# The pre-match keeps the lib off every call that names neither word, holds no glob beside a scripts/ path and holds no $' string with
+# an escape that may spell a letter, such as \x41. It strips quotes, backslashes and, when a backslash is present, newlines by a split, so a line continuation inside
+# a name still matches. ${v//[...]/} takes quadratic time under bash 3.2.
+stamp_t=$COMMAND stamp_hit=
+case $stamp_t in *\\*) IFS=$'\'"\\\n' ;; *) IFS=$'\'"' ;; esac
+case $stamp_t in *[\"\'\\]*) set -f; stamp_p=($COMMAND); set +f; IFS=; stamp_t="${stamp_p[*]-}" ;; esac
+unset IFS
+case "$stamp_t" in *CLAUDE_CODE_SESSION_ID*|*read-back.py*) stamp_hit=1 ;; *scripts/*) case $stamp_t in *[*?[]*) stamp_hit=1 ;; esac ;; esac
+[ -n "$stamp_hit" ] || case $COMMAND in
+  *"\$\\"$'\n'*) stamp_hit=1 ;;
+  *"\$'"*)
+    IFS=\'; set -f; stamp_p=($COMMAND); set +f; unset IFS
+    stamp_i=1
+    while [ "$stamp_i" -lt "${#stamp_p[@]}" ]; do
+      case ${stamp_p[stamp_i - 1]} in *\$) case ${stamp_p[stamp_i]} in *\\[!ntrabeEfv\\\"?]* | *\\) stamp_hit=1; break ;; esac ;; esac
+      stamp_i=$((stamp_i + 1))
+    done ;;
+esac
+if [ -n "$stamp_hit" ]; then
+  . "$(dirname "${BASH_SOURCE[0]}")/lib/session-stamp.sh" || emit_deny "Blocked: the session id check could not load hooks/lib/session-stamp.sh."
+  stamp_check_timed "$COMMAND"
+  case $? in
+    1) emit_deny "Blocked: a command may not set or clear CLAUDE_CODE_SESSION_ID. Run it without that, because the toolkit's scripts read the id Claude Code sets. Text that only names it, such as a search pattern, must sit inside quotes." ;;
+    2) emit_deny "Blocked: this command names CLAUDE_CODE_SESSION_ID, or writes a variable name, in a form this check cannot read: inline code, arithmetic, a name held in another variable or built at run time, or a command that may run the rest of the line. Name CLAUDE_CODE_SESSION_ID only inside quotes in a plain command, or run the command without naming it." ;;
+    3) emit_deny "Blocked: read-back.py runs only as one plain call, python3 -I <plugin root>/scripts/read-back.py --scratchpad '<scratchpad>', with nothing set before it and nothing chained, piped or redirected after it." ;;
+    4) emit_deny "Blocked: this command is too long for the session id check, which reads up to 256 KB in all, 16 KB outside here-document bodies and 4 KB per line, within $STAMP_BUDGET seconds. Put the script in a file and run the file, and pass a long commit message or PR body by a file, such as git commit -F <file> or gh pr create --body-file <file>." ;;
+  esac
+fi
+
 exit 0

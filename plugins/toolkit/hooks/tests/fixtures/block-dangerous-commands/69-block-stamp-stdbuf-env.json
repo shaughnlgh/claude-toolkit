@@ -1,0 +1,12 @@
+{
+  "name": "deny stdbuf env with a session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "stdbuf -oL env CLAUDE_CODE_SESSION_ID=x cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

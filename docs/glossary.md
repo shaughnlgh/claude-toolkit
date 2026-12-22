@@ -139,6 +139,10 @@ The grill that runs in every planning flow, after discovery and before the plan 
 
 A workflow run or pipeline that the push of a merge commit to the merge target starts, read on that merge commit. The merge target is the default branch unless `baseBranch` is set. The ship runner reads every one before it tags, reruns a failed one once, and holds the tag and the release entry while one stays red, and the closing step makes the same read. See [ADR 0029](decisions/0029-post-merge-runs-gate-the-release.md).
 
+### Read-back
+
+The script output that quotes the user's own typed turns and answered question forms from the lead's current session transcript, verbatim with their times, after a compaction. It grants nothing and no guard reads it. See [ADR 0042](decisions/0042-the-lead-reads-back-the-users-typed-words.md).
+
 ### Receipt
 
 The state file's record that a worker's model received a lead message, observed from the worker's transcript by script. See [ADR 0036](decisions/0036-receipts-are-observed-not-reported.md).
@@ -222,3 +226,7 @@ The state file's record that a lead started a worker session, keyed by the worke
 ### Worker session
 
 A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It has one job, which its template states as its sole purpose, so a later phase runs in a fresh worker session of that phase's type, and only a ship worker merges. See [ADR 0030](decisions/0030-one-job-per-worker.md). It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `worker-remove.sh`, which runs `claude stop` and `claude rm`, once it accepts its report, and a plan worker once the user approves the plan or drops it.
+
+### Worktree fact
+
+The `seat-worktree` fact the lead's readying check records for a plan's worktree, which the ship spawn takes its folder from. See [ADR 0043](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md).

@@ -130,6 +130,13 @@ rowc spawn 15 "linked worktree" "INMAIN $T/main"
 rowc spawn 15 "nothing, context" "a worker of type execute writes repo files and $T/main is inside a main checkout or a bare repo, so start it in a linked worktree" "INMAIN $T/main"
 rowc spawn 16 "--check --cwd $T/main" "UNTRUSTED $T/main"
 rowc spawn 18 "start no closing ship worker" "SEATED $T/main"
+rowc spawn 0 "$ARM" "STARTED 0123abcd worker-execute-demo $DU"
+rowc spawn 0 "Grant bullet for a worker stopped at mr" "notice: the worker's full session id could not be read, so this worker holds no merge grant and stops at mr" "STARTED 0123abcd worker-execute-demo"
+rowc spawn 19 "Readying the worktree, which records the worktree fact" "NOWORKTREE demo"
+rowc spawn 19 "Readying the worktree, which records the worktree fact" "STALEWORKTREE $T/w"
+rowc spawn 19 "--cwd set to the path this line names" "CWDDIFFERS $T/w"
+rowc spawn 19 "projects root that holds every repo of the note" "NOTROOT $T"
+rowc spawn 19 "nothing, context" "the plan's worktree has no worktree fact of this lead's chain, ready the worktree again" "NOWORKTREE demo"
 rowc spawn 2 "why the start failed" "error: bad --key: X"
 rowc spawn 3 "why the start failed" "error: claude --bg exited non-zero: boom"
 rowc wake 0 "--hold 0123abcd" "WOKEN 0123abcd worker-execute-demo"
@@ -146,6 +153,10 @@ rowc spawn 3 "no worker started" "Scratchpad moved: this session id changed" "er
 rowc wake 17 "only from the lead's own session" NOTLEAD
 rowc wake 17 "act on no worker" "UNKNOWN 0123abcd"
 rowc wake 17 "before an adopt" "NOTOWNED 2b2b2b2b"
+rowc wake 17 "wait for its report or message it, and never resume it" "ACTIVE 0123abcd"
+rowc wake 17 "answer what it owes, or tell the user it waits on them" "WAITING 0123abcd"
+rowc wake 17 "until the reset at epoch 1700000000 plus 60 seconds and for the worker watch's LIMIT line" "LIMITED 0123abcd 1700000000"
+rowc wake 17 "again shortly and never resume it another way" "NOLIST 0123abcd"
 rowc wake 3 "why the wake failed" "error: the worker's directory is gone, start a fresh worker"
 rowc watch 0 "needs them (permission)" "NEEDS worker-demo-x 0123abcd permission"
 rowc watch 0 "PushNotification" "PUSH worker-demo-x 0123abcd input 16m"
@@ -302,6 +313,9 @@ case_
 { [ "$(cnt "$OSTATUS")" -ge 9 ] && [ "$(cnt "$OADOPT")" -ge 15 ]; } && ok "drift floor: worker-records.py lists at least 9 status and 15 adopt codes" || no "drift floor: worker-records.py" "$(cnt "$OSTATUS") status, $(cnt "$OADOPT") adopt"
 { [ "$(cnt "$SWPAIRS")" -ge 8 ] && [ "$(cnt "$SRPAIRS")" -ge 7 ]; } && ok "drift floor: worker-spawn.sh gives at least 8 --wake and 7 other finish pairs" || no "drift floor: worker-spawn.sh split" "$(cnt "$SWPAIRS") wake, $(cnt "$SRPAIRS") other"
 grep -qF ', the worker watch records it on a later round' "$SPAWN" && ok "drift: worker-spawn.sh still holds the later-round pending suffix" || no "drift: pending suffix" "missing in worker-spawn.sh"
+NOFULL=$(python3 -I -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("ln", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.NOFULL)' "$S/lead-next.py")
+[ -n "$NOFULL" ] && grep -qF "printf \"$NOFULL" "$SPAWN" && ok "drift: worker-spawn.sh prints the full id notice that lead-next.py matches" || no "drift: full id notice" "lead-next.py NOFULL [$NOFULL] is not what worker-spawn.sh prints"
 
 while read -r w e; do
   [ -n "$w" ] || continue
@@ -344,6 +358,13 @@ $OADOPT
 EOF
 
 # Starts and wakes.
+case_
+inp "STARTED 0123abcd worker-execute-demo 0123abcd-extra"; ad spawn 0
+is UNMATCHED && ok "STARTED whose fourth field is no full session id stays unmatched" || no "started bad full id" "$(dump)"
+inp "STARTED 0123abcd worker-execute-demo $DU more"; ad spawn 0
+is UNMATCHED && ok "STARTED with a field after the full session id stays unmatched" || no "started five fields" "$(dump)"
+inp "notice: the worker's full session id could not be read, so this worker holds no merge grant and stops at mr"; ad spawn 3
+is UNMATCHED && ok "the full id notice at an exit other than 0 stays unmatched" || no "notice exit 3" "$(dump)"
 case_; rec "$A" worker-execute-demo execute demo
 inp "CWD $T" "STARTED a1a1a1a1 worker-execute-demo"; ad spawn 0
 d=$(do_of "STARTED a1a1a1a1 worker-execute-demo" | sed -n 's/^[^`]*`\([^`]*\)`.*/\1/p')

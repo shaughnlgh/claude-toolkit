@@ -212,6 +212,13 @@ expect AGENTS_FAILED "record: a failed agents read prints AGENTS_FAILED" record 
 check "record: AGENTS_FAILED writes nothing and takes one agents call" "$(nf) $(calls)" "0 1"
 case_; cp "$FIX/agents/not-array.json" "$CASE/agents"
 expect AGENTS_FAILED "record: an agents answer that is no array prints AGENTS_FAILED" record --lead "$L" "${REC[@]}"
+case_; agents "$(arow "$W1")"; echo '[]' > "$CASE/agents.1"
+expect RECORDED "record: --tries 3 finds a row listed on the second read" record --lead "$L" "${REC[@]}" --tries 3
+check "record: --tries 3 stops at the read that lists the row" "$(calls)" 2
+case_; agents "$(arow "$W1")"; echo '[]' > "$CASE/agents.1"
+expect UNLISTED "record: --tries 1 gives UNLISTED when only the second read lists the row" record --lead "$L" "${REC[@]}" --tries 1
+check "record: --tries 1 writes nothing and takes one agents call" "$(nf) $(calls)" "0 1"
+expect USAGE "record: --tries 4 prints USAGE" record --lead "$L" "${REC[@]}" --tries 4
 case_; agents 1 '"text"' "$(arow "$W1")"
 expect RECORDED "record: a non-object element beside the row is skipped" record --lead "$L" "${REC[@]}"
 case_; agents "$(arow "$W1")" "$(arow "$W1B" worker-plan-b 4242 "$T/work" background idle done "" "$S1")"
@@ -476,6 +483,9 @@ adopt_case; export CLAUDE_CODE_SESSION_ID="$L2"
 expect REFUSED_WRITER "adopt: CLAUDE_CODE_SESSION_ID differing from --lead prints REFUSED_WRITER" "${ADOPT[@]}"
 expect REFUSED_WRITER "adopt: CLAUDE_CODE_SESSION_ID differing from the scratchpad parent prints REFUSED_WRITER" adopt --by-user --scratchpad "$C/$L/scratchpad" --worker "$W1"
 check "adopt: the REFUSED_WRITER calls write nothing" "$(nf)" 1
+adopt_case; agents "$(arow "$L0" lead-a null)"
+expect USAGE "adopt: an argument holding a toolkit script path prints USAGE" adopt --by-user --scratchpad "x/scripts/worker-records.py status y/$L/scratchpad" --worker "$W1"
+check "adopt: the script path call adopts nothing and reads no agents list" "$(nf) $(calls)" "1 0"
 
 ADOPT5=(adopt --by-user --lead "$L" --worker "$W5")
 # Fresh case with no entry for W5, the adopter L, and W5's row given by the rest.
@@ -575,7 +585,7 @@ echo "$S6" > "$CASE/bg.id"
 echo '[]' > "$CASE/agents.1"
 agents "$(arow "$W6" worker-investigate-t3a-proof)"
 run ${ARGV[@]+"${ARGV[@]}"}
-check "real-use: worker-spawn.sh run with that argv against the stub claude exits 0 with STARTED last" "$CODE|$(lastline)" "0|STARTED $S6 worker-investigate-t3a-proof"
+check "real-use: worker-spawn.sh run with that argv against the stub claude exits 0 with STARTED last, carrying the recorded full id" "$CODE|$(lastline)" "0|STARTED $S6 worker-investigate-t3a-proof $W6"
 touch_ago "$RUT/$L/scratchpad/worker-spawn-mode" 600
 run ${ARGV[@]+"${ARGV[@]}"}
 check "real-use: the same argv after the mode record is made older than the task file exits 13 NOMODE" "$CODE|$OUT" "13|NOMODE"
@@ -596,6 +606,51 @@ expect AMBIGUOUS "resolve: a short id two owned entries share prints AMBIGUOUS" 
 check "resolve: AMBIGUOUS names both full ids" "$STATUS" "AMBIGUOUS $S1 matches $W1 and $W1B"
 expect RECORDED "removed: an owned entry prints RECORDED" removed --lead "$L" --worker "$W1"
 check "removed: the entry's latest event reads removed" "$(fv worker-entry 0 worker_session event | grep "^$W1 " | tail -1)" "$W1 removed"
+
+# resolve --live, read from the JSON line
+live_of() { run wr resolve --lead "$L" --id "$S1" --live --format json; jq -r '[.outcome, .live.state, .live.reset] | join(" ")' <<<"$OUT"; }
+# $1 want state, then agents rows
+live_state() {
+  local want=$1
+  shift
+  case_; seed_entry "$W1" worker-plan-a "$L"; agents "$@"
+  check "resolve --live: a row built $want reports $want" "$(live_of)" "RESOLVED $want "
+}
+live_state running "$(arow "$W1" worker-plan-a 4242 "$T/work" background busy working)"
+live_state waiting "$(arow "$W1" worker-plan-a 4242 "$T/work" background idle done permission)"
+live_state idle "$(arow "$W1")"
+live_state ended "$(arow "$W1" worker-plan-a null)"
+live_state unlisted
+case_; seed_entry "$W1" worker-plan-a "$L"; agents "$(arow "$W1" worker-plan-a 4242 "$T/work" background idle done usage)"
+put_fact worker-watch-state "{\"lead_session\":\"$L\",\"worker_session\":\"$W1\",\"sig\":\"limit\",\"since\":\"$TS0\",\"reset\":\"limit-key-1\"}" "$L"
+check "resolve --live: the stored reset key is reported" "$(live_of)" "RESOLVED waiting limit-key-1"
+case_; seed_entry "$W1" worker-plan-a "$L"; cp "$FIX/agents/not-json.txt" "$CASE/agents"
+expect AGENTS_FAILED "resolve --live: a list that is not JSON prints AGENTS_FAILED" resolve --lead "$L" --id "$S1" --live
+check "resolve --live: the unreadable list is read three times" "$(calls)" 3
+case_; seed_entry "$W1" worker-plan-a "$L"
+run wr resolve --lead "$L" --id "$S1" --format json
+check "resolve: without --live the JSON has no live key and reads no agents list" "$(jq -r 'has("live")' <<<"$OUT") $(calls)" "false 0"
+
+# worker_ids, with the withdrawn entry seeded by a direct insert, the shape a direct writer of the file leaves
+case_; seed_entry "$W1" worker-plan-a "$L"; seed_entry "$W2" worker-plan-b "$L"; seed_entry "$W2" worker-plan-b "$L" removed
+seed_entry "$W3" worker-plan-c "$L2"
+python3 -I -c 'import sqlite3,sys
+c = sqlite3.connect(sys.argv[1])
+c.execute("INSERT INTO facts (at, plan, repo, run, kind, kind_version, key, value, writer, session, withdrawn, txn) SELECT at, plan, repo, run, kind, "
+          "kind_version, key, ?, writer, session, 1, ? FROM facts WHERE kind = ? AND key = ?", ("{\"reason\":\"x\"}", "direct", "worker-entry", "[\"%s\"]" % sys.argv[2]))
+c.commit()' "$TOOLKIT_STATE_DIR/state.db" "$W3"
+ids_of() {
+  python3 -I -c 'import importlib.util,sys
+spec = importlib.util.spec_from_file_location("wr", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.ST = m.load_state()
+print(" ".join(sorted(m.worker_ids(m.Store(1000)))))' "$WR"
+}
+check "worker_ids: the live, removed and withdrawn entries' workers are listed and no lead id" "$(ids_of)" "$W1 $W2 $W3"
+check "worker_ids: the direct insert withdrew the entry for Store.entries" "$(wr resolve --lead "$L2" --id "$W3" | head -1)" "UNKNOWN ${W3:0:8} is no live worker entry"
+case_; seed_entry "$W1" worker-plan-a "$L"
+out="$(python3 -I "$STATE" withdraw --plan - --kind worker-entry --key "$W1" --reason "removed" --writer script --session "$L")"
+run wr status --lead "$L"
+check "a refused withdraw leaves the entry resolvable and listed" "${out%% *}|$(wr resolve --lead "$L" --id "$S1" | cut -d' ' -f1 | head -1)|$(wcol 2)" "REFUSED_WRITER|RESOLVED|$S1"
 
 # sent, from recorded payload fixtures
 # $1 want, $2 name, $3 payload fixture. The fact grep reads only the sent and receipt kinds, because a worker entry holds its cwd.
