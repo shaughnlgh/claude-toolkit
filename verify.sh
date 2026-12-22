@@ -980,7 +980,7 @@ echo "== watch-mr watcher =="
 take "watch-mr behavior suite" watch-mr 184
 
 echo "== test clock =="
-take "test-clock behavior suite" test-clock 17
+take "test-clock behavior suite" test-clock 26
 
 echo "== plan-builder control flow =="
 if [ -n "$HAVE_NODE" ]; then

@@ -189,7 +189,7 @@ The route that builds with no plan note, run by a build worker in a worktree the
 
 ### Test clock
 
-A clock file inside a test's own temp folder that a watcher script, `worker-watch.sh`, `watch-mr.sh` or `seat-queue.sh`, reads in place of the wall clock, and whose wait moves forward without sleeping. See [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md).
+A clock file inside a test's own temp folder that a watcher script, `worker-watch.sh`, `watch-mr.sh` or `seat-queue.sh`, reads in place of the wall clock, and whose wait moves forward without sleeping. A watcher script that runs from a plugin install never reads it. See [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md).
 
 ### Thread mode
 

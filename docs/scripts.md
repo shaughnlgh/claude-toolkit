@@ -173,7 +173,7 @@ Exit 15, `LEAD`, is retired. `leave` exits 0 once the caller's entry and miss ma
 
 `TOOLKIT_AGENTS_FILE` reaches seat-check through the environment, so it fixes the session list for every round. It is the test seam.
 
-`TOOLKIT_TEST_CLOCK` is the clock's test seam, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder, the settle, interval and bound waits move that clock forward without sleeping, and the miss marks age on it, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
+`TOOLKIT_TEST_CLOCK` is the clock's test seam, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, the settle, interval and bound waits move that clock forward without sleeping, and the miss marks age on it, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
 
 `/toolkit:setup` check 6 offers a prompt-free allow rule for the script, because the seat run calls `join`, `list` and `leave` in the foreground and `wait` in the background.
 
@@ -288,7 +288,7 @@ Status lines and exit codes:
 | none | 2 | error: a bad subcommand, option, duration, `--hold` id, `--self` id or session id, or a scratchpad whose parent is not a session id, with one `error:` line on stderr |
 | none | 3 | failure: a missing `jq` or library, or one failed read in `name`. In `wait`, `MAX_BAD_ROUNDS` (three) failed rounds in a row, where a failed round is a failed agents read, a non-zero `watch-read` other than `ENV_OLD` or `CHAIN_BROKEN`, or a failed `watch-write` such as `BAD_LINE` or `BUSY`. These end `wait` at once: `ENV_OLD` or `CHAIN_BROKEN` from `watch-read`, a missing python3, a lock pid file that cannot be written, and a failed read of the usage limits, the held workers or the round's agents rows. Each prints one `error:` line on stderr |
 
-`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder, each round's time and the `--bound` and `--interval` waits run on that clock, which moves forward without sleeping, while the lock's staleness stays on the real clock, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
+`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, each round's time and the `--bound` and `--interval` waits run on that clock, which moves forward without sleeping, while the lock's staleness stays on the real clock, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
 
 Tests: `bash plugins/toolkit/scripts/tests/worker-watch/run-tests.sh` (behavior cases against per-case agents JSON through `TOOLKIT_AGENTS_FILE`, fixture transcripts through `TOOLKIT_PROJECTS_DIR`, worker entries and watch state in one temporary state folder per case, and a stub `claude` for the read failure cases; also run by `verify.sh`, which holds a floor on the pass count).
 
@@ -515,7 +515,7 @@ The script never exits 1. Codes 0 and 10 to 16 are outcomes, and codes 2 and 3 a
 
 The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and its post-merge verifier runs it in post-merge mode with `--bound 9 --none 2`. The ship-flow conductor runs it as a background command with `--bound 180` to wait out a pending pipeline, review or post-merge run.
 
-`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder, the interval waits move that clock and `SECONDS` forward without sleeping, so the bound, stuck, settle and none windows pass with no real wait, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
+`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, the interval waits move that clock and `SECONDS` forward without sleeping, so the bound, stuck, settle and none windows pass with no real wait, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
 
 Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (184 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
 

@@ -1,6 +1,10 @@
-# Sourced by worker-watch.sh, watch-mr.sh and seat-queue.sh. Off unless TOOLKIT_TEST_CLOCK names a file, not a symlink, called test-clock, holding whole seconds, in a folder below the temp folder.
-CLOCK_FILE="" CLOCK_SKEW=0
+# Sourced by worker-watch.sh, watch-mr.sh and seat-queue.sh. Always off when the physical folder of this file lies in a plugins/cache install tree. Elsewhere off unless TOOLKIT_TEST_CLOCK names a file, not a symlink, called test-clock, holding whole seconds, in a folder below the temp folder.
+# The physical folder of this file, read before a caller can cd, and empty when it cannot be read.
+CLOCK_HOME=${BASH_SOURCE[0]:-}
+case $CLOCK_HOME in */*) CLOCK_HOME=$(CDPATH='' cd -- "${CLOCK_HOME%/*}/" 2>/dev/null && pwd -P) || CLOCK_HOME="" ;; *) CLOCK_HOME="" ;; esac
+CLOCK_FILE="" CLOCK_SKEW=0 SECONDS=0
 clock_init() {
+  case $CLOCK_HOME in '' | */[Pp][Ll][Uu][Gg][Ii][Nn][Ss]/[Cc][Aa][Cc][Hh][Ee] | */[Pp][Ll][Uu][Gg][Ii][Nn][Ss]/[Cc][Aa][Cc][Hh][Ee]/*) return 0 ;; esac
   local f=${TOOLKIT_TEST_CLOCK:-} v="" root dir
   [ -n "$f" ] && [ -f "$f" ] && [ ! -L "$f" ] && [ "${f##*/}" = test-clock ] || return 0
   read -r v < "$f" 2>/dev/null; [[ $v =~ ^[0-9]+$ ]] || return 0

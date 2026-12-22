@@ -1,10 +1,10 @@
 ---
 title: Watcher scripts take a test clock
-summary: worker-watch.sh, watch-mr.sh and seat-queue.sh read a test clock file when TOOLKIT_TEST_CLOCK names one inside a test's temp folder, so their suites skip waits in place of sleeping through them, with at least one real-clock case per script.
+summary: worker-watch.sh, watch-mr.sh and seat-queue.sh read a test clock file when TOOLKIT_TEST_CLOCK names one inside a test's temp folder and the script does not run from a plugin install, so their suites skip waits in place of sleeping through them, with at least one real-clock case per script.
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-22
 ---
 
 # 0041. Watcher scripts take a test clock
@@ -19,7 +19,7 @@ The behavior suites of `worker-watch.sh`, `watch-mr.sh` and `seat-queue.sh` slep
 
 ## Decision
 
-- The three scripts source `scripts/lib/test-clock.sh` and call `clock_init <name>`. The test clock is on only when `TOOLKIT_TEST_CLOCK` names an existing file, not a symlink, called `test-clock` that holds whole seconds and sits in a folder below the temp folder (`TMPDIR`, else `/tmp`). Any other value, a set variable with no such file included, leaves the real clock on.
+- The three scripts source `scripts/lib/test-clock.sh` and call `clock_init <name>`. The lib reads its own physical folder from `BASH_SOURCE` when it is sourced, and the test clock stays off, with nothing on stderr, whenever that folder lies in a `plugins/cache` install tree or cannot be read, whatever the environment holds. Elsewhere the test clock is on only when `TOOLKIT_TEST_CLOCK` names an existing file, not a symlink, called `test-clock` that holds whole seconds and sits in a folder below the temp folder (`TMPDIR`, else `/tmp`). Any other value, a set variable with no such file included, leaves the real clock on.
 - A script on the test clock prints `<name>: on the test clock <path>` as its first stderr line.
 - `now` prints `date +%s` plus the clock's skew. `nap <n>` sleeps on the real clock, and on the test clock adds `n` to the skew and to `SECONDS`, writes the skew to the file and returns at once. The scripts read `now` and `nap` in place of `date +%s` and `sleep` for every bound, interval, settle delay, round time and entry stamp.
 - `clock_age` and `clock_touch` age and stamp a mark the script ages itself on the same clock as `now`. `seat-queue.sh` uses them for its miss marks.
@@ -29,7 +29,7 @@ The behavior suites of `worker-watch.sh`, `watch-mr.sh` and `seat-queue.sh` slep
 
 ## Rationale
 
-The skipped waits remove most of the time the three suites spent. The gate keeps a stray variable in a real session from changing any wait unless a `test-clock` file that holds whole seconds also sits in a folder below the temp folder. The gate does not prove that a test made the file, so a session that sets the variable on purpose can move the clock, and `seat-queue.sh` stamps a miss mark that reads ahead of its clock again at the current time.
+The skipped waits remove most of the time the three suites spent. The gate keeps a stray variable in a real session from changing any wait unless a `test-clock` file that holds whole seconds also sits in a folder below the temp folder. A repo's project settings can set environment variables for a real session and the repo can ship a `test-clock` file, so the file checks alone would let a repo turn every installed watch into a loop with no sleep. The install path check closes that for an installed plugin, because the environment cannot move the lib out of the `plugins/cache` tree. The residual remains only for a checkout or a `--plugin-dir` run, where the repo's own code already runs: there a session that sets the variable on purpose can move the clock, and `seat-queue.sh` stamps a miss mark that reads ahead of its clock again at the current time.
 
 ## Alternatives weighed
 
