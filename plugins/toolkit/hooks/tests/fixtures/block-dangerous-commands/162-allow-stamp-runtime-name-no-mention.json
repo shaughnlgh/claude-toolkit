@@ -1,0 +1,9 @@
+{
+  "name": "allow export of a run-time name in a call that names nothing",
+  "stdin": {
+    "tool_input": {
+      "command": "export \"$x\" && printf $'a\\n'"
+    }
+  },
+  "expect_exit": 0
+}

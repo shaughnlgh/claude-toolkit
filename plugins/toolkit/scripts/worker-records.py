@@ -53,7 +53,7 @@ OUTCOMES = {
 EVERY = ("ENV_OLD", "USAGE", "ENV")
 SUBCOMMANDS = {
     "record": ("RECORDED", "UNLISTED", "BAD_ID", "AGENTS_FAILED", "UNKNOWN", "NOT_OWNED", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
-    "resolve": ("RESOLVED", "AMBIGUOUS", "NOT_OWNED", "UNKNOWN", "BAD_ID", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
+    "resolve": ("RESOLVED", "AMBIGUOUS", "NOT_OWNED", "UNKNOWN", "BAD_ID", "AGENTS_FAILED", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
     "removed": ("RECORDED", "UNKNOWN", "NOT_OWNED", "BAD_ID", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
     "adopt": ("ADOPTED", "ALREADY_OWNED", "WORKER_NOT_LIVE", "LEAD_LIVE", "PROOF_UNREADABLE", "UNREADABLE", "NO_ENTRY", "REFUSED_WRITER",
               "BAD_ID", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
@@ -65,6 +65,8 @@ SUBCOMMANDS = {
     "watch-read": ("READ", "PARTIAL", "BAD_ID", "CHAIN_BROKEN", "BUSY", "NEEDS_SETUP"),
     "watch-write": ("WROTE", "BAD_LINE", "BAD_ID", "BUSY", "NEEDS_SETUP"),
 }
+# Subcommands that no setup allow rule covers, so their permission prompt stays. verify.sh reads this list to check setup.md.
+UNCOVERED = ("adopt",)
 # state.py's REFUSED_VALUE becomes a code in each subcommand's own list.
 REFUSED_VALUE_AS = {"record": "USAGE", "removed": "USAGE", "adopt": "UNREADABLE", "succession": "SHAPE", "session-start": "SHAPE",
                     "sent": "SHAPE", "watch-read": "PARTIAL", "watch-write": "BAD_LINE"}
@@ -94,12 +96,13 @@ def dash(v, cut=0) -> str:
     return clean(v, cut) if v not in (None, "") else "-"
 
 
-def finish(code: str, detail: str, fmt: str, lines=None, records=None):
+def finish(code: str, detail: str, fmt: str, lines=None, records=None, extra=None):
     detail = one_line(detail)
     if fmt == "json":
         out = {"outcome": code, "exit": OUTCOMES[code], "detail": detail}
         if records is not None:
             out["records"] = records
+        out.update(extra or {})
         print(json.dumps(out, separators=(",", ":")))
     else:
         print(code + (" " + detail if detail else ""))
@@ -262,6 +265,11 @@ class Store:
     def lead_watch(self, lead):
         f = self.latest.get(("lead-watch-state", json.dumps([lead])))
         return f["value"] if f and not f["withdrawn"] else None
+
+
+def worker_ids(store) -> set:
+    """Every worker session a worker-entry fact names, withdrawn or not, so a caller reads worker entries without naming the kind."""
+    return {f["value"]["worker_session"] for f in store.facts if f["kind"] == "worker-entry" and is_uuid(f["value"].get("worker_session"))}
 
 
 def live(e) -> bool:
@@ -860,10 +868,15 @@ def cmd_record(args):
             raise Stop("USAGE", "--sent-at must be a UTC time in the form %s and no more than 60 s after the clock" % ST.TS_FORM)
         need_uuid(args.woken_from, "--woken-from")
     linked, store = linked_store(lead, args.busy_ms)
-    rows, why = read_rows(1)
+    for n in range(args.tries):
+        if n:
+            time.sleep(1)
+        rows, why = read_rows(1)
+        row = next((r for r in rows if r.get("id") == args.short), None) if rows is not None else None
+        if row is not None:
+            break
     if rows is None:
         raise Stop("AGENTS_FAILED", "agents: %s" % why)
-    row = next((r for r in rows if r.get("id") == args.short), None)
     if row is None:
         raise Stop("UNLISTED", "%s is not listed by claude agents" % args.short)
     sid = row.get("sessionId")
@@ -906,7 +919,14 @@ def cmd_resolve(args):
     hits = [e for e in store.entries().values() if live(e) and (e["worker_session"] == wid or e["worker_session"][:8] == wid)]
     mine = [e for e in hits if e["lead_session"] in chain_set]
     if len(mine) == 1:
-        return "RESOLVED", "%s %s" % (mine[0]["worker_session"][:8], mine[0]["name"]), linked_lines(linked) + [entry_line(mine[0])], [entry_record(mine[0])]
+        e, extra = mine[0], None
+        if args.live:
+            rows, why = read_rows(3)
+            if rows is None:
+                raise Stop("AGENTS_FAILED", "agents: %s" % why)
+            extra = {"live": {"state": row_state(row_of(rows, e["worker_session"])),
+                              "reset": (store.watch_state(e["worker_session"], chain_set) or {}).get("reset", "")}}
+        return "RESOLVED", "%s %s" % (e["worker_session"][:8], e["name"]), linked_lines(linked) + [entry_line(e)], [entry_record(e)], extra
     if len(mine) > 1:
         raise Stop("AMBIGUOUS", "%s matches %s" % (wid, " and ".join(sorted(e["worker_session"] for e in mine))))
     if hits:
@@ -1464,7 +1484,10 @@ def build_parser():
         p.add_argument(name, action=Once, required=True)
     p.add_argument("--woken-from", action=Once)
     p.add_argument("--sent-at", action=Once)
-    add("resolve", ident=True).add_argument("--id", action=Once, required=True)
+    p.add_argument("--tries", type=positive, choices=(1, 2, 3), default=1, action=Once)
+    p = add("resolve", ident=True)
+    p.add_argument("--id", action=Once, required=True)
+    flag(p, "--live")
     add("removed", ident=True).add_argument("--worker", action=Once, required=True)
     p = add("adopt", ident=True)
     p.add_argument("--worker", action=Once, required=True)
@@ -1510,9 +1533,12 @@ def main(argv=None):
     except Exception as e:
         finish("ENV", "cannot load state.py or validate-plan.py beside worker-records.py: %s: %s" % (type(e).__name__, e), fmt)
     args = build_parser().parse_args(argv)
+    # No setup rule covers adopt, so an argument that a rule's tail could match must not let it pass as another call.
+    if args.command in UNCOVERED and any(ST.RULE_TAIL_RE.search(w) for w in argv):
+        finish("USAGE", "an argument holds a toolkit script path, pass the text without it", fmt)
     try:
-        code, detail, lines, records = COMMANDS[args.command](args)
-        finish(code, detail, fmt, lines, records)
+        code, detail, *rest = COMMANDS[args.command](args)
+        finish(code, detail, fmt, *rest)
     except Stop as e:
         finish(e.code, e.detail, fmt)
     except ST.Outcome as e:

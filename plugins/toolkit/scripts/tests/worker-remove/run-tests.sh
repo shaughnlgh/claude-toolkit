@@ -14,10 +14,12 @@ WATCH="$TOOLKIT/scripts/worker-watch.sh"
 STATE="$TOOLKIT/scripts/state.py"
 WR="$TOOLKIT/scripts/worker-records.py"
 . "$TOOLKIT/scripts/tests/lib/suite.sh"
+. "$TOOLKIT/scripts/tests/lib/several-repos-fixture.sh"
 suite_args "$@"
 PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
-no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
+# no <label> or no <case name> <detail>: the two-argument form prints the case name as FAIL <name>: <detail>.
+no() { if [ $# -gt 1 ]; then printf 'FAIL %s: %s\n' "$1" "$2"; else printf '  FAIL  %s\n' "$1"; fi; FAIL=$((FAIL+1)); }
 
 T="$(cd "$(mktemp -d -t wremove.XXXXXX)" && pwd -P)"
 unset CLAUDE_CONFIG_DIR
@@ -25,6 +27,7 @@ export TOOLKIT_STATE_DIR="$T/state"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 SELF=1a1a1a1a-1111-4111-8111-111111111111
+export CLAUDE_CODE_SESSION_ID=$SELF
 OTHER=2b2b2b2b-2222-4222-8222-222222222222
 PREV=3c3c3c3c-3333-4333-8333-333333333333
 SP="$T/$SELF/scratchpad"; mkdir -p "$SP"
@@ -63,6 +66,7 @@ STUB
 export HOLD_PY="$T/hold.py"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 99\n' "$GITLOG" > "$T/bin/git"
 chmod +x "$T/bin/claude" "$T/bin/git"
+REAL_PATH=$PATH
 export PATH="$T/bin:$PATH"
 
 A=a1a1a1a1-0000-4000-8000-00000000000a B=b2b2b2b2-0000-4000-8000-00000000000b A2=a1a1a1a1-0000-4000-8000-0000000000a2
@@ -92,6 +96,9 @@ agents() { local IFS=,; printf '[%s]\n' "$*" > "${AGF:-$CASE/agents}"; }
 live() { agents "$(row "$1")"; }
 running() { agents "$(row "$1" working 4242)"; }
 remove() { OUT="$(bash "$REMOVE" "$@" 2>"$CASE/err" </dev/null)"; RC=$?; ERR="$(cat "$CASE/err")"; }
+unset_remove() { OUT="$(env -u CLAUDE_CODE_SESSION_ID bash "$REMOVE" "$@" 2>"$CASE/err" </dev/null)"; RC=$?; ERR="$(cat "$CASE/err")"; }
+# Succeeds when the last call exited 2 with empty stdout, one stderr line, no claude call, and worker $1 still spawned.
+refused() { [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ -n "$ERR" ] && [ "$(wc -l <<<"$ERR" | tr -d ' ')" -eq 1 ] && [ ! -e "$CASE/log" ] && [ "$(ev "$1")" = spawned ]; }
 calls() { grep -v '^agents ' "$CASE/log" 2>/dev/null; }
 agentcalls() { grep '^agents ' "$CASE/log" 2>/dev/null; }
 # Prints the latest worker-entry event of worker $1, or nothing.
@@ -193,7 +200,9 @@ case_; worker "$A"; live "$A"; CLAUDE_CODE_SESSION_ID=$SELF remove --scratchpad 
 case_; worker "$A"; live "$A"; CLAUDE_CODE_SESSION_ID=$OTHER remove --scratchpad "$SP" --id "$a"
 { [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ ! -e "$CASE/log" ] && [ "$(ev "$A")" = spawned ] && [ -n "$ERR" ] && [ "$(wc -l <<<"$ERR" | tr -d ' ')" -eq 1 ]; } && ok "a scratchpad of another session exits 2 with one line and no claude command" || no "other session (rc=$RC): $OUT $ERR"
 case_; worker "$A"; live "$A"; CLAUDE_CODE_SESSION_ID= remove --scratchpad "$SP" --id "$a"
-[ "$RC" -eq 0 ] && ok "an empty session id leaves the scratchpad unbound" || no "empty session id (rc=$RC): $OUT $ERR"
+n="an empty session id exits 2 with one line and no claude command"; refused "$A" && ok "$n" || no "$n" "rc=$RC $OUT $ERR"
+case_; worker "$A"; live "$A"; unset_remove --scratchpad "$SP" --id "$a"
+n="an unset session id exits 2 with one line and no claude command"; refused "$A" && ok "$n" || no "$n" "rc=$RC $OUT $ERR"
 
 case_; worker "$A"; live "$A"
 mkdir -p "$T/$SELF/notpad" "$T/$a/scratchpad" "$T/ok_sid/scratchpad"
@@ -229,6 +238,15 @@ case_; worker "$A"; stored "$A"; watch
 [ "$OUT" = "GONE worker-execute-$a $a" ] && ok "control: a recorded worker whose row vanished makes worker-watch print GONE" || no "control: $OUT"
 case_; worker "$A"; stored "$A"; live "$A"; remove --scratchpad "$SP" --id "$a"; echo '[]' > "$CASE/agents"; watch
 [ "$OUT" = NONE ] && ok "after worker-remove, worker-watch prints no GONE line for the removed worker" || no "after remove: $OUT"
+
+if PATH="$REAL_PATH" several_repos_fixture "$T"; then
+  case_; worker "$A"; live "$A"; cd "$SR_PROJECTS" || exit 3; unset_remove --scratchpad "$SP" --id "$a"; cd "$T" || exit 3
+  n="several-repos: an unset session id from the projects root exits 2 with no claude command"; refused "$A" && ok "$n" || no "$n" "rc=$RC $OUT $ERR"
+  case_; worker "$A"; live "$A"; cd "$SR_PROJECTS" || exit 3; remove --scratchpad "$SP" --id "$a"; cd "$T" || exit 3
+  { [ "$RC" -eq 0 ] && [ "$OUT" = "REMOVED worker-execute-$a $a" ] && [ "$(ev "$A")" = removed ]; } && ok "several-repos: the lead's session id from the projects root removes the worker" || no "several-repos lead (rc=$RC): $OUT $ERR"
+else
+  no "several-repos: the fixture could not be built"
+fi
 
 [ ! -s "$GITLOG" ] && ok "no case ran git" || no "git ran: $(head -3 "$GITLOG")"
 

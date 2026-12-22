@@ -1,0 +1,12 @@
+{
+  "name": "deny an unquoted search pattern that reads as an assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "grep CLAUDE_CODE_SESSION_ID= file"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

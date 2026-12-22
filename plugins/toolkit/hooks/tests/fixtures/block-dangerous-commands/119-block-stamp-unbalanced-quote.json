@@ -1,0 +1,12 @@
+{
+  "name": "deny an unbalanced quote that names the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "echo 'CLAUDE_CODE_SESSION_ID"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

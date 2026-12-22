@@ -1,0 +1,9 @@
+{
+  "name": "allow export of IFS with a $' value",
+  "stdin": {
+    "tool_input": {
+      "command": "export IFS=$'\\n'"
+    }
+  },
+  "expect_exit": 0
+}

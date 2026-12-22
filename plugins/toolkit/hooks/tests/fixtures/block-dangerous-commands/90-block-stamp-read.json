@@ -1,0 +1,12 @@
+{
+  "name": "deny read into the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "read CLAUDE_CODE_SESSION_ID"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

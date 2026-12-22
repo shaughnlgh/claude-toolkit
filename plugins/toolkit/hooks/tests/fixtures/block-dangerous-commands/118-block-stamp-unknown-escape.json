@@ -1,0 +1,12 @@
+{
+  "name": "deny an escape outside the decoded set in a setter's name position",
+  "stdin": {
+    "tool_input": {
+      "command": "export $'\\q'=x"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

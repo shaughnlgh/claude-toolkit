@@ -1,0 +1,9 @@
+{
+  "name": "allow ls that names read-back.py",
+  "stdin": {
+    "tool_input": {
+      "command": "ls plugins/toolkit/scripts/read-back.py"
+    }
+  },
+  "expect_exit": 0
+}

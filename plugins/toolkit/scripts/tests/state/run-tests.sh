@@ -23,6 +23,7 @@ N=0
 SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 TS0=2026-01-01T00:00:00Z
+PATHREF="REFUSED_VALUE an argument holds a toolkit script path, pass the text without it"
 
 # Runs state.py with the per-call settings and records "<subcommand> <outcome code>" in SEEN.
 st() {
@@ -44,6 +45,8 @@ expect() {
   run st "$@"
   if [ "${STATUS%% *}" = "$want" ] && want_code "$want"; then ok "$name"; else no "$name" "$STATUS (exit $CODE)"; fi
 }
+# Runs the command from the folder $1.
+from() { (cd "$1" && shift && "$@"); }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "got [$2] want [$3]"; fi; }
 sql() {
   python3 -I -c 'import sqlite3,sys
@@ -71,6 +74,12 @@ print("\n".join("%s %s" % (n, hashlib.sha256(open(os.path.join(r, n), "rb").read
 # Evaluates a Python expression over the JSON in $2, bound to d.
 pyq() { python3 -I -c 'import json,sys; d = json.loads(sys.argv[2]); print(eval(sys.argv[1]))' "$1" "$2"; }
 records() { printf '%s\n' "$OUT" | sed 1d; }
+# Puts one seat-worktree fact for fixture-plan through state.py's put function in process, as worktree-fact.py record does: $1 repo, $2 worktree.
+inproc_seat() {
+  env HOME="$H" TOOLKIT_STATE_DIR="$D" CLAUDE_CODE_SESSION_ID="$SID" python3 -I -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("st", sys.argv[1]); st = importlib.util.module_from_spec(s); s.loader.exec_module(st)
+print(st.put([{"plan": "fixture-plan", "repo": sys.argv[2], "kind": "seat-worktree", "value": {"worktree": sys.argv[3]}}], "script", "", st.BUSY_MS))' "$STATE" "$1" "$2"
+}
 closed() { st put --plan "${1:-fixture-plan}" --kind plan-closed --value '{}' --writer script; }
 make_v1() { closed >/dev/null && closed >/dev/null && st downgrade --to 1 >/dev/null; }
 # Waits up to 30 s for the given pids, kills any left and prints the count left alive.
@@ -207,7 +216,7 @@ lead-watch-state	1	hook,script	empty	empty	lead_session	0	lead-watch-state expec
 KINDS_EOF
 )"
 run st kinds
-check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v '^run-ruling	')" "$EARLIER_KINDS"
+check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	')" "$EARLIER_KINDS"
 
 # merge permission is a record only
 fresh; closed >/dev/null
@@ -337,7 +346,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 16" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 17" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -524,9 +533,73 @@ python3 -I -c 'import sys
 p = sys.argv[1]; b = open(p, "rb").read(); n = int.from_bytes(b[16:18], "big")
 open(p, "r+b").write(b[:n] + b"\xff" * (len(b) - n))' "$D/state.db"
 expect NEEDS_SETUP "where on a file whose header reads but whose later pages are corrupt prints NEEDS_SETUP" where
+before="$(sha "$D/state.db")"
+expect NEEDS_SETUP "upgrade on a file with corrupt later pages prints NEEDS_SETUP" upgrade
+case $STATUS in *"cannot be read"*) ok "upgrade on corrupt later pages says the file cannot be read" ;; *) no "upgrade corrupt reason" "$STATUS" ;; esac
+check "upgrade on corrupt later pages leaves the file unchanged" "$(sha "$D/state.db")" "$before"
+mkdir -p "$T/corrupt-backups"
+expect NEEDS_SETUP "backup of a file with corrupt later pages prints NEEDS_SETUP" backup --to "$T/corrupt-backups"
+check "backup of corrupt later pages leaves the target folder empty" "$(ls -A "$T/corrupt-backups")" ""
+fresh; closed >/dev/null
+expect UPGRADED "upgrade on a healthy file at the current layout prints UPGRADED" upgrade
+check "upgrade on a healthy file at the current layout says current" "$STATUS" "UPGRADED current"
 fresh; closed >/dev/null; mkdir "$D/state.db-wal"
 expect ENV "set-aside on a file SQLite cannot open for a reason other than its content prints ENV" set-aside
 [ -f "$D/state.db" ] && ok "a set-aside that prints ENV leaves the file in place" || no "set-aside ENV" "$(ls "$D")"
+
+# state lock
+# Starts hold-conn.py in mode $1 on the state folder D as holder $2 and waits for it to be ready.
+hold() { TOOLKIT_STATE_DIR="$D" python3 -I "$HERE/hold-conn.py" "$1" "$T/$2.ready" "$T/$2.release" & HOLD=$!; wait_for "$T/$2.ready" 100; }
+fresh; closed >/dev/null
+if hold conn lk1; then
+  expect BUSY "set-aside while another state command holds a connection prints BUSY" set-aside --busy-ms 300
+  { [ -f "$D/state.db" ] && ! grep -q '^state-broken-' <<<"$(ls "$D")"; } && ok "a set-aside refused by a held connection moves nothing" || no "lock set-aside" "$(ls "$D")"
+else
+  no "lock set-aside" "hold-conn.py never became ready"
+fi
+touch "$T/lk1.release"; wait "$HOLD"
+expect SET_ASIDE "set-aside after the connection closes moves the file aside" set-aside
+check "the lock file stays at its path at 0600 after set-aside" "$(mode "$D/state.lock")" "0o600"
+fresh; closed >/dev/null
+if hold exclusive lk2; then
+  expect BUSY "a put under a held exclusive lock prints BUSY" put --plan fixture-plan --kind plan-closed --value '{}' --writer script --busy-ms 300
+  check "the put refused by the exclusive lock leaves the fact count unchanged" "$(rows "$D/state.db")" "1"
+else
+  no "lock put" "hold-conn.py never became ready"
+fi
+touch "$T/lk2.release"; wait "$HOLD"
+expect WROTE "the same put after the exclusive lock is released writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script --busy-ms 300
+fresh; closed >/dev/null
+if hold conn lk3; then
+  st set-aside --busy-ms 10000 > "$T/lk3.aside" & aside=$!
+  expect WROTE "a put while set-aside waits on a held connection writes" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
+  sleep 1
+  kill -0 "$aside" 2>/dev/null && [ -f "$D/state.db" ] && ok "set-aside still waits a second later while a connection is held" || no "waiting set-aside" "$(ls "$D")"
+else
+  no "lock holder put" "hold-conn.py never became ready"
+fi
+touch "$T/lk3.release"; wait "$HOLD"; wait "$aside"
+check "set-aside runs once the held connection closes" "$(cut -d' ' -f1 "$T/lk3.aside")" "SET_ASIDE"
+kept="$(ls "$D" | grep -E '^state-broken-[0-9]{8}T[0-9]{6}Z[.]db$')"
+check "the kept file holds the fact the put committed before set-aside ran" "$(rows "$D/$kept")" "2"
+closed >/dev/null
+if hold conn lk4; then
+  closed >/dev/null
+  [ -f "$D/state.db-wal" ] && ok "a held connection to the fresh file after set-aside writes through its own -wal" || no "fresh wal" "$(ls "$D")"
+else
+  no "fresh wal" "hold-conn.py never became ready"
+fi
+touch "$T/lk4.release"; wait "$HOLD"
+check "the fresh file holds the two facts written after set-aside" "$(rows "$D/state.db")" "2"
+fresh
+run st get --plan fixture-plan
+case $STATUS in "READ 0 "*) [ ! -e "$D" ] && ok "get on a fresh state folder creates no folder and no lock file" || no "fresh lock" "$(ls -a "$D")" ;; *) no "fresh lock" "$STATUS" ;; esac
+fresh; closed >/dev/null
+# SQLite cannot open a WAL file in a folder it cannot write, so the fixture file switches to the rollback journal first.
+sqlw "$D/state.db" "PRAGMA journal_mode=DELETE" >/dev/null; rm "$D/state.lock"; chmod 500 "$D"
+run st get --plan fixture-plan
+chmod 700 "$D"
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && [ ! -e "$D/state.lock" ]; } && ok "get on a read-only state folder with no lock file still reads" || no "read-only get" "$STATUS $(ls "$D")"
 
 # downgrade
 fresh; closed >/dev/null
@@ -595,6 +668,8 @@ run st get
 { [ "$STATUS" = "READ 0 skipped-version 0" ] && [ ! -s "$D/state.db" ]; } && ok "get on a 0-byte file reads 0 and leaves it at 0 bytes" || no "zero-byte get" "$STATUS"
 fresh; mkdir -p "$D"
 sqlw "$D/state.db" "CREATE TABLE x (a)" >/dev/null; sqlw "$D/state.db" "DROP TABLE x" >/dev/null
+# A read creates the lock file once, so the folder starts with one.
+: > "$D/state.lock"
 before="$(hashdir "$D")"
 run st get
 { [ "$STATUS" = "READ 0 skipped-version 0" ] && [ "$(hashdir "$D")" = "$before" ]; } && ok "get on a header-only file reads 0 and leaves it unchanged" || no "header-only get" "$STATUS"
@@ -629,6 +704,18 @@ if several_repos_fixture "$T/sr"; then
     && ok "several-repos reviewed-by-user written from a worktree resolves to its main checkout" || no "several-repos repo2" "$OUT"
   expect WROTE "several-repos reviewed-by-user with no --repo is accepted" put --plan "$SR_PLAN" --kind reviewed-by-user --value "{\"shas\":[\"$SHA_A\"]}" --by-user
   expect REFUSED_VALUE "several-repos validation-step-accepted refuses --repo" put --plan "$SR_PLAN" --kind validation-step-accepted --repo "$SR_MAIN1" --value '{"step":"1","reason":"x"}' --by-user
+  counts="$(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")"
+  run from "$SR_PROJECTS" st put --plan "$SR_PLAN" --kind reviewed-by-user --repo "$SR_MAIN1" --value '{"shas":["x/scripts/state.py get y"]}' --by-user
+  check "several-repos a by-user put from the projects root whose value holds a toolkit script path is refused and writes nothing" \
+    "$STATUS $(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")" "$PATHREF $counts"
+  run from "$SR_PROJECTS" st prune --plan "x/scripts/state.py get y"
+  check "several-repos prune from the projects root with a toolkit script path is refused with every plan's fact count unchanged" \
+    "$STATUS $(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")" "$PATHREF $counts"
+  SRL=11111111-1111-4111-8111-111111111111 SRW=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+  st put --plan - --kind worker-entry --writer script --session "$SRL" --value "{\"worker_session\":\"$SRW\",\"name\":\"worker-plan-a\",\"type\":\"plan\",\"plan\":\"-\",\"lead_session\":\"$SRL\",\"spawned_by\":\"$SRL\",\"event\":\"spawned\",\"cwd\":\"$SR_WT1\"}" >/dev/null
+  before="$(rows "$D/state.db")"
+  run from "$SR_PROJECTS" st withdraw --plan - --kind worker-entry --key "$SRW" --reason "removed" --writer script --session "$SRL"
+  check "several-repos: a script withdraw of a worker-entry from the projects root is refused" "${STATUS%% *} $(rows "$D/state.db")" "REFUSED_WRITER $before"
   SID=""
 else
   no "several-repos" "the fixture could not be built"
@@ -743,6 +830,66 @@ run st get --kind worker-entry --key "$W2"
 check "a worker entry adopted then removed reads its latest event as removed" "$STATUS $(records | cut -f9 | sed 's/.*"event":"\([a-z]*\)".*/\1/')" "READ 1 skipped-version 0 removed"
 run st get --kind worker-entry --key "$W2" --history
 check "a worker entry adopted then removed keeps all three rows in history" "$STATUS" "READ 3 skipped-version 0"
+# The six worker kinds are never withdrawn, whatever the writer.
+before="$(rows "$D/state.db")"
+run st get --kind worker-entry --key "$W"
+live="$STATUS $(records)"
+run st withdraw --plan - --kind worker-entry --key "$W" --reason "removed" --writer script --session "$L"
+withdrawn="$STATUS"
+run st get --kind worker-entry --key "$W"
+check "withdraw of a live worker-entry by script is refused and leaves the entry" "$withdrawn|$STATUS $(records)|$(rows "$D/state.db")" \
+  "REFUSED_WRITER worker-entry is never withdrawn, a new fact records each change|$live|$before"
+expect REFUSED_WRITER "withdraw of a worker's own entry with its own session is refused" withdraw --plan - --kind worker-entry --key "$W" --reason "removed" --writer script --session "$W"
+SID="$W"
+expect REFUSED_WRITER "a by-user withdraw of a worker-entry is refused" withdraw --plan - --kind worker-entry --key "$W" --reason "removed" --by-user
+SID=""
+expect REFUSED_WRITER "a hook withdraw of a lead-succession link is refused" withdraw --plan - --kind lead-succession --key "$L2" --reason "wrong link" --writer hook --session "$L"
+expect REFUSED_WRITER "a script withdraw of a lead-succession link is refused" withdraw --plan - --kind lead-succession --key "$L2" --reason "wrong link" --writer script --session "$L"
+expect REFUSED_WRITER "a script withdraw of message-sent is refused" withdraw --plan - --kind message-sent --key "$W" --key "$M" --reason "resent" --writer script --session "$L"
+expect REFUSED_WRITER "a script withdraw of message-receipt is refused" withdraw --plan - --kind message-receipt --key "$W" --key "$M" --reason "resent" --writer script --session "$L"
+expect REFUSED_WRITER "a script withdraw of worker-watch-state is refused" withdraw --plan - --kind worker-watch-state --key "$L" --key "$W" --reason "reset" --writer script --session "$L"
+expect REFUSED_WRITER "a script withdraw of lead-watch-state is refused" withdraw --plan - --kind lead-watch-state --key "$L" --reason "reset" --writer script --session "$L"
+SID="$L"
+st put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-1","finding":"src/a.sh: open check","outcome":"intentional","reason":"x"}' --writer script >/dev/null
+expect WROTE "a script withdraw of a run-ruling still writes" withdraw --plan fixture-plan --kind run-ruling --key run-1 --key "src/a.sh: open check" --reason "ruled in error" --writer script
+SID=""; TK="$HERE/test-kinds.json"
+st put --plan fixture-plan --kind test-brief-item --value '{"item":"i-1","text":"first item"}' --writer script >/dev/null
+expect WROTE "a script withdraw of a test kind still writes" withdraw --plan fixture-plan --kind test-brief-item --key i-1 --reason "dropped" --writer script
+TK=""
+
+# seat-worktree and the script-path refusal
+fresh; SW="$T/sw-repo"; git init -q "$SW"
+SWV="{\"worktree\":\"$SW/.claude/worktrees/fixture-plan\"}"
+SID=fixture-session
+expect REFUSED_WRITER "seat-worktree refuses a script put from the command line, which only worktree-fact.py record writes" put --plan fixture-plan --kind seat-worktree --repo "$SW" --value "$SWV" --writer script
+check "seat-worktree's command-line put writes nothing" "$(if [ -e "$D/state.db" ]; then rows "$D/state.db"; else echo 0; fi)" "0"
+check "seat-worktree accepts a script fact through put in process, as worktree-fact.py record writes it" "$(inproc_seat "$SW" "$SW/.claude/worktrees/fixture-plan")" "1"
+run st get --plan fixture-plan --kind seat-worktree
+check "seat-worktree stamps the session from CLAUDE_CODE_SESSION_ID" "$(records | cut -f10,11)" "script	fixture-session"
+run st put --plan fixture-plan --kind seat-worktree --repo "$SW" --value "$SWV" --writer script --session other-session
+{ [ "$STATUS" = "REFUSED_WRITER seat-worktree session other-session differs from CLAUDE_CODE_SESSION_ID" ] && want_code REFUSED_WRITER; } \
+  && ok "seat-worktree refuses a --session that differs from the environment" || no "seat-worktree refuses a --session that differs from the environment" "$STATUS (exit $CODE)"
+expect REFUSED_VALUE "seat-worktree refuses an empty plan" put --plan - --kind seat-worktree --repo "$SW" --value "$SWV" --writer script
+expect REFUSED_VALUE "seat-worktree refuses an empty repo" put --plan fixture-plan --kind seat-worktree --value "$SWV" --writer script
+expect WROTE "a script put whose value holds a toolkit script path is written" put --plan fixture-plan --kind run-ruling --value '{"run_id":"run-9","finding":"f","outcome":"intentional","reason":"x/scripts/state.py get y"}' --writer script
+before="$(rows "$D/state.db")"
+run st put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"x/scripts/state.py get y"}' --by-user
+check "a by-user put whose value holds a toolkit script path is refused and writes nothing" "$STATUS $(rows "$D/state.db")" "$PATHREF $before"
+run st put --stdin --by-user <<< '{"plan":"fixture-plan","kind":"execute-cap-raised","value":{"reason":"x/scripts/state.py get y"}}'
+check "a by-user stdin line that holds a toolkit script path is refused and writes nothing" "$STATUS $(rows "$D/state.db")" "$PATHREF $before"
+run st withdraw --by-user --plan fixture-plan --kind execute-cap-raised --reason "x/scripts/state.py get y"
+check "a by-user withdraw whose reason holds a toolkit script path is refused and writes nothing" "$STATUS $(rows "$D/state.db")" "$PATHREF $before"
+expect WROTE "a by-user put whose value holds scripts/state.py with no slash before it is written" put --plan fixture-plan --kind execute-cap-raised --value '{"reason":"scripts/state.py get y"}' --by-user
+SID=""
+run st put --plan fixture-plan --kind seat-worktree --repo "$SW" --value "$SWV" --writer script
+{ [ "$STATUS" = "REFUSED_WRITER seat-worktree needs CLAUDE_CODE_SESSION_ID" ] && want_code REFUSED_WRITER; } \
+  && ok "seat-worktree refuses a write without CLAUDE_CODE_SESSION_ID" || no "seat-worktree refuses a write without CLAUDE_CODE_SESSION_ID" "$STATUS (exit $CODE)"
+closed other-plan >/dev/null
+counts="$(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")"
+run st prune --plan "x/scripts/state.py get y"
+check "prune with a toolkit script path in --plan is refused with every plan's fact count unchanged" \
+  "$STATUS $(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")" "$PATHREF $counts"
+expect PRUNED "prune with a plain plan name still prunes" prune --plan other-plan
 
 # outcomes
 listed="$(python3 -I "$STATE" --outcomes)"

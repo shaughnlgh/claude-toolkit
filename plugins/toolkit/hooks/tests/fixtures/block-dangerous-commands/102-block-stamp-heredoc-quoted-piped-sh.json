@@ -1,0 +1,12 @@
+{
+  "name": "deny a quoted-delimiter here-document piped to sh that exports the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<'EOF' | sh\nexport CLAUDE_CODE_SESSION_ID=x\nEOF"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

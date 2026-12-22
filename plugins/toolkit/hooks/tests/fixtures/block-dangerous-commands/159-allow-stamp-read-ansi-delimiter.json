@@ -1,0 +1,9 @@
+{
+  "name": "allow read with a $' delimiter",
+  "stdin": {
+    "tool_input": {
+      "command": "IFS= read -r -d $'\\0' f < list"
+    }
+  },
+  "expect_exit": 0
+}

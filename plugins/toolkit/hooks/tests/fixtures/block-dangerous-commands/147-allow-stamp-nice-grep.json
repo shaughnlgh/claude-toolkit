@@ -1,0 +1,9 @@
+{
+  "name": "allow nice grep of the bare session id",
+  "stdin": {
+    "tool_input": {
+      "command": "nice grep CLAUDE_CODE_SESSION_ID file"
+    }
+  },
+  "expect_exit": 0
+}

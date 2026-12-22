@@ -1,0 +1,9 @@
+{
+  "name": "allow env with another assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "env FOO=1 cmd"
+    }
+  },
+  "expect_exit": 0
+}

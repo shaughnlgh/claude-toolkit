@@ -1,0 +1,12 @@
+{
+  "name": "deny env after an unknown command word with a session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "flock f env 'CLAUDE_CODE_SESSION_ID=x' cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

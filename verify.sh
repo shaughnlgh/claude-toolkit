@@ -155,6 +155,8 @@ bg_add ship-opening "$ROOT" bash "$P/scripts/tests/ship-opening/run-tests.sh"
 both_add worker-spawn "$ROOT" "$P/scripts/tests/worker-spawn/run-tests.sh"
 both_add worker-records "$ROOT" "$P/scripts/tests/worker-records/run-tests.sh"
 both_add state "$ROOT" "$P/scripts/tests/state/run-tests.sh"
+both_add worktree-fact "$ROOT" "$P/scripts/tests/worktree-fact/run-tests.sh"
+both_add read-back "$ROOT" "$P/scripts/tests/read-back/run-tests.sh"
 both_add worker-remove "$ROOT" "$P/scripts/tests/worker-remove/run-tests.sh"
 bg_add seat-queue "$ROOT" bash "$P/scripts/tests/seat-queue/run-tests.sh"
 both_add worker-watch "$ROOT" "$P/scripts/tests/worker-watch/run-tests.sh"
@@ -176,9 +178,10 @@ if [ -x /bin/bash ]; then
   for f in scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh hooks/session-start.sh hooks/message-sent.sh hooks/lib/session-scratchpad.sh \
            scripts/tests/worker-records/real-use.sh scripts/tests/lib/suite.sh scripts/tests/state/run-tests.sh scripts/tests/worker-records/run-tests.sh \
            scripts/tests/worker-spawn/run-tests.sh scripts/tests/worker-watch/run-tests.sh scripts/tests/worker-remove/run-tests.sh \
-           scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
+           scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh scripts/tests/worktree-fact/run-tests.sh scripts/tests/read-back/run-tests.sh \
            scripts/lib/test-clock.sh scripts/watch-mr.sh scripts/seat-queue.sh scripts/tests/test-clock/run-tests.sh scripts/tests/watch-mr/run-tests.sh scripts/tests/seat-queue/run-tests.sh \
-           hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh; do
+           hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh \
+           hooks/lib/session-stamp.sh hooks/tests/session-stamp-size-check.sh; do
     bp="$(/bin/bash -n "$P/$f" 2>&1)" && ok "/bin/bash parses $f" || no "/bin/bash cannot parse $f: $bp"
   done
 else
@@ -553,14 +556,14 @@ if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKI
 ph_ef="$(grep -F 'That entry skips every spawn placeholder entry' "$P/skills/execute-flow/SKILL.md" | head -1)"
 ph_so="$P/scripts/ship-opening.py"
 if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -qF ': in progress\"' <<<"$(grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh")"; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
-if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py and brief-items.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py or brief-items.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
+if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py record *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py and brief-items.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py or brief-items.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
 su_miss=""
 for t in 'AskUserQuestion' '(Recommended)' 'yes <name>' 'pending (human)' 'protect-files.sh'; do [[ "$su_rules" == *"$t"* ]] || su_miss="${su_miss} rules:'${t}'"; done
 for t in 'AskUserQuestion' 'yes <name>' 'pending (human)'; do [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} docs:'${t}'"; done
 grep -qF 'yes <name>' "$P/doctrine/git-safety.md" || su_miss="${su_miss} git-safety:'yes <name>'"
-for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout' 'lead next rule' 'brief items rule' 'Toolkit Scripts lead lines'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
+for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout' 'lead next rule' 'brief items rule' 'Toolkit Scripts lead lines' 'state rules replacement'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
 [ -z "$su_miss" ] && ok "setup's Rules, its doc and git-safety state the yes <name> line, the Rules and doc the question form and the other-session rule, the Rules the file guard confirm, and setup and its doc name the new offers" || no "setup question wording missing:${su_miss}"
 su_old=""
 [[ "$su_rules" == *'Never ask through AskUserQuestion'* ]] && su_old="${su_old} rules:'Never ask through AskUserQuestion'"
@@ -571,6 +574,54 @@ grep -qF 'a setup write that meets it goes through' "$P/doctrine/git-safety.md" 
 su_pr="$(grep -cE '^ +Own PR Merge: ' "$P/commands/setup.md")"
 su_mr="$(grep -cE '^ +Own MR Merge: ' "$P/commands/setup.md")"
 [ "$su_pr" = 1 ] && [ "$su_mr" = 1 ] && ok "setup.md holds each shipped merge entry once" || no "setup.md shipped merge entry count -> Own PR Merge: ${su_pr} Own MR Merge: ${su_mr}, wanted 1 each"
+# setup_rules_bad: setup.md, then the files whose state.py put and withdraw calls it reads. Prints one line per drift: a state.py or worker-records.py subcommand rule missing, doubled or extra, a subcommand that either script's UNCOVERED list names offered, a worktree-fact.py rule other than `of *`, an old broad rule string lost, or a put or withdraw call whose next word is not --writer or --by-user.
+setup_rules_bad() {
+  local su=$1; shift
+  python3 -I -c '
+import importlib.util, re, sys
+def uncovered(path):
+    spec = importlib.util.spec_from_file_location("m", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.UNCOVERED
+skip = set(uncovered(sys.argv[4])) | set(uncovered(sys.argv[5]))
+text = open(sys.argv[1], encoding="utf-8").read()
+pre = "Bash(python3 -I <home>/.claude/plugins/cache/shaughn-toolkit/toolkit/*/scripts/"
+rules = [l.strip() for l in text.split("\n") if l.startswith(" ") and l.strip().startswith(pre)]
+for script, subs in (("state.py", sys.argv[2]), ("worker-records.py", sys.argv[3])):
+    if not subs.split():
+        print("%s --outcomes listed no subcommand" % script)
+    want = [pre + script + " " + s + (" --writer *)" if s in ("put", "withdraw") else " *)") for s in subs.split() if s not in skip]
+    want.append(pre + script + " --outcomes *)")
+    have = [r for r in rules if r.startswith(pre + script + " ")]
+    for w in want:
+        if have.count(w) != 1:
+            print("setup.md offers the rule %s %d times, wanted once" % (w[len(pre):-1], have.count(w)))
+    for h in sorted(set(have) - set(want)):
+        print("setup.md offers the rule %s, which is no rule of the per-subcommand set" % h[len(pre):-1])
+    if "`" + pre + script + " *)`" not in text:
+        print("setup.md no longer names the old broad rule %s *, which it detects" % script)
+if rules.count(pre + "worktree-fact.py of *)") != 1:
+    print("setup.md offers the rule worktree-fact.py of * %d times, wanted once" % rules.count(pre + "worktree-fact.py of *)"))
+for m in re.finditer(r"Bash\([^)\n]*worktree-fact[.]py (record|[*])[^)\n]*\)", text):
+    print("setup.md names the rule %s, which would let the worktree fact write go through with no prompt" % m.group(0))
+' "$su" "$(python3 -I "$P/scripts/state.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/worker-records.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$P/scripts/state.py" "$P/scripts/worker-records.py" || echo "setup_rules_bad: could not read $su"
+  [ $# -eq 0 ] || grep -HnE 'state[.]py +(put|withdraw) +[^ ]+' "$@" | while IFS= read -r l; do
+    w="$(printf '%s\n' "$l" | grep -oE 'state[.]py +(put|withdraw) +[^ ]+' | grep -vE ' (--writer|--by-user)$' | head -1)"
+    [ -z "$w" ] || printf '%s: %s\n' "${l%%:*}:$(printf '%s' "${l#*:}" | cut -d: -f1)" "$w"
+  done
+}
+sr_files=(); while IFS= read -r f; do sr_files+=("$f"); done < <({ find "$P/skills" "$P/templates" "$P/doctrine" "$P/commands" "$P/agents" "$P/workflows" -type f; find "$P/scripts" "$P/hooks" -type d -name tests -prune -o -type f \( -name '*.sh' -o -name '*.py' \) -print; } | sort)
+sr_bad="$(setup_rules_bad "$P/commands/setup.md" ${sr_files[@]+"${sr_files[@]}"})"
+[ -z "$sr_bad" ] && ok "setup.md offers one rule per covered state.py and worker-records.py subcommand, put and withdraw in the --writer form, worktree-fact.py of * and no worktree-fact.py record rule, names both old broad rules, and every shipped state.py put and withdraw call puts --writer or --by-user next" || no "setup rule drift -> $(printf '%s' "$sr_bad" | tr '\n' ';' | sed "s|$P/||g")"
+sr_dir="$(mktemp -d)"
+grep -vF 'scripts/state.py get *)' "$P/commands/setup.md" > "$sr_dir/no-get.md"
+{ cat "$P/commands/setup.md"; echo '      Bash(python3 -I <home>/.claude/plugins/cache/shaughn-toolkit/toolkit/*/scripts/worktree-fact.py record *)'; } > "$sr_dir/record.md"
+echo 'Run `python3 -I <plugin-root>/scripts/state.py put --plan x --writer script --kind k`.' > "$sr_dir/call.md"
+case "$(setup_rules_bad "$sr_dir/no-get.md")" in *'state.py get'*) ok "the setup rule drift check fails when the state.py get rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no state.py get rule" ;; esac
+case "$(setup_rules_bad "$sr_dir/record.md")" in *'worktree-fact.py record'*) ok "the setup rule drift check fails on a worktree-fact.py record rule" ;; *) no "the setup rule drift check passes a worktree-fact.py record rule" ;; esac
+case "$(setup_rules_bad "$P/commands/setup.md" "$sr_dir/call.md")" in *"call.md:1: state.py put --plan"*) ok "the setup rule drift check fails on a put call whose next word is not --writer, naming its file and line" ;; *) no "the setup rule drift check passes a put call whose next word is not --writer" ;; esac
+rm -rf "$sr_dir"
 cg_sec="$(sed -n '/^## 3\. Route/,/^## 4\. Hand off with the evidence$/p' "$P/skills/crawl/SKILL.md")"
 gr_fm="$(sed -n '2,/^---$/p' "$P/skills/grill/SKILL.md")"
 gr_done="$(sed -n '/^## Done signal/,/^## Boundary$/p' "$P/skills/grill/SKILL.md")"
@@ -778,7 +829,7 @@ if [ -n "$mv_keys" ] && [[ " $mv_keys " != *" version "* ]]; then ok "marketplac
 if [ -n "$pv" ] && grep -qF "id=\"v$pv\"" "$ROOT/site/release-notes.html"; then ok "site/release-notes.html holds an entry for plugin.json version $pv"; else no "site/release-notes.html holds no entry with id=\"v$pv\" for the plugin.json version"; fi
 
 echo "== Hook behavior (fixture suite is authoritative) =="
-both_take "hook fixture suite" hooks 592
+both_take "hook fixture suite" hooks 751
 # spot-confirm session-start's two injections directly (no fixture asserts the pair)
 ss="$(echo '{}' | bash "$P/hooks/session-start.sh" 2>/dev/null)"
 want "session-start injects a write-time rule" "$ss" "Verify behavior, not implementation"
@@ -892,7 +943,7 @@ echo "== seat-queue order and watcher =="
 take "seat-queue behavior suite" seat-queue 65
 
 echo "== worker sessions =="
-both_take "worker-spawn behavior suite" worker-spawn 227
+both_take "worker-spawn behavior suite" worker-spawn 255
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -942,13 +993,13 @@ rm -f "$ws_fix"
 while IFS='|' read -r sr_f sr_t; do
   if grep -qF -- "$sr_t" "$ROOT/$sr_f"; then ok "$sr_f names the several-repos start folder: $sr_t"; else no "$sr_f lost the several-repos start folder: $sr_t"; fi
 done <<'EOF'
-plugins/toolkit/doctrine/orchestration.md|the recorded `Seat: worktree` path, or the projects root on a several-repos note
-plugins/toolkit/doctrine/orchestration.md|where `<wt>` is the note's last `Seat: worktree` path, or the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|set to the path of the lead's worktree fact, or the projects root on a several-repos note
+plugins/toolkit/doctrine/orchestration.md|where `<wt>` is the path of the lead's worktree fact, which `worktree-fact.py record` or `of` prints, or the projects root on a several-repos note
 plugins/toolkit/doctrine/orchestration.md|started with `--cwd` in the plan's worktree, or in the projects root on a several-repos note
 plugins/toolkit/doctrine/orchestration.md|so the seat worker starts with `--cwd '<projects root>'` in place of `--cwd '<main>'`
 plugins/toolkit/skills/plan-guide/SKILL.md|in the plan's worktree that this session makes, or on a several-repos note in the projects root,
 plugins/toolkit/skills/plan-guide/SKILL.md|starts a seat worker in the projects root, as orchestration Seat defines
-plugins/toolkit/skills/plan-guide/SKILL.md|where `<wt>` is the note's last `Seat: worktree` path, or `<projects root>` on a several-repos note
+plugins/toolkit/skills/plan-guide/SKILL.md|where `<wt>` is the path of the lead's worktree fact, which `worktree-fact.py record` or `of` prints, or `<projects root>` on a several-repos note
 plugins/toolkit/skills/execute-flow/SKILL.md|a seat worker that <lead> starts in the main checkout, or in the projects root on a several-repos note, runs the seat run
 plugins/toolkit/skills/execute-flow/SKILL.md|On a several-repos note, each of these next steps names `in the projects root` in place of `in the plan's worktree` and `in the main checkout`.
 plugins/toolkit/skills/ship-flow/SKILL.md|on a several-repos note `remove <own name> with worker-remove.sh, then start a seat worker in the projects root, then start a fresh ship worker in the projects root for the push`
@@ -967,10 +1018,10 @@ if ! lead_scoped "The session may run it here $(printf 'then more words %.0s' {1
 if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run it here'; then ok "lead_scoped passes a text whose only bare use sits on a line indented four spaces"; else no "lead_scoped fails a text whose only bare use sits on a line indented four spaces"; fi
 if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
 both_take "worker-watch behavior suite" worker-watch 121
-both_take "worker-remove behavior suite" worker-remove 53
-both_take "worker-records behavior suite" worker-records 380
-both_take "run-rulings behavior suite" run-rulings 56
-both_take "lead-next behavior suite" lead-next 271
+both_take "worker-remove behavior suite" worker-remove 56
+both_take "worker-records behavior suite" worker-records 399
+both_take "run-rulings behavior suite" run-rulings 58
+both_take "lead-next behavior suite" lead-next 294
 both_take "brief-items behavior suite" brief-items 63
 
 echo "== resolve-models layering =="
@@ -1015,7 +1066,9 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_take "state behavior suite" state 310
+both_take "state behavior suite" state 362
+both_take "worktree-fact behavior suite" worktree-fact 41
+both_take "read-back behavior suite" read-back 56
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
 ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
@@ -1189,7 +1242,7 @@ if [ ! -f "$ROOT/docs/skills.md" ]; then no "docs/skills.md is missing"; elif [ 
 echo "== script status lines and call sites =="
 # outcome_sites_bad: scripts dir, frozen legacy names (space-separated), scanned files. Prints one line per problem and nothing when the call sites hold.
 # Each top-level script is marked "# toolkit-outcomes" or named on the frozen legacy list. Each marked script lists its codes on --outcomes as "<subcommand> <CODE> <exit>" lines, or "- <CODE> <exit>" lines when it has no subcommands.
-# A scanned file that calls "<script> <subcommand>", or names a no-subcommand script, holds each code of that call but USAGE and ENV as a backticked code on exactly one line.
+# A scanned file that calls "<script> <subcommand>", or names a no-subcommand script, outside a Bash(...) allow rule, holds each code of that call but USAGE and ENV as a backticked code on exactly one line.
 outcome_sites_bad() {
   python3 -I - "$@" <<'PY'
 import ast, os, re, subprocess, sys
@@ -1243,11 +1296,12 @@ for n in marked:
     table[n] = subs or {None: bare}
 for f in files:
     text = read(f)
+    calls = re.sub(r"Bash\([^)\n]*\)", "", text)
     need = set()
     for n, subs in table.items():
         for s, codes in subs.items():
             word = re.escape(n) + ("" if s is None else " " + re.escape(s))
-            if re.search(r"(?<![A-Za-z0-9_.-])" + word + r"(?![A-Za-z0-9_-])", text):
+            if re.search(r"(?<![A-Za-z0-9_.-])" + word + r"(?![A-Za-z0-9_-])", calls):
                 need.update(c for c in codes if c not in ("USAGE", "ENV"))
     for c in sorted(need):
         k = sum(1 for l in text.split("\n") if "`%s`" % c in l)
@@ -1318,13 +1372,22 @@ os_bad="$(outcome_sites_bad "$P/scripts" "${legacy_scripts[*]}" ${os_files[@]+"$
 
 echo "== merge permission is never read as a grant =="
 # Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/lib/merge-grant.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
+GUARD_STATE_BAN='state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings|worktree-fact[.]py|seat-worktree'
+mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py or seat-worktree" || no "hooks/lib/merge-grant.sh names the state file, run-rulings, worktree-fact.py or seat-worktree, or grep could not read it (exit $mg_rc): $mg_hits"
 # TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them.
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/merge-guard.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/merge-guard.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
-mg_hits="$(grep -nE 'state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings' "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR, state.db or run-rulings" || no "hooks/lib/session-scratchpad.sh names the state file or run-rulings, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/merge-guard.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py or seat-worktree" || no "hooks/merge-guard.sh names the state file, run-rulings, worktree-fact.py or seat-worktree, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py or seat-worktree" || no "hooks/lib/session-scratchpad.sh names the state file, run-rulings, worktree-fact.py or seat-worktree, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_sc="$(mktemp -d)"; mkdir "$mg_sc/a" "$mg_sc/b"
+for f in lib/merge-grant.sh merge-guard.sh lib/session-scratchpad.sh; do
+  { cat "$P/hooks/$f"; echo 'python3 -I "$P/scripts/worktree-fact.py" of'; } > "$mg_sc/a/${f##*/}"
+  { cat "$P/hooks/$f"; echo 'kind=seat-worktree'; } > "$mg_sc/b/${f##*/}"
+done
+mg_n="$(grep -lE "$GUARD_STATE_BAN" "$mg_sc"/a/*.sh "$mg_sc"/b/*.sh | wc -l | tr -d ' ')"
+rm -rf "$mg_sc"
+[ "$mg_n" = 6 ] && ok "self-check: the guard state-file ban reports each guard copy that names worktree-fact.py or seat-worktree" || no "self-check: the guard state-file ban reported $mg_n of the 6 guard copies that name worktree-fact.py or seat-worktree"
 # Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind, a worker kind or worker-records.py.
 WORKER_KINDS='worker-entry|lead-succession|message-sent|message-receipt|worker-watch-state|lead-watch-state'
 mg_libs=(); while IFS= read -r l; do mg_libs+=("$P/hooks/$l"); done < <(grep -oE 'lib/[a-z-]+[.]sh' "$P/hooks/merge-guard.sh" | sort -u)
@@ -1334,7 +1397,7 @@ else
   mg_hits="$(grep -nE "merge-permission-recorded|$WORKER_KINDS|worker-records[.]py" "$P/hooks/merge-guard.sh" "${mg_libs[@]}")"; mg_rc=$?
   [ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh and the ${#mg_libs[@]} libs it sources never name merge-permission-recorded, a worker kind or worker-records.py" || no "hooks/merge-guard.sh or a lib it sources names merge-permission-recorded, a worker kind or worker-records.py, or grep could not read them (exit $mg_rc): $mg_hits"
 fi
-# Permanent: only state.py and worker-records.py among the shipped scripts and hooks name a worker kind, so nothing else can read one as a grant.
+# Permanent: only state.py and worker-records.py among the shipped scripts and hooks name a worker kind, so any other script reads one only through worker-records.py, and no guard reads one.
 wk_hits="$(grep -rlE --include='*.sh' --include='*.py' --include='*.js' --exclude-dir=tests --exclude-dir=__pycache__ "$WORKER_KINDS" "$P")"; wk_rc=$?
 wk_hits="$(printf '%s\n' "$wk_hits" | sed "s|^$ROOT/||" | sort | tr '\n' ' ')"
 if [ "$wk_rc" -eq 0 ] && [ "$wk_hits" = "plugins/toolkit/scripts/state.py plugins/toolkit/scripts/worker-records.py " ]; then

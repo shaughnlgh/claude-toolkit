@@ -15,6 +15,12 @@ Status: Accepted
 
 Amended by [0030](0030-one-job-per-worker.md), which replaces the first Decision bullet's types, so `worker-spawn.sh` takes `--merge` for the type ship only, and a build or execute worker never merges.
 
+Amended by [0042](0042-the-lead-reads-back-the-users-typed-words.md), which replaces the consequence that a lead asks again after a compaction, so the lead first reads back the user's own typed words from its own transcript and asks only for what they do not plainly cover.
+
+Amended by [0043](0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md), which takes the ship spawn's folder, and so the merge folder bound, from the lead's worktree fact.
+
+Amended when the spawn's STARTED line gained the worker's full session id after its name, so the grant matches the full id and the first 8 characters serve only as a search prefix.
+
 ## Context
 
 The merge guard took a worker's permission to merge from the text the worker was started with. The start script filled that text from the plan note's `ceiling` key, and a worker can write that note. A worker that follows its prompt and the toolkit's own scripts could therefore raise the ceiling and start a ship worker that the guard lets merge. The user decides how far a run goes, so the grant has to rest on a record that no worker writes.

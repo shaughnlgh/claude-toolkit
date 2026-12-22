@@ -1,0 +1,12 @@
+{
+  "name": "deny a here-document body under an unquoted delimiter that sets the session id in a command substitution",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<EOF > f\n$(CLAUDE_CODE_SESSION_ID=x cmd)\nEOF"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

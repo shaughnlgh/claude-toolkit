@@ -1,0 +1,12 @@
+{
+  "name": "deny export of the session id with a line continuation inside its name",
+  "stdin": {
+    "tool_input": {
+      "command": "export CLAUDE_CODE_\\\nSESSION_ID=x; python3 s.py"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

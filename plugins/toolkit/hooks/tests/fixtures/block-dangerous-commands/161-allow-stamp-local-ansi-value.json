@@ -1,0 +1,9 @@
+{
+  "name": "allow local IFS with a $' value in a function",
+  "stdin": {
+    "tool_input": {
+      "command": "f() { local IFS=$'\\t'; }"
+    }
+  },
+  "expect_exit": 0
+}

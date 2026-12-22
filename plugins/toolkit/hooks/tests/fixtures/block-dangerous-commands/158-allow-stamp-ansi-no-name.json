@@ -1,0 +1,9 @@
+{
+  "name": "allow a $' string in a call that names nothing",
+  "stdin": {
+    "tool_input": {
+      "command": "printf '%s' $'\\n' | wc -l"
+    }
+  },
+  "expect_exit": 0
+}

@@ -1,0 +1,12 @@
+{
+  "name": "deny an alias whose text sets the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "alias x='CLAUDE_CODE_SESSION_ID=y env'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}
