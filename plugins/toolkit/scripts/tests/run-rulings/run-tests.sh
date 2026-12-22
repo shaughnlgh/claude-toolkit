@@ -53,7 +53,7 @@ rule() {
 }
 # read_ <session> [args]: the read as the calling session.
 read_() { local me=$1; shift; writenote; run env CLAUDE_CODE_SESSION_ID="$me" python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1 "$@"; }
-has() { printf '%s\n' "$OUT" | grep -qxF -- "$1"; }
+has() { grep -qxF -- "$1" <<<"$OUT"; }
 line_ok() { if has "$2"; then ok "$1"; else no "$1" "$(printf '%s' "$OUT" | tr '\n' '|')"; fi; }
 code_ok() { if [ "${STATUS%% *}" = "$2" ] && want_code "$2"; then ok "$1"; else no "$1" "$STATUS (exit $CODE)"; fi; }
 S="$(echo "$L" | cut -c1-8)"
@@ -92,7 +92,7 @@ CLAUDE_CODE_SESSION_ID="$L" st withdraw --plan "$P" --kind run-ruling --key run-
 read_ "$W"; line_ok "a withdrawn latest row means no ruling" "OPEN${TAB}$K1${TAB}no-ruling"
 case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine" "" run-2
 read_ "$W"
-{ has "OPEN${TAB}$K1${TAB}no-ruling" && ! printf '%s' "$OUT" | grep -q '^UNUSED'; } && ok "a row for another run id is not read" || no "another run id" "$OUT"
+{ has "OPEN${TAB}$K1${TAB}no-ruling" && ! grep -q '^UNUSED' <<<"$OUT"; } && ok "a row for another run id is not read" || no "another run id" "$OUT"
 case_; CHANGES="$(held "api: $K1")"; wentry "$W" "$L"; rule "$L" "--writer script" "web: $K1" did-not-matter "fine"
 read_ "$W"
 { has "OPEN${TAB}api: $K1${TAB}no-ruling" && has "UNUSED${TAB}web: $K1"; } \
@@ -139,7 +139,7 @@ case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "mo
 read_ "$W"; line_ok "a for-the-pr row prints its direction" "SETTLED${TAB}$K1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}move the check into the guard"
 case_; CHANGES="$CHANGES"$'\n'"- Finding did not matter: $K1"; wentry "$W" "$L"; rule "$L" "--writer script" "$K2" did-not-matter "fine"
 read_ "$W"
-{ ! printf '%s' "$OUT" | grep -q "^[A-Z]*${TAB}$K1${TAB}" && has "RULINGS 1 0"; } && ok "a held finding settled on the note is not offered again" || no "settled held" "$OUT"
+{ ! grep -q "^[A-Z]*${TAB}$K1${TAB}" <<<"$OUT" && has "RULINGS 1 0"; } && ok "a held finding settled on the note is not offered again" || no "settled held" "$OUT"
 case_
 read_ "$W"
 { has "OPEN${TAB}$K1${TAB}no-ruling" && has "OPEN${TAB}$K2${TAB}no-ruling" && has "RULINGS 0 2"; } \
@@ -174,7 +174,7 @@ wentry "$W2" "$L"; rule "$L" "--writer script" "$K1" for-the-pr "real" "move the
 read_ "$W2" --key "$K1"; line_ok "--key from a ship worker whose spawn placeholder entry is unclaimed prints worker-record-missing" "OPEN${TAB}$K1${TAB}worker-record-missing"
 case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$X" --by-user "$K1" for-the-pr "real" "move the check into the guard"
 read_ "$L" --key "$K1"
-{ has "OPEN${TAB}$K1${TAB}other-session" && ! printf '%s' "$OUT" | grep -qF "move the check into the guard"; } \
+{ has "OPEN${TAB}$K1${TAB}other-session" && ! grep -qF "move the check into the guard" <<<"$OUT"; } \
   && ok "--key other-session: a for-the-pr person row from another session in a session that is not a worker prints OPEN with no direction" || no "--key other-session" "$OUT"
 case_; CHANGES="$CHANGES"$'\n'"$FPR"; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; rule "$L" --by-user "$K1" for-the-pr "real" "move the check into the guard"
 read_ "$L" --key "$K1"; line_ok "--key mode: a for-the-pr person row stamped with the calling session in a session that is not a worker prints SETTLED with its direction" \

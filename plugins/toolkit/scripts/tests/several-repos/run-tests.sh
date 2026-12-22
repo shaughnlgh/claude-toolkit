@@ -242,7 +242,7 @@ jq -rn --argjson m '<modules>' --slurpfile r <(git show '<restore point>:<lock>'
 EOF
 missing=""
 for t in "$T_IFETCH" "$T_ISWITCH" "$T_IRESTORE_DET" "$T_IRESTORE_BR" "$T_ANC1" "$T_ANC2" "$T_SYNC" "$T_RESTORE_LINE" "$T_RESTORE_CMD" "$T_LOCKCMP"; do
-  printf '%s\n' "$S11B" | grep -qF -- "$t" || missing="$missing [$t]"
+  grep -qF -- "$t" <<<"$S11B" || missing="$missing [$t]"
 done
 for t in "$T_SEAT_DETACH" "$T_SEAT_SWITCH" "$T_SEAT_RESTORE" "$T_SEAT_WTHEAD" "$T_SEAT_REATTACH"; do  # section 11 text, which section 11b reuses
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
@@ -250,7 +250,7 @@ done
 [ -z "$missing" ] && ok "every section 11b template appears verbatim in execute-flow SKILL.md section 11b" || no "section 11b templates missing:$missing"
 
 for t in 'A value that holds a single quote stops' 'either `ls-files` read prints a path' 'Seat run module restored: <ic sha> (by hand)'; do
-  printf '%s\n' "$S11B" | grep -qF -- "$t" && ok "section 11b names: $t" || no "section 11b lacks: $t"
+  grep -qF -- "$t" <<<"$S11B" && ok "section 11b names: $t" || no "section 11b lacks: $t"
 done
 
 M="$T/mod"; mkdir -p "$M"; MB=plan/pay
@@ -444,7 +444,7 @@ runin "$CS" "$T_REMOVED"
   && ok "the staged-removal read lists a git mv source, a removed then recreated path, a spaced name and a non-ASCII name unquoted" || no "staged-removal read (rc=$RC): $OUT $(cat "$T/err")"
 keep=()
 for p in a.txt b.txt c.txt 'sp ace.txt' 'sp ace2.txt' café.txt; do
-  if printf '%s\n' "$OUT" | grep -qxF -- "$p" && ! (cd "$CS" && test -e "$p") && ! (cd "$CS" && test -L "$p"); then continue; fi
+  if grep -qxF -- "$p" <<<"$OUT" && ! (cd "$CS" && test -e "$p") && ! (cd "$CS" && test -L "$p"); then continue; fi
   keep+=("$p")
 done
 git -C "$CS" add -- "${keep[@]}" 2>"$T/err"; RC=$?

@@ -10,11 +10,16 @@ export CLAUDE_PLUGIN_ROOT="$P"
 # Every nested `bash` resolves to the bash running this script, so a local PATH bash cannot differ from it.
 BASH_SHIM="$(mktemp -d)"
 ln -s "$BASH" "$BASH_SHIM/bash"
-# Every nested `bash` of a both_bash run under /bin/bash resolves to /bin/bash.
+# Every nested `bash` of a both-shells suite's sys pass resolves to /bin/bash.
 BB_SHIM="$(mktemp -d)"
 ln -s /bin/bash "$BB_SHIM/bash"
-trap 'rm -rf "$BASH_SHIM" "$BB_SHIM"' EXIT
+BG="$(mktemp -d)"; : > "$BG/jobs"; : > "$BG/taken"; POOL=""
+trap '[ -z "$POOL" ] || { kill "$POOL"; wait "$POOL"; } 2>/dev/null; rm -rf "$BASH_SHIM" "$BB_SHIM" "$BG"' EXIT
 export PATH="$BASH_SHIM:$PATH"
+unset TOOLKIT_TEST_CLOCK
+case ${VERIFY_JOBS:-0} in *[!0-9]*) echo "error: VERIFY_JOBS must be a whole number" >&2; exit 2 ;; esac
+SUITE_BOUND=${VERIFY_SUITE_BOUND:-600}
+case $SUITE_BOUND in *[!0-9]*|0*) echo "error: VERIFY_SUITE_BOUND must be a whole number above 0" >&2; exit 2 ;; esac
 pass=0; fail=0; skip=0
 ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; pass=$((pass+1)); }
 no() { printf '  \033[31m✗\033[0m %s\n' "$1"; fail=$((fail+1)); }
@@ -35,15 +40,34 @@ suite_pass() {
 }
 # suite_ok: name, RESULT line, min-passed -> report via ok/no.
 suite_ok() { if suite_pass "$2" "$3"; then ok "$1"; else no "$1 (got: ${2:0:60})"; fi; }
-# bash_run: sys|path, then a command. Runs it under /bin/bash with every nested bash resolving to /bin/bash, or under the PATH bash.
-bash_run() { local m=$1; shift; if [ "$m" = sys ]; then PATH="$BB_SHIM:$PATH" /bin/bash "$@"; else bash "$@"; fi; }
-# suite_run: sys|path, name, suite, min-passed -> runs the suite through bash_run and reports via suite_ok.
-suite_run() { suite_ok "$2" "$(bash_run "$1" "$3" 2>/dev/null | tail -1)" "$4"; }
-# both_bash: name, check function, then its args. Calls the function with sys and then with path, and skips the sys call when /bin/bash is not bash 3.
-both_bash() {
-  local name=$1 fn=$2; shift 2
-  if [ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null)" = 3 ]; then "$fn" sys "$name under /bin/bash 3.2" "$@"; else skip "skipped: /bin/bash is not bash 3, so $name runs only under the PATH bash"; fi
-  "$fn" path "$name" "$@"
+# The passes a both-shells suite runs: sys when /bin/bash is bash 3, and path unless the sys pass runs and the running bash is /bin/bash itself.
+BB_MODES=""
+[ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"' 2>/dev/null)" = 3 ] && BB_MODES=sys
+{ [ -n "$BB_MODES" ] && [ "$BASH" -ef /bin/bash ]; } || BB_MODES="$BB_MODES path"
+HAVE_NODE=""; command -v node >/dev/null 2>&1 && HAVE_NODE=1
+# bg_add: key, cwd, then a command. Registers one job for the suite pool.
+bg_add() { local k=$1 d=$2; shift 2; printf '%s\t%s\t%s\n' "$k" "$d" "$(printf '%q ' "$@")" >> "$BG/jobs"; }
+# both_add: key, cwd, suite. Registers the suite once per pass in BB_MODES, the sys pass with every nested bash resolving to /bin/bash.
+both_add() { local m; for m in $BB_MODES; do if [ "$m" = sys ]; then bg_add "$1.sys" "$2" env PATH="$BB_SHIM:$PATH" /bin/bash "$3"; else bg_add "$1.path" "$2" bash "$3"; fi; done; }
+# take: name, key, min-passed. Waits for the pool's result of key and reports it: exit 0 and a passing RESULT line pass, anything else prints the failing case lines.
+take() {
+  local name=$1 k=$2 rc res lines
+  until [ -f "$BG/$k.rc" ]; do kill -0 "$POOL" 2>/dev/null || [ -f "$BG/$k.rc" ] || { no "$name (the suite pool ended with no result)"; return; }; sleep 0.2; done
+  read -r rc < "$BG/$k.rc"; printf '%s\n' "$k" >> "$BG/taken"
+  res="$(grep -E '^RESULT: ' "$BG/$k.out" | tail -1)"
+  if [ "$rc" = 0 ] && suite_pass "$res" "$3"; then ok "$name"; return; fi
+  case $rc in
+    cut) no "$name (cut after $SUITE_BOUND s with no result)" ;;
+    2) lines="$(grep '^FATAL:' "$BG/$k.out" | tail -1)"; no "$name (${lines:-exit 2 with no FATAL line})" ;;
+    *) no "$name (exit $rc, got: ${res:0:60})" ;;
+  esac
+  lines="$(grep -E '^(Failed: |  FAIL  |FAIL:? |ERROR: )' "$BG/$k.out")"
+  printf '%s\n' "${lines:-$(tail -3 "$BG/$k.out")}" | sed 's/^/    /'
+}
+# both_take: name, key, min-passed. Takes each pass in BB_MODES and prints a skip for the pass it does not run.
+both_take() {
+  case " $BB_MODES " in *" sys "*) take "$1 under /bin/bash 3.2" "$2.sys" "$3" ;; *) skip "skipped: /bin/bash is not bash 3, so $1 runs only under the PATH bash" ;; esac
+  case " $BB_MODES " in *" path "*) take "$1" "$2.path" "$3" ;; *) skip "skipped: the PATH bash is /bin/bash, so $1 ran once, under /bin/bash 3.2" ;; esac
 }
 # lead_scoped: text, phrase. Passes only when the phrase occurs and every sentence, line or ', and' clause that holds it also holds a lead marker within 150 characters of each occurrence. Joins YAML frontmatter continuation lines first and skips lines indented four spaces, which are verbatim forms.
 lead_scoped() {
@@ -89,6 +113,33 @@ if [ "$_sc" != "0" ]; then
   exit 2
 fi
 ok "verify helpers fail closed (reject mismatch, empty suite, and failures)"
+# Self-check the suite pool and take on a scratch jobs file: exit codes, a cut, a signal death, the cut job's process group, a helper that ignores SIGTERM and the per-job TMPDIR.
+sc="$(mktemp -d)"
+printf '%s\t%s\t%s\n' ok "$sc" 'printf "%s\n" "$TMPDIR" > tmpdir' bad "$sc" 'exit 1' slow "$sc" 'sleep 30 & echo $! > bgpid; sleep 30' killed "$sc" 'kill -9 $$' left "$sc" 'exec 3>eof || exit 1; mkfifo up; { sleep 30 & echo > up; wait $!; echo natural > natural; } & read -r _ < up' deaf "$sc" 'trap "" TERM; sleep 30 & echo $! > deafpid' > "$sc/jobs"
+# The left job exits only once its background sleep is up, and the reader sees end of file only once that sleep has exited.
+mkfifo "$sc/eof"; cat "$sc/eof" >/dev/null </dev/null & sc_rd=$!
+python3 -I "$ROOT/verify-pool.py" "$sc" 6 1 "$BASH" </dev/null >/dev/null 2>&1
+sc_deaf="$(cat "$sc/deafpid" 2>/dev/null)"
+if [ -n "$sc_deaf" ] && ! kill -0 "$sc_deaf" 2>/dev/null; then ok "the suite pool ends a background process that ignores SIGTERM once its job exits 0"; else no "the suite pool left the background process ${sc_deaf:-(no pid recorded)} that ignores SIGTERM after its job exited 0"; [ -z "$sc_deaf" ] || kill -9 "$sc_deaf" 2>/dev/null; fi
+sc_rc="$(for k in ok bad slow killed; do cat "$sc/$k.rc" 2>/dev/null || echo none; done | tr '\n' ' ')"
+want "the suite pool records exit 0, exit 1, a cut after the bound and a SIGKILL death as 0 1 cut 137" "$sc_rc" "0 1 cut 137 "
+[ "$(cat "$sc/left.rc" 2>/dev/null)" = 0 ] || kill "$sc_rd" 2>/dev/null
+wait "$sc_rd" 2>/dev/null
+if [ "$(cat "$sc/left.rc" 2>/dev/null)" = 0 ] && [ ! -e "$sc/natural" ]; then ok "the suite pool ends the background sleep a job that exits 0 leaves"; else no "the suite pool left the background sleep of a job that exited 0 (rc $(cat "$sc/left.rc" 2>/dev/null))"; fi
+sc_pid="$(cat "$sc/bgpid" 2>/dev/null)"
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "${sc_pid:-0}" 2>/dev/null || break; sleep 0.2; done
+if [ -n "$sc_pid" ] && ! kill -0 "$sc_pid" 2>/dev/null; then ok "the suite pool leaves no process of a cut job"; else no "the suite pool left the cut job's background process ${sc_pid:-(no pid recorded)}"; fi
+case "$(cat "$sc/tmpdir" 2>/dev/null)" in "$sc"/?*) ok "the suite pool gives each job a TMPDIR inside its own folder" ;; *) no "the suite pool job saw TMPDIR $(cat "$sc/tmpdir" 2>/dev/null), not one inside the pool folder" ;; esac
+printf '  FAIL  some case\nRESULT: 3 passed, 1 failed\n' > "$sc/fake.out"; echo 1 > "$sc/fake.rc"
+sc_take="$(BG="$sc"; POOL=""; take "sc-take" fake 1)"
+case "$sc_take" in *"✗"*"some case"*) ok "take reports a failing suite with a ✗ line and its failing case names" ;; *) no "take hid a failing suite or its case names (got: ${sc_take:0:60})" ;; esac
+printf 'FAIL lib case: detail\nok a\nok b\nok c\nRESULT: 3 passed, 1 failed, 0 skipped\n' > "$sc/lib.out"; echo 1 > "$sc/lib.rc"
+sc_take="$(BG="$sc"; POOL=""; take "sc-take" lib 1)"
+case "$sc_take" in *"✗"*"FAIL lib case"*) ok "take prints the failing case names of a suite that uses suite.sh" ;; *) no "take hid the failing case names of a suite that uses suite.sh (got: ${sc_take:0:60})" ;; esac
+printf 'RESULT: 5 passed, 0 failed\n' > "$sc/crash.out"; echo 1 > "$sc/crash.rc"
+sc_take="$(BG="$sc"; POOL=""; take "sc-take" crash 1)"
+case "$sc_take" in *"✗"*) ok "take fails a suite that prints a passing RESULT line and exits 1" ;; *) no "take passed a suite that exited 1 after a passing RESULT line (got: ${sc_take:0:60})" ;; esac
+rm -rf "$sc"
 
 want "a nested bash runs the same bash version as verify.sh" "$(bash -c 'echo "$BASH_VERSION"')" "$BASH_VERSION"
 if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]}" -gt 3 ]; then
@@ -96,6 +147,27 @@ if [ "$(uname -s)" = "Darwin" ] && [ "${BASH_VERSINFO[0]}" -gt 3 ]; then
 else
   ok "verify.sh runs under bash 3.2 on macOS, or on a non-macOS host"
 fi
+
+# Every suite runs in the pool from here, longest first, and each section below takes its result in the usual order.
+both_add hooks "$P/hooks/tests" run-all.sh
+bg_add watch-mr "$ROOT" bash "$P/scripts/tests/watch-mr/run-tests.sh"
+bg_add ship-opening "$ROOT" bash "$P/scripts/tests/ship-opening/run-tests.sh"
+both_add worker-spawn "$ROOT" "$P/scripts/tests/worker-spawn/run-tests.sh"
+both_add worker-records "$ROOT" "$P/scripts/tests/worker-records/run-tests.sh"
+both_add state "$ROOT" "$P/scripts/tests/state/run-tests.sh"
+both_add worker-remove "$ROOT" "$P/scripts/tests/worker-remove/run-tests.sh"
+bg_add seat-queue "$ROOT" bash "$P/scripts/tests/seat-queue/run-tests.sh"
+both_add worker-watch "$ROOT" "$P/scripts/tests/worker-watch/run-tests.sh"
+both_add lead-next "$ROOT" "$P/scripts/tests/lead-next/run-tests.sh"
+both_add brief-items "$ROOT" "$P/scripts/tests/brief-items/run-tests.sh"
+both_add run-rulings "$ROOT" "$P/scripts/tests/run-rulings/run-tests.sh"
+if [ -n "$HAVE_NODE" ]; then
+  for w in plan-builder execute-runner ship-runner review-mr; do bg_add "$w" "$ROOT" bash "$P/workflows/tests/$w/run-tests.sh"; done
+fi
+for s in validate-plan validate-brief topic-recall vault-fs run-checkpoint slice-capture several-repos git-ro seat-check resolve-models post-mr-comments test-clock; do
+  bg_add "$s" "$ROOT" bash "$P/scripts/tests/$s/run-tests.sh"
+done
+python3 -I "$ROOT/verify-pool.py" "$BG" "${VERIFY_JOBS:-0}" "$SUITE_BOUND" "$BASH" </dev/null >"$BG/pool.log" 2>&1 & POOL=$!
 
 echo "== Structure =="
 # VERIFY.md runs this file with /bin/bash, which is bash 3.2 on macOS.
@@ -105,6 +177,7 @@ if [ -x /bin/bash ]; then
            scripts/tests/worker-records/real-use.sh scripts/tests/lib/suite.sh scripts/tests/state/run-tests.sh scripts/tests/worker-records/run-tests.sh \
            scripts/tests/worker-spawn/run-tests.sh scripts/tests/worker-watch/run-tests.sh scripts/tests/worker-remove/run-tests.sh \
            scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
+           scripts/lib/test-clock.sh scripts/watch-mr.sh scripts/seat-queue.sh scripts/tests/test-clock/run-tests.sh scripts/tests/watch-mr/run-tests.sh scripts/tests/seat-queue/run-tests.sh \
            hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh; do
     bp="$(/bin/bash -n "$P/$f" 2>&1)" && ok "/bin/bash parses $f" || no "/bin/bash cannot parse $f: $bp"
   done
@@ -215,7 +288,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
          scripts/ship-opening.py scripts/lib/observe.py \
          scripts/lead-next.py scripts/brief-items.py scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
-         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/worker-records.py scripts/lib/agents-list.sh hooks/worker-spawn-mode.sh hooks/message-sent.sh hooks/lib/merge-grant.sh \
+         scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/worker-records.py scripts/lib/agents-list.sh scripts/lib/test-clock.sh hooks/worker-spawn-mode.sh hooks/message-sent.sh hooks/lib/merge-grant.sh \
          templates/worker-plan.md templates/worker-execute.md templates/worker-ship.md templates/worker-investigate.md templates/worker-build.md; do
   [ -f "$P/$f" ] && ok "present: $f" || no "MISSING: $f"
 done
@@ -375,7 +448,7 @@ sweep_missing=""; for f in workflows/execute-runner.js workflows/ship-runner.js 
 if [ -z "$sweep_missing" ]; then ok "the execute runner, the ship runner, red-team and review-threads carry the class sweep sentence"; else no "the class sweep sentence is missing from$sweep_missing"; fi
 if grep -qF 'a.noCiConfig' "$P/workflows/ship-runner.js" && grep -qF '`noCiConfig`: the section 3' "$P/skills/ship-flow/SKILL.md"; then ok "ship-runner takes and ship-flow passes noCiConfig"; else no "noCiConfig missing from ship-runner.js or the ship-flow args"; fi
 if grep -qF 'toolkit-review-bots.json' "$P/commands/setup.md" && grep -qF 'toolkit-review-bots.json' "$P/skills/ship-flow/SKILL.md"; then ok "setup writes and ship-flow reads the review bot logins file"; else no "review bot logins file missing from setup or ship-flow"; fi
-if grep -qE '^### Ticket$' "$P/skills/plan-guide/SKILL.md" && grep -qF 'On the plan-guide route the set also carries the ticket question' "$P/skills/crawl/SKILL.md" && sed -n '/^## 4\./,/^## Boundary$/p' "$P/skills/crawl/SKILL.md" | grep -qF '`ticket`' && grep -qF 'ticket_work:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'ticket_work:' "$P/skills/testing-gate/SKILL.md" && grep -qF 'ticket_work:' "$P/doctrine/git-safety.md" && grep -qF 'after the type prefix' "$P/skills/plan-flow/SKILL.md" && sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md" | grep -qF 'ask the ticket question in its own AskUserQuestion call' && sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md" | grep -qF 'run the create procedure in that subsection before deriving `planName`'; then ok "plan-guide defines the ticket question and its work-scoped cache lines, crawl asks it and writes it to the scaffold, testing-gate and git-safety honor the cache lines, and plan-flow asks it in section 4 and puts the ticket in the branch"; else no "ticket question, crawl ask or scaffold ticket write, ticket_work line, plan-flow section 4 ask or branch ticket insertion missing"; fi
+if grep -qE '^### Ticket$' "$P/skills/plan-guide/SKILL.md" && grep -qF 'On the plan-guide route the set also carries the ticket question' "$P/skills/crawl/SKILL.md" && grep -qF '`ticket`' <<<"$(sed -n '/^## 4\./,/^## Boundary$/p' "$P/skills/crawl/SKILL.md")" && grep -qF 'ticket_work:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'ticket_work:' "$P/skills/testing-gate/SKILL.md" && grep -qF 'ticket_work:' "$P/doctrine/git-safety.md" && grep -qF 'after the type prefix' "$P/skills/plan-flow/SKILL.md" && grep -qF 'ask the ticket question in its own AskUserQuestion call' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")" && grep -qF 'run the create procedure in that subsection before deriving `planName`' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")"; then ok "plan-guide defines the ticket question and its work-scoped cache lines, crawl asks it and writes it to the scaffold, testing-gate and git-safety honor the cache lines, and plan-flow asks it in section 4 and puts the ticket in the branch"; else no "ticket question, crawl ask or scaffold ticket write, ticket_work line, plan-flow section 4 ask or branch ticket insertion missing"; fi
 if grep -qF 'flows never ask the ticket question' "$P/doctrine/git-safety.md" && grep -qF 'flows never ask the ticket question' "$P/skills/plan-guide/SKILL.md" && grep -qF 'never asks the ticket question' "$P/skills/incident-investigate/SKILL.md" && grep -qF 'When the brief names no ticket, ask the ticket question' "$P/skills/expedition/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/plan-guide/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/crawl/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/wayfinder/SKILL.md"; then ok "the execute and ship flows, incident-investigate and wayfinder parents never ask the ticket question, and expedition asks it at ingestion"; else no "ticket question scope missing from git-safety, plan-guide, crawl, wayfinder, incident-investigate or expedition"; fi
 if grep -qiF 'wherever HEAD is' "$P/doctrine/git-safety.md" && grep -qF 'after the ticket question' "$P/CLAUDE.md"; then ok "git-safety settles the ticket before it creates any branch for work with no recorded ticket, wherever HEAD is, and the doctrine index says so"; else no "ticket rule for every branch creation missing from git-safety.md or the doctrine index"; fi
 if grep -qF 'toolkit-trackers.json' "$P/skills/plan-guide/SKILL.md" && grep -qF 'toolkit-trackers.json' "$ROOT/docs/prerequisites.md" && grep -qF 'JIRA_CONFIG_FILE' "$P/skills/plan-guide/SKILL.md"; then ok "plan-guide reads the tracker override file and the jira-cli config signal, and the prerequisites doc names the override file"; else no "tracker override file or jira-cli config signal missing from plan-guide or docs/prerequisites.md"; fi
@@ -394,13 +467,13 @@ if grep -qF '`cleanup.skipped`, `cleanup.failed` and `cleanup.notRun` are all em
 if grep -qF 'git worktree remove' "$P/doctrine/git-safety.md" && grep -qF 'git worktree remove' "$P/workflows/ship-runner.js"; then ok "git-safety names and ship-runner runs the cleanup's git worktree remove"; else no "git worktree remove missing from git-safety.md or ship-runner.js"; fi
 if (for f in doctrine/git-safety.md workflows/ship-runner.js; do grep -qF 'gh release create' "$P/$f" && grep -qF 'glab release create' "$P/$f" || exit 1; done); then ok "git-safety and ship-runner both name gh release create and glab release create"; else no "gh release create or glab release create missing from git-safety.md or ship-runner.js"; fi
 if grep -qF '### Commit message shape' "$P/doctrine/git-safety.md" && grep -qF 'at most 72 characters' "$P/doctrine/git-safety.md" && (for f in skills/execution-guide/SKILL.md skills/red-team/SKILL.md workflows/ship-runner.js; do grep -qF 'Commit message shape' "$P/$f" || exit 1; done) && [ "$(grep -oF 'Commit message shape' "$P/skills/execute-flow/SKILL.md" | wc -l)" -ge 2 ] && [ "$(grep -oF '${SUBJECT_RULE}' "$P/workflows/ship-runner.js" | wc -l)" -ge 3 ]; then ok "git-safety defines the Commit message shape with the 72-character subject, execute-flow references it twice, execution-guide and red-team once, and ship-runner uses SUBJECT_RULE in its three fix briefs"; else no "Commit message shape missing from git-safety.md, an execute-flow (two), execution-guide or red-team reference missing, or ship-runner uses SUBJECT_RULE fewer than three times"; fi
-if grep -qF 'const COMMAND_FORM_RULE = ' "$P/workflows/execute-runner.js" && grep -F -- '- `knownEvidence` (optional):' "$P/skills/execute-flow/SKILL.md" | grep -qF 'never wrapped in `bash -c`' && grep -qF 'the only `bash -c` an agent brief carries' "$P/doctrine/git-safety.md"; then ok "execute-runner defines COMMAND_FORM_RULE, the execute-flow knownEvidence bullet keeps quoted commands out of bash -c, and git-safety names the background launch as the only bash -c in a brief"; else no "COMMAND_FORM_RULE missing from execute-runner.js, the bash -c rule missing from the execute-flow knownEvidence bullet, or the only-bash -c clause missing from git-safety.md"; fi
+if grep -qF 'const COMMAND_FORM_RULE = ' "$P/workflows/execute-runner.js" && grep -qF 'never wrapped in `bash -c`' <<<"$(grep -F -- '- `knownEvidence` (optional):' "$P/skills/execute-flow/SKILL.md")" && grep -qF 'the only `bash -c` an agent brief carries' "$P/doctrine/git-safety.md"; then ok "execute-runner defines COMMAND_FORM_RULE, the execute-flow knownEvidence bullet keeps quoted commands out of bash -c, and git-safety names the background launch as the only bash -c in a brief"; else no "COMMAND_FORM_RULE missing from execute-runner.js, the bash -c rule missing from the execute-flow knownEvidence bullet, or the only-bash -c clause missing from git-safety.md"; fi
 ps_miss=""; for f in workflows/execute-runner.js agents/implementer.md agents/verifier.md agents/browser-driver.md; do grep -qF 'Never stop a process by pkill, killall, a port or a PID read from ps output' "$P/$f" || ps_miss="$ps_miss $f"; done
 if [ -z "$ps_miss" ]; then ok "execute-runner's command rule and the implementer, verifier and browser-driver agents tell an agent to stop only its own process by its recorded PID"; else no "the process stop sentence is missing from:$ps_miss"; fi
 if grep -qF '(exclude,top)' "$P/scripts/seat-check.sh" && grep -qF '(exclude,top)' "$P/scripts/slice-capture.py" && grep -qF 'scripts/slice-capture.py' "$P/workflows/execute-runner.js" && grep -qF '(exclude,top)' "$P/skills/red-team/SKILL.md" && grep -qF '(exclude,top)' "$P/skills/execute-flow/SKILL.md"; then ok "seat-check, slice-capture, which execute-runner runs, red-team and execute-flow leave Claude Code worktrees out of their path lists"; else no "own-worktree pathspec missing from seat-check.sh, slice-capture.py, red-team or execute-flow, or execute-runner.js no longer runs slice-capture.py"; fi
 grep -qF 'worktree name `<name>` is `<planName>`' "$P/skills/execute-flow/SKILL.md" && ok "execute-flow names the worktree after the plan name" || no "execute-flow no longer names the worktree after the plan name"
 pa_sec="$(sed -n '/^### After approval$/,/^### Record the session on the plan$/p' "$P/skills/plan-guide/SKILL.md")"
-if lead_scoped "$pa_sec" 'run the execute flow here' && [[ "$pa_sec" == *'starts the worker'* ]] && grep '^The question takes one of two forms' "$P/skills/plan-guide/SKILL.md" | grep -qE 'NOBG|not a lead' && grep '^The run-here form is the fallback' "$P/skills/plan-guide/SKILL.md" | grep -qE 'NOBG|not a lead' && [[ "$pa_sec" == *'never asks this question through AskUserQuestion'* ]] && grep -qF '§ After approval' "$P/skills/plan-flow/SKILL.md"; then ok "plan-guide defines the post-approval question in plain text and plan-flow asks it"; else no "post-approval question missing from plan-guide or plan-flow, or asked through AskUserQuestion"; fi
+if lead_scoped "$pa_sec" 'run the execute flow here' && [[ "$pa_sec" == *'starts the worker'* ]] && grep -qE 'NOBG|not a lead' <<<"$(grep '^The question takes one of two forms' "$P/skills/plan-guide/SKILL.md")" && grep -qE 'NOBG|not a lead' <<<"$(grep '^The run-here form is the fallback' "$P/skills/plan-guide/SKILL.md")" && [[ "$pa_sec" == *'never asks this question through AskUserQuestion'* ]] && grep -qF '§ After approval' "$P/skills/plan-flow/SKILL.md"; then ok "plan-guide defines the post-approval question in plain text and plan-flow asks it"; else no "post-approval question missing from plan-guide or plan-flow, or asked through AskUserQuestion"; fi
 if lead_scoped "$(cat "$P/skills/execute-flow/SKILL.md")" 'run the execute flow here' && grep -qF 'Type `run the execute flow here` to ask again' "$P/skills/execute-flow/SKILL.md" && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the execute flow here'; then ok "execute-flow and workflow-routing take the typed post-approval reply as the ask by name, and a denial report quotes the retype"; else no "post-approval reply or its retype line missing from execute-flow or workflow-routing"; fi
 if grep -qF 'worker-execute-<key>' "$P/skills/plan-guide/SKILL.md" && grep -qF 'worker-<type>-<key>' "$P/doctrine/orchestration.md" && [[ "$pa_sec" == *'cannot read its own name'* ]] && [[ "$pa_sec" == *'without the bracketed short id'* ]] && ! grep -qF "claude -n 'child-" "$P/skills/plan-guide/SKILL.md" && ! grep -qF "claude -n 'child-" "$P/doctrine/orchestration.md"; then ok "plan-guide names the worker-execute-<key> worker session, orchestration defines worker-<type>-<key>, and neither hands a child launch command"; else no "worker session name missing from plan-guide or orchestration, or a child launch command remains"; fi
 rs_sec="$(sed -n '/^### Record the session on the plan$/,/^## Session Closure$/p' "$P/skills/plan-guide/SKILL.md")"
@@ -409,7 +482,7 @@ c4="$(sed -n '/^## 4\. Hand off with the evidence$/,/^## Boundary$/p' "$P/skills
 pf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/plan-flow/SKILL.md")"
 pf3a="$(sed -n '/^## 3a\. Route$/,/^## 4\. Launch$/p' "$P/skills/plan-flow/SKILL.md")"
 pf4="$(sed -n '/^## 4\. Launch$/,/^## 5\. Write the plan note$/p' "$P/skills/plan-flow/SKILL.md")"
-if lead_scoped "$c4" 'run the plan flow here' && grep -F 'offer takes the two-option form' "$P/skills/crawl/SKILL.md" | grep -qE 'NOBG|not a lead' && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the plan flow'; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
+if lead_scoped "$c4" 'run the plan flow here' && grep -qE 'NOBG|not a lead' <<<"$(grep -F 'offer takes the two-option form' "$P/skills/crawl/SKILL.md")" && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the plan flow'; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
 if grep -qF 'does not name the execute flow on this plan note never fires this skill' "$P/skills/execute-flow/SKILL.md" && grep -qF 'does not name the ship flow on this plan note never fires this skill' "$P/skills/ship-flow/SKILL.md" && grep -qF 'It starts nothing and changes nothing, tells its user and that lead what arrived' "$P/skills/execute-flow/SKILL.md" && grep -qF 'It starts nothing and changes nothing, tells its user and the lead its first prompt names what arrived' "$P/skills/ship-flow/SKILL.md" && [ "$(grep -lF 'and goes on with its own job. The lead decides the next phase from the worker' "$P/skills/execute-flow/SKILL.md" "$P/skills/ship-flow/SKILL.md" | grep -c .)" -eq 2 ]; then ok "execute-flow and ship-flow each refuse to fire in a worker session whose first prompt does not name that flow, start nothing, tell what arrived and go on with the worker's own job"; else no "execute-flow or ship-flow lost the refusal for a worker session whose first prompt does not name that flow, or its start-nothing, tell-what-arrived and go-on wording"; fi
 if grep -qF "then start a ship worker in the plan's worktree for the ship flow" "$P/skills/execute-flow/SKILL.md"; then ok "execute-flow section 10's next step after an unblocked run starts a ship worker in the plan's worktree"; else no "execute-flow section 10 lost the next step that starts a ship worker in the plan's worktree"; fi
 if grep -qF 'the lead removes the execute worker as orchestration Stop and removal defines and starts the ship worker that line names' "$P/skills/plan-guide/SKILL.md" && grep -qF 'with `worker-spawn.sh --type ship --cwd' "$P/skills/plan-guide/SKILL.md"; then ok "plan-guide Reports removes the execute worker and starts worker-ship"; else no "plan-guide Reports lost the rule that removes the execute worker and starts worker-ship"; fi
@@ -438,7 +511,7 @@ for t in 'worker-remove.sh' 'claude stop' 'claude rm' 'worker-records.py status'
 for t in 'MAX_WORKING' 'Stop <name> now?'; do grep -qF -- "$t" "$P/doctrine/orchestration.md" && or_miss="${or_miss} still holds '${t}'"; done
 [ -z "$or_miss" ] && ok "orchestration removes accepted worker sessions through worker-remove.sh, which runs claude stop and claude rm, names the worker-records.py status call, holds the watch, NOSTART and second exit 3 rules, states the ceiling as the user's permission, points at the templates, and sets no worker cap or stop question" || no "orchestration lead and worker rules:${or_miss}"
 ln_miss=""
-for b in 'Spawn' 'Ownership and watch' 'Wake rule' 'Worker status' 'Stop and removal'; do grep -E "^- ${b}\." "$P/doctrine/orchestration.md" | grep -qF 'lead-next.py advise' || ln_miss="${ln_miss} ${b}:'lead-next.py advise'"; done
+for b in 'Spawn' 'Ownership and watch' 'Wake rule' 'Worker status' 'Stop and removal'; do grep -qF 'lead-next.py advise' <<<"$(grep -E "^- ${b}\." "$P/doctrine/orchestration.md")" || ln_miss="${ln_miss} ${b}:'lead-next.py advise'"; done
 ln_sp="$(grep -E '^- Spawn\.' "$P/doctrine/orchestration.md")"
 for t in 'lead-next.in' 'lines <n> blocks <n>' 'Seat bullet'; do [[ "$ln_sp" == *"$t"* ]] || ln_miss="${ln_miss} Spawn:'${t}'"; done
 ln_ow="$(grep -E '^- Ownership and watch\.' "$P/doctrine/orchestration.md")"
@@ -479,7 +552,7 @@ if [[ "$sf1" == *'<planName>: run the closing cleanup'* ]] && [[ "$sf1" == *'or 
 if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKILL.md" && grep -qF 'Closing step owed:' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow and plan-guide carry the same Closing step owed: literal"; else no "Closing step owed: literal missing from ship-flow or plan-guide"; fi
 ph_ef="$(grep -F 'That entry skips every spawn placeholder entry' "$P/skills/execute-flow/SKILL.md" | head -1)"
 ph_so="$P/scripts/ship-opening.py"
-if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh" | grep -qF ': in progress\"'; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
+if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -qF ': in progress\"' <<<"$(grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh")"; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
 if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py and brief-items.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py or brief-items.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
@@ -506,7 +579,7 @@ for t in 'Grill check' 'skills/grill/SKILL.md' 'nothing in the evidence needs yo
 [ -z "$cg_miss" ] && ok "crawl section 3 runs the grill check, loads the grill skill, and states the one line for nothing found" || no "crawl section 3 grill check missing:${cg_miss}"
 cg_bnd=""
 grep -qF 'recommend a grill and stop' "$P/skills/crawl/SKILL.md" && cg_bnd="${cg_bnd} still holds 'recommend a grill and stop'"
-sed -n '/^## Boundary/,$p' "$P/skills/crawl/SKILL.md" | grep -qF 'grill check' || cg_bnd="${cg_bnd} Boundary lacks 'grill check'"
+grep -qF 'grill check' <<<"$(sed -n '/^## Boundary/,$p' "$P/skills/crawl/SKILL.md")" || cg_bnd="${cg_bnd} Boundary lacks 'grill check'"
 [ -z "$cg_bnd" ] && ok "crawl's Boundary names the grill check and no longer recommends a grill and stops" || no "crawl Boundary:${cg_bnd}"
 gr_miss=""
 [[ "$gr_fm" == *'grill check'* ]] || gr_miss="${gr_miss} frontmatter:'grill check'"
@@ -705,28 +778,7 @@ if [ -n "$mv_keys" ] && [[ " $mv_keys " != *" version "* ]]; then ok "marketplac
 if [ -n "$pv" ] && grep -qF "id=\"v$pv\"" "$ROOT/site/release-notes.html"; then ok "site/release-notes.html holds an entry for plugin.json version $pv"; else no "site/release-notes.html holds no entry with id=\"v$pv\" for the plugin.json version"; fi
 
 echo "== Hook behavior (fixture suite is authoritative) =="
-# hook_run: sys|path, name -> runs the hook fixture suite through bash_run and reports it.
-hook_run() {
-  local hout hrc fmsg out
-  hout="$(cd "$P/hooks/tests" && bash_run "$1" run-all.sh 2>&1)"; hrc=$?
-  if [ "$hrc" -eq 2 ]; then
-    fmsg="$(printf '%s' "$hout" | grep '^FATAL:' | tail -1)"
-    no "$2 (${fmsg:-suite exited 2 with no FATAL message})"
-  else
-    # exit code is part of the pass condition and the RESULT line is picked by prefix,
-    # not by trailing position: a merged stderr line must not masquerade as the verdict.
-    out="$(printf '%s' "$hout" | grep -E '^RESULT: ' | tail -1)"
-    if [ "$hrc" -eq 0 ] && suite_pass "$out" 591; then
-      ok "$2"
-    else
-      no "$2 (exit $hrc, got: ${out:0:60})"
-      # The runner names each failed case on a Failed: line. Print them, because a CI log that
-      # shows only the totals cannot say which case failed.
-      printf '%s\n' "$hout" | grep -E '^(Failed: |  FAIL  )' | sed 's/^/    /'
-    fi
-  fi
-}
-both_bash "hook fixture suite" hook_run
+both_take "hook fixture suite" hooks 592
 # spot-confirm session-start's two injections directly (no fixture asserts the pair)
 ss="$(echo '{}' | bash "$P/hooks/session-start.sh" 2>/dev/null)"
 want "session-start injects a write-time rule" "$ss" "Verify behavior, not implementation"
@@ -810,47 +862,37 @@ want "override refuses an agent override when hooks/lib/component-names.sh is mi
 rm -rf "$onh"
 
 echo "== Plan validator =="
-out="$(bash "$P/scripts/tests/validate-plan/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "plan-validator fixture suite" "$out" 91
-out="$(bash "$P/scripts/tests/validate-brief/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "brief-validator fixture suite" "$out" 21
+take "plan-validator fixture suite" validate-plan 91
+take "brief-validator fixture suite" validate-brief 21
 
 echo "== Topic recall =="
-out="$(bash "$P/scripts/tests/topic-recall/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "topic-recall behavior suite" "$out" 64
+take "topic-recall behavior suite" topic-recall 64
 
 echo "== vault-fs containment =="
-out="$(bash "$P/scripts/tests/vault-fs/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "vault-fs behavior suite" "$out" 70
+take "vault-fs behavior suite" vault-fs 70
 
 echo "== run-checkpoint journal read =="
-out="$(bash "$P/scripts/tests/run-checkpoint/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "run-checkpoint behavior suite" "$out" 74
+take "run-checkpoint behavior suite" run-checkpoint 74
 
 echo "== slice-capture =="
-out="$(bash "$P/scripts/tests/slice-capture/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "slice-capture behavior suite" "$out" 30
+take "slice-capture behavior suite" slice-capture 30
 
 echo "== several-repos commands =="
-out="$(bash "$P/scripts/tests/several-repos/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "several-repos commands suite" "$out" 64
+take "several-repos commands suite" several-repos 64
 
 echo "== git-ro execution boundary =="
-out="$(bash "$P/scripts/tests/git-ro/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "git-ro behavior suite" "$out" 12
+take "git-ro behavior suite" git-ro 12
 python3 "$P/scripts/validate-plan.py" "$P/scripts/tests/validate-plan/fixtures/2026-01-01-example-feature/plan - example-feature.md" >/dev/null 2>&1
 code "validate-plan accepts a canonical plan" "$?" 0
 
 echo "== seat-check holder rule =="
-out="$(bash "$P/scripts/tests/seat-check/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "seat-check behavior suite" "$out" 21
+take "seat-check behavior suite" seat-check 21
 
 echo "== seat-queue order and watcher =="
-out="$(bash "$P/scripts/tests/seat-queue/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "seat-queue behavior suite" "$out" 58
+take "seat-queue behavior suite" seat-queue 65
 
 echo "== worker sessions =="
-both_bash "worker-spawn behavior suite" suite_run "$P/scripts/tests/worker-spawn/run-tests.sh" 227
+both_take "worker-spawn behavior suite" worker-spawn 227
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -924,60 +966,56 @@ if ! lead_scoped $'Reply `run it here` to build it.\nA session that is not a lea
 if ! lead_scoped "The session may run it here $(printf 'then more words %.0s' {1..20}) while a session that is not a lead stays put." 'run it here'; then ok "lead_scoped fails a long sentence whose marker sits far from the phrase"; else no "lead_scoped passes a long sentence whose marker sits far from the phrase"; fi
 if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run it here'; then ok "lead_scoped passes a text whose only bare use sits on a line indented four spaces"; else no "lead_scoped fails a text whose only bare use sits on a line indented four spaces"; fi
 if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
-both_bash "worker-watch behavior suite" suite_run "$P/scripts/tests/worker-watch/run-tests.sh" 118
-both_bash "worker-remove behavior suite" suite_run "$P/scripts/tests/worker-remove/run-tests.sh" 53
-both_bash "worker-records behavior suite" suite_run "$P/scripts/tests/worker-records/run-tests.sh" 380
-both_bash "run-rulings behavior suite" suite_run "$P/scripts/tests/run-rulings/run-tests.sh" 56
-both_bash "lead-next behavior suite" suite_run "$P/scripts/tests/lead-next/run-tests.sh" 267
-both_bash "brief-items behavior suite" suite_run "$P/scripts/tests/brief-items/run-tests.sh" 63
+both_take "worker-watch behavior suite" worker-watch 121
+both_take "worker-remove behavior suite" worker-remove 53
+both_take "worker-records behavior suite" worker-records 380
+both_take "run-rulings behavior suite" run-rulings 56
+both_take "lead-next behavior suite" lead-next 271
+both_take "brief-items behavior suite" brief-items 63
 
 echo "== resolve-models layering =="
-out="$(bash "$P/scripts/tests/resolve-models/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "resolve-models behavior suite" "$out" 37
+take "resolve-models behavior suite" resolve-models 37
 
 echo "== watch-mr watcher =="
-out="$(bash "$P/scripts/tests/watch-mr/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "watch-mr behavior suite" "$out" 182
+take "watch-mr behavior suite" watch-mr 184
+
+echo "== test clock =="
+take "test-clock behavior suite" test-clock 26
 
 echo "== plan-builder control flow =="
-if command -v node >/dev/null 2>&1; then
-  out="$(bash "$P/workflows/tests/plan-builder/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "plan-builder control-flow suite" "$out" 53
+if [ -n "$HAVE_NODE" ]; then
+  take "plan-builder control-flow suite" plan-builder 53
 else
   skip "skipped: node not found; plan-builder control-flow suite"
 fi
 
 echo "== execute-runner control flow =="
-if command -v node >/dev/null 2>&1; then
-  out="$(bash "$P/workflows/tests/execute-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "execute-runner control-flow suite" "$out" 492
+if [ -n "$HAVE_NODE" ]; then
+  take "execute-runner control-flow suite" execute-runner 492
 else
   skip "skipped: node not found; execute-runner control-flow suite"
 fi
 
 echo "== ship-runner control flow =="
-if command -v node >/dev/null 2>&1; then
-  out="$(bash "$P/workflows/tests/ship-runner/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "ship-runner control-flow suite" "$out" 734
+if [ -n "$HAVE_NODE" ]; then
+  take "ship-runner control-flow suite" ship-runner 734
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
 
 echo "== review-mr control flow =="
-if command -v node >/dev/null 2>&1; then
-  out="$(bash "$P/workflows/tests/review-mr/run-tests.sh" 2>/dev/null | tail -1)"
-  suite_ok "review-mr control-flow suite" "$out" 107
+if [ -n "$HAVE_NODE" ]; then
+  take "review-mr control-flow suite" review-mr 107
 else
   skip "skipped: node not found; review-mr control-flow suite"
 fi
 
 echo "== post_mr_comments GITLAB_TOKEN guard =="
-out="$(bash "$P/scripts/tests/post-mr-comments/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "post-mr-comments token-guard suite" "$out" 5
+take "post-mr-comments token-guard suite" post-mr-comments 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_bash "state behavior suite" suite_run "$P/scripts/tests/state/run-tests.sh" 310
+both_take "state behavior suite" state 310
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
 ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
@@ -986,8 +1024,7 @@ et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\}
 
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
-out="$(bash "$P/scripts/tests/ship-opening/run-tests.sh" 2>/dev/null | tail -1)"
-suite_ok "ship-opening behavior suite" "$out" 329
+take "ship-opening behavior suite" ship-opening 329
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1321,6 +1358,15 @@ seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_OPENING_TEST_CALL' "$P")"; 
 seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(ship-opening[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
 seam="${seam# }$(grep -nF 'TOOLKIT_OPENING_TEST_CALL' "$P/scripts/ship-opening.py" | grep -vF 'ST.test_seams_on()' | sed 's/^/ungated ship-opening.py:/' | tr '\n' ' ')"
 [ -z "$seam" ] && ok "only ship-opening.py and the tests name TOOLKIT_OPENING_TEST_CALL, gated on test_seams_on()" || no "the opening test call seam is shipped elsewhere or ungated: $seam"
+# Permanent: the watcher test clock variable stays in the test clock lib and the tests.
+seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_TEST_CLOCK' "$P")"; seam_rc=$?
+seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(lib/test-clock[.]sh|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
+seam="${seam# }"; [ -z "$seam" ] && ok "only scripts/lib/test-clock.sh and the tests name TOOLKIT_TEST_CLOCK" || no "a shipped file names the test clock variable: $seam"
+# Permanent: grep -q exits at its first match, so under pipefail a writer piped into it can die of SIGPIPE and fail a green case.
+gq_cmd='((command|env|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]|;&()]*/)?[ef]?grep([[:space:]]+-[-A-Za-z0-9]+)*[[:space:]]+(-[A-Za-z0-9]*q[A-Za-z0-9]*|--quiet|--silent)([[:space:]]|$)'
+gq_files=("$ROOT/verify.sh"); while IFS= read -r f; do gq_files+=("$f"); done < <(find "$P/hooks/tests" "$P/scripts/tests" "$P/workflows/tests" -name fixtures -prune -o -type f \( -name '*.sh' -o -path '*/stubs/*' \) -print | sort)
+gq_hits="$(awk -v cmd="$gq_cmd" 'FNR == 1 { prev = "" } $0 ~ ("(^|[^|])[|]&?[[:space:]]*" cmd) || (prev ~ /(^|[^|])[|]&?[[:space:]]*\\?[[:space:]]*$/ && $0 ~ ("^[[:space:]]*" cmd)) { print FILENAME ":" FNR } { prev = $0 }' "${gq_files[@]}")"; gq_rc=$?
+gq_hits="${gq_hits//$ROOT\//}"; [ "$gq_rc" -eq 0 ] && [ -z "$gq_hits" ] && ok "no test or check script that verify.sh runs pipes into grep -q" || no "a test or check script pipes into grep -q, or awk could not read them (exit $gq_rc): ${gq_hits//$'\n'/ }"
 
 echo "== Design detector (vendored, Apache-2.0) =="
 DD="$P/scripts/design-detector"
@@ -1673,6 +1719,13 @@ for f in "$OR" "$P/skills/ship-flow/SKILL.md"; do
   lm_ns="${lm_ns}$(grep -F 'no `Seat: worktree`' "$f" | grep -vF 'section 2a' | cut -c1-40 | sed "s#^#${f##*/}:#")"
 done
 if [ -z "$lm_ns" ]; then ok "every orchestration and ship-flow line that names a note with no Seat: worktree path also names section 2a"; else no "a line that names a note with no Seat: worktree path lacks section 2a:${lm_ns}"; fi
+
+wait "$POOL"; pool_rc=$?; POOL=""
+[ "$pool_rc" = 0 ] || { no "the suite pool exited $pool_rc, its last log lines:"; tail -5 "$BG/pool.log" | sed 's/^/    /'; }
+pool_miss="$(cut -f1 "$BG/jobs" | sort | comm -23 - <(sort -u "$BG/taken") | tr '\n' ' ')"
+[ -z "$pool_miss" ] && ok "every suite the pool ran was reported" || no "the pool ran suites no section reported: $pool_miss"
+pool_slow="$(for f in "$BG"/*.secs; do [ -f "$f" ] && k="${f##*/}" && printf '%s %s\n' "$(cat "$f")" "${k%.secs}"; done | sort -rn | head -6 | awk '{ printf "%s%s %ss", (NR > 1 ? ", " : ""), $2, $1 }')"
+echo "  suite times ($(cat "$BG/jobs-used" 2>/dev/null || echo '?') at once): $pool_slow"
 
 echo
 echo "RESULT: $pass passed, $skip skipped, $fail failed"

@@ -22,6 +22,8 @@ age() {  # seconds since the mtime of $1, GNU stat first and BSD stat second
   local m; m=$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null) || return 1
   echo $(($(date +%s) - m))
 }
+. "$HERE/lib/test-clock.sh" 2>/dev/null || die "scripts/lib/test-clock.sh not found"
+clock_init seat-queue
 
 sub=${1:-}; [ $# -gt 0 ] && shift
 repo="" self="" lead="" bound=180 interval=30
@@ -50,7 +52,7 @@ drop_mine() { local f; for f in $(mine); do rm -f "$Q/$f"; done; rm -f "$Q/.miss
 # No --self: the session's own holder line tells it that it sits in the main checkout.
 seat() { SEAT_OUT=$(bash "$SEAT" "$repo" --live); case $? in 0 | 10) ;; *) return 1 ;; esac; }  # a killed or missing seat check prints no rows, which would read as every session gone
 sids() { printf '%s\n' "$SEAT_OUT" | sed -n "s/^$1: //p" | awk -F'\t' '{ print $4 }'; }
-has() { printf '%s\n' "$1" | grep -qxF -- "$2"; }
+has() { grep -qxF -- "$2" <<<"$1"; }
 lock() {  # mkdir is atomic, so one verdict at a time reads the entry states and writes a mark
   local tries=0 a
   until mkdir "$LOCK" 2>/dev/null; do
@@ -71,9 +73,9 @@ sweep() {  # $1 the listing taken before the seat read, $2 the live session ids
   for f in $1; do
     s=${f#*-}
     if has "$2" "$s"; then rm -f "$Q/.miss-$s"; continue; fi
-    a=$(age "$Q/.miss-$s") || a=""
+    a=$(clock_age "$Q/.miss-$s") || a=""
     if [ -n "$a" ] && [ "$a" -ge "$SETTLE" ] && [ "$a" -lt "$MISS_MAX" ]; then rm -f "$Q/$f" "$Q/.miss-$s"
-    elif [ -z "$a" ] || [ "$a" -ge "$MISS_MAX" ]; then touch "$Q/.miss-$s"
+    elif [ -z "$a" ] || [ "$a" -lt 0 ] || [ "$a" -ge "$MISS_MAX" ]; then clock_touch "$Q/.miss-$s"  # a mark stamped ahead of this clock restarts the count
     fi
   done
 }
@@ -124,7 +126,7 @@ case $sub in
   list)
     seat || die "the seat check could not run"
     for f in $(entries); do  # one read can miss a seated entry's live row, so a missing row is read again after the settle delay
-      [ -s "$Q/$f" ] && ! has "$(sids live)" "${f#*-}" && { sleep "$SETTLE"; seat || die "the seat check could not run"; break; }
+      [ -s "$Q/$f" ] && ! has "$(sids live)" "${f#*-}" && { nap "$SETTLE"; seat || die "the seat check could not run"; break; }
     done
     queued="$lead"$'\n'  # the own lead holds no seat, as in the verdict
     for f in $(entries); do
@@ -138,10 +140,10 @@ case $sub in
   join)
     mkdir -p "$Q" || die "cannot create $Q"
     new=""
-    if [ -z "$(mine)" ]; then ent="$(date +%s)-$self"; : > "$Q/$ent" || die "cannot write to $Q"; new=1; fi
+    if [ -z "$(mine)" ]; then ent="$(now)-$self"; : > "$Q/$ent" || die "cannot write to $Q"; new=1; fi
     line=$(verdict); rc=$?
     if [ "$rc" = 13 ] && [ -n "$new" ]; then  # one read can miss a live row, so a first join reads twice before it gives up
-      sleep "$SETTLE"; : > "$Q/$ent" || die "cannot write to $Q"
+      nap "$SETTLE"; : > "$Q/$ent" || die "cannot write to $Q"
       line=$(verdict); rc=$?
     fi
     case $rc in
@@ -168,6 +170,6 @@ case $sub in
         *) fails=0; last=${line#WAIT } ;;
       esac
       [ "$SECONDS" -lt "$bound_s" ] || finish 12 "BOUND $((SECONDS / 60)) $last"
-      sleep "$interval"
+      nap "$interval"
     done ;;
 esac

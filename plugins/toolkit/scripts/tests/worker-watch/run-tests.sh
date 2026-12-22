@@ -15,8 +15,8 @@ PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 
-T="$(cd "$(mktemp -d -t wwatch.XXXXXX)" && pwd -P)"
-unset CLAUDE_CONFIG_DIR
+T="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/wwatch.XXXXXX")" && pwd -P)"
+unset CLAUDE_CONFIG_DIR TOOLKIT_TEST_CLOCK
 export TOOLKIT_STATE_DIR="$T/state"
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
@@ -48,28 +48,30 @@ M1=e1e1e1e1-0000-4000-8000-000000000001 M2=e1e1e1e1-0000-4000-8000-000000000002 
 N=0
 # Starts a case: its own state folder, no projects folder, an empty agents list, and the scratchpad's lead as the lead of every seed.
 case_() {
-  N=$((N + 1)); export CASE="$T/case.$N"; mkdir -p "$CASE"
+  N=$((N + 1)); export CASE="$T/case.$N"; mkdir -p "$CASE"; echo 0 > "$CASE/test-clock"
   TOOLKIT_STATE_DIR="$T/state.$N"
   rm -f "$SP/worker-watch.cursor" "$SP/worker-watch.lock/pid"; rmdir "$SP/worker-watch.lock" 2>/dev/null
   rm -rf "$T/projects"
   export TOOLKIT_AGENTS_FILE="$CASE/agents"; echo '[]' > "$CASE/agents"
   LD=$SELF
 }
+# The case's test clock: the wall clock plus the skew the watch's skipped waits wrote.
+tnow() { local s=0; read -r s 2>/dev/null < "$CASE/test-clock"; echo $(( $(date +%s) + ${s:-0} )); }
 iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 put_fact() { python3 -I "$STATE" put --plan - --kind "$1" --value "$2" --writer script --session "${3:-$LD}" >/dev/null || no "seed $1: state.py put failed"; }
-# $1 worker, $2 event, $3 lead, $4 name
+# $1 worker, $2 event, $3 lead, $4 name, $5 cwd
 worker() {
-  put_fact worker-entry "$(jq -cn --arg w "$1" --arg e "${2:-spawned}" --arg l "${3:-$LD}" --arg n "${4:-worker-execute-${1:0:8}}" --arg c "$T/repo" \
+  put_fact worker-entry "$(jq -cn --arg w "$1" --arg e "${2:-spawned}" --arg l "${3:-$LD}" --arg n "${4:-worker-execute-${1:0:8}}" --arg c "${5:-$T/repo}" \
     '{worker_session: $w, name: $n, type: ($n | capture("^worker-(?<t>[a-z]+)-").t), plan: "-", lead_session: $l, spawned_by: $l, event: $e, cwd: $c}')" "${3:-$LD}"
 }
 # $1 worker, $2 sig, $3 since epoch, $4 pushed epoch or 0, $5 lead
 stored() {
-  put_fact worker-watch-state "$(jq -cn --arg l "${5:-$LD}" --arg w "$1" --arg s "$2" --arg t "$(iso "${3:-$(date +%s)}")" --arg p "${4:-0}" \
+  put_fact worker-watch-state "$(jq -cn --arg l "${5:-$LD}" --arg w "$1" --arg s "$2" --arg t "$(iso "${3:-$(tnow)}")" --arg p "${4:-0}" \
     --arg pt "$(iso "${4:-0}")" '{lead_session: $l, worker_session: $w, sig: $s, since: $t} + (if $p == "0" then {} else {pushed_at: $pt} end)')" "${5:-$LD}"
 }
 # $1 worker, $2 message id, $3 seconds since it was sent
 sent() {
-  put_fact message-sent "$(jq -cn --arg w "$1" --arg m "$2" --arg l "$LD" --arg t "$(iso $(( $(date +%s) - ${3:-0} )))" \
+  put_fact message-sent "$(jq -cn --arg w "$1" --arg m "$2" --arg l "$LD" --arg t "$(iso $(( $(tnow) - ${3:-0} )))" \
     '{worker_session: $w, message_id: $m, lead_session: $l, sent_at: $t, result: "sent", via: "send"}')"
 }
 succ() { put_fact lead-succession "{\"session\":\"$1\",\"previous\":\"$2\"}" "$1"; }
@@ -82,9 +84,21 @@ row() {
       status: $st, state: $s, waitingFor: (if $w == "" then null else $w end)} + (if $cwd == "" then {} else {cwd: $cwd} end)'
 }
 agents() { local IFS=,; printf '[%s]\n' "$*" > "${AGF:-$CASE/agents}"; }
-run() { OUT="$(bash "$WATCH" "$@" 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"; }
+# Checks that the first stderr line of a test-clock call is the announce line, then drops it.
+announced() {
+  local first=""; IFS= read -r first < "$1"
+  case $first in "worker-watch: on the test clock "*) tail -n +2 "$1" > "$1.t" && mv "$1.t" "$1" ;; *) no "a test-clock call printed no announce line first: $first" ;; esac
+}
+# Runs the watch on the case's test clock, or with REAL=1 on the real clock through a clock path that does not exist.
+run() {
+  local clk=$CASE/test-clock; [ -z "${REAL:-}" ] || clk=$CASE/no-clock/test-clock
+  OUT="$(TOOLKIT_TEST_CLOCK="$clk" bash "$WATCH" "$@" 2>"$CASE/err")"; RC=$?
+  [ -n "${REAL:-}" ] || announced "$CASE/err"
+  ERR="$(cat "$CASE/err")"
+}
 watch() { run wait --scratchpad "$SP" --interval 1 --bound "${BOUND:-3s}" "$@"; }
-ago() { local e=$(( $(date +%s) - $1 )); date -r "$e" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$e" +%Y%m%d%H%M.%S; }
+ago() { local e=$(( $(tnow) - $1 )); date -r "$e" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$e" +%Y%m%d%H%M.%S; }
+ago_real() { local e=$(( $(date +%s) - $1 )); date -r "$e" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$e" +%Y%m%d%H%M.%S; }
 # Prints field $2 (sig by default) of the latest worker-watch-state fact of worker $1, or nothing.
 wst() {
   [ -f "$TOOLKIT_STATE_DIR/state.db" ] || return 0
@@ -112,7 +126,7 @@ print(",".join(json.loads(r[0]).get("unowned", [])) if r else "")' "$TOOLKIT_STA
 }
 # $1 sessionId, $2 seconds since the reset (negative for a future reset), $3 line uuid, $4 project folder, $5 rateLimitType. Sets LAT to the reset.
 limit() {
-  LAT=$(( $(date +%s) - $2 )); mkdir -p "$T/projects/${4:--repo-a}"
+  LAT=$(( $(tnow) - $2 )); mkdir -p "$T/projects/${4:--repo-a}"
   jq -c --argjson at "$LAT" --arg u "${3:-u-1}" --arg s "$1" --arg ty "${5:-five_hour}" \
     '.quotaLimits.resetsAt = $at | .apiErrorParams.rate_limit_info.resetsAt = $at | .uuid = $u | .sessionId = $s
      | .quotaLimits.rateLimitType = $ty | .apiErrorParams.rate_limit_info.rateLimitType = $ty' "$FIX" >> "$T/projects/${4:--repo-a}/$1.jsonl"
@@ -253,10 +267,12 @@ case_; worker "$A"; stored "$A" busy; agents "$(BUSY "$A")" "$(row not-a-session
 
 case_; mkdir "$SP/worker-watch.lock"; echo 1 > "$SP/worker-watch.lock/pid"; watch
 { [ "$RC" -eq 12 ] && [ "$OUT" = RUNNING ] && [ -e "$SP/worker-watch.lock/pid" ]; } && ok "a live lock gives RUNNING exit 12 and stays" || no "live lock (rc=$RC): $OUT"
-touch -t "$(ago 60)" "$SP/worker-watch.lock/pid"; watch
+touch -t "$(ago_real 60)" "$SP/worker-watch.lock/pid"; watch
 { [ "$RC" -eq 11 ] && [ ! -e "$SP/worker-watch.lock" ]; } && ok "a stale lock is taken over" || no "stale lock (rc=$RC): $OUT $ERR"
+case_; echo 100 > "$CASE/test-clock"; mkdir "$SP/worker-watch.lock"; echo $$ > "$SP/worker-watch.lock/pid"; watch
+{ [ "$RC" -eq 12 ] && [ "$OUT" = RUNNING ]; } && ok "a live lock with the test clock 100 s ahead still gives RUNNING" || no "a live lock with the test clock 100 s ahead still gives RUNNING (rc=$RC): $OUT $ERR"
 
-case_; run list --scratchpad "$SP"
+case_; REAL=1 run list --scratchpad "$SP"
 [ "$RC" -eq 2 ] && ok "list is no longer a subcommand and exits 2" || no "list (rc=$RC): $OUT $ERR"
 case_; worker "$A"; stored "$A" busy; agents "$(IDLE_DONE "$A")"; watch
 { [ "$RC" -eq 0 ] && [ "$(ls -A "$SP")" = worker-watch.cursor ] && [ -f "$SP/worker-watch.cursor" ]; } \
@@ -294,8 +310,19 @@ case_; mkdir -p "$TOOLKIT_STATE_DIR"; printf 'not a database\n' > "$TOOLKIT_STAT
 { [ "$RC" -eq 3 ] && [[ $ERR == "error: worker records gave no reading: NEEDS_SETUP"*" in 3 rounds in a row" ]]; } \
   && ok "a failed watch-read is skipped as a bad round and exits 3 only after three in a row" || no "watch-read retry (rc=$RC): $ERR"
 
-case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "$A" -600; watch
-{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$A")" = busy ]; } && ok "a future reset holds a waiting worker with no NEEDS and no state change until the bound" || no "limit hold (rc=$RC): $OUT $ERR"
+case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "$A" -600; START=$SECONDS; REAL=1 watch
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(sig_of "$A")" = busy ] && [[ $ERR != *"on the test clock"* ]] && [ $((SECONDS - START)) -ge 3 ]; } \
+  && ok "a future reset holds a waiting worker with no NEEDS and no state change until the bound on the real clock" || no "a future reset holds a waiting worker with no NEEDS and no state change until the bound on the real clock (rc=$RC, $((SECONDS - START))s): $OUT $ERR"
+
+case_; worker "$A"; stored "$A" busy; agents "$(BUSY "$A")"; START=$SECONDS; run wait --scratchpad "$SP" --interval 600 --bound 60
+{ [ "$RC" -eq 10 ] && [ "$OUT" = BOUND ] && [ "$(cat "$CASE/test-clock")" -ge 3600 ] && [ $((SECONDS - START)) -lt 30 ]; } \
+  && ok "a busy watch with --interval 600 --bound 60 on the test clock ends BOUND and never an event" || no "a busy watch with --interval 600 --bound 60 on the test clock ends BOUND and never an event (rc=$RC, clock $(cat "$CASE/test-clock"), $((SECONDS - START))s): $OUT $ERR"
+
+case_; worker "$A"; worker "$B" spawned "$LD" "worker-execute-$b" "$T/repo-b"; stored "$A" busy; stored "$B" limit
+mkdir -p "$T/projects/-repo-a"; said "$A"; limit "$B" -600 u-1 -repo-b seven_day; before=$(wst "$B" since)
+agents "$(row "$A" waiting blocked 'input needed' 4242 background "$T/repo")" "$(row "$B" waiting blocked 'input needed' 4242 background "$T/repo-b")"; watch
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "NEEDS worker-execute-$a $a input" ] && [ "$(sig_of "$B")" = limit ] && [ "$(wst "$B" since)" = "$before" ]; } \
+  && ok "two workers in two repos on the test clock: the first repo's waiting worker gets NEEDS and the second repo's held worker keeps its state" || no "two workers in two repos on the test clock (rc=$RC): $OUT $(sig_of "$B") $(wst "$B" since) was $before $ERR"
 
 case_; worker "$A"; stored "$A" busy; agents "$(WAITING "$A")"; limit "$A" 120; watch
 { [ "$RC" -eq 0 ] && [ "$OUT" = "LIMIT worker-execute-$a $a $LAT $A" ]; } && ok "a reset more than 60 seconds past gives one LIMIT with the entry's full id" || no "limit (rc=$RC): $OUT $ERR"
@@ -462,14 +489,14 @@ mkdir -p "$T/oldpy"
 printf '#!/usr/bin/env bash\necho "ENV_OLD worker records are unavailable: they need Python 3.9 and SQLite 3.35.0 and this machine has Python 3.8.0 and SQLite 3.31.1"\nexit 18\n' > "$T/oldpy/python3"
 chmod +x "$T/oldpy/python3"
 case_; worker "$A"; stored "$A" busy; agents "$(BUSY "$A")"
-OUT="$(PATH="$T/oldpy:$PATH" bash "$WATCH" wait --scratchpad "$SP" --interval 1 --bound 3s 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
+OUT="$(PATH="$T/oldpy:$PATH" TOOLKIT_TEST_CLOCK="$CASE/test-clock" bash "$WATCH" wait --scratchpad "$SP" --interval 1 --bound 3s 2>"$CASE/err")"; RC=$?; announced "$CASE/err"; ERR="$(cat "$CASE/err")"
 { [ "$RC" -eq 3 ] && [ "$ERR" = "error: ENV_OLD worker records are unavailable: they need Python 3.9 and SQLite 3.35.0 and this machine has Python 3.8.0 and SQLite 3.31.1" ]; } \
   && ok "a python3 below the floors exits 3 on the first round with its ENV_OLD line" || no "env old (rc=$RC): $ERR"
 
 mkdir -p "$T/nopy"
 for t in jq dirname basename stat date mkdir rm rmdir cat tail grep head awk touch sleep; do ln -s "$(command -v "$t")" "$T/nopy/$t"; done
 case_; worker "$A"; agents "$(BUSY "$A")"
-OUT="$(PATH="$T/nopy" "$BASH" "$WATCH" wait --scratchpad "$SP" --interval 1 --bound 3s 2>"$CASE/err")"; RC=$?; ERR="$(cat "$CASE/err")"
+OUT="$(PATH="$T/nopy" TOOLKIT_TEST_CLOCK="$CASE/test-clock" "$BASH" "$WATCH" wait --scratchpad "$SP" --interval 1 --bound 3s 2>"$CASE/err")"; RC=$?; announced "$CASE/err"; ERR="$(cat "$CASE/err")"
 { [ "$RC" -eq 3 ] && [ "$ERR" = "error: python3 not found, so worker records are unavailable on this machine" ]; } && ok "a PATH with no python3 exits 3 with the python3 not found line" || no "no python3 (rc=$RC): $ERR"
 
 case_; watch --self "${SELF:0:8}"

@@ -4,10 +4,11 @@ summary: The host API behavior `watch-mr.sh` works around and the head, pipeline
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-10
+last_reviewed: 2026-12-21
 source_refs:
   - plugins/toolkit/scripts/watch-mr.sh
   - plugins/toolkit/scripts/tests/watch-mr/
+  - plugins/toolkit/scripts/lib/test-clock.sh
 ---
 <!-- managed-by: toolkit -->
 
@@ -67,6 +68,11 @@ source_refs:
 ## Testing the script
 
 - `tests/watch-mr/run-tests.sh` cleans its temp directory with a `trap 'rm -rf "$W"' EXIT` line. The toolkit's `block-dangerous-commands.sh` hook refuses any Bash command whose text holds a recursive force `rm` aimed at a `$VAR` expansion, heredoc bodies included. An agent must therefore write or edit a suite file that holds that line with the Write or Edit tool, never through a Bash heredoc.
+- Each case runs the watch on the test clock of [ADR 0041](../decisions/0041-watcher-scripts-take-a-test-clock.md) through `run` and `expect`: `new` writes `test-clock` holding 0 into the case folder, and `announced` checks that the first stderr line is the announce line and drops it. The script reads only `SECONDS` and no file mtime, so the fixtures carry fixed timestamps and need no clock stamp.
+- `REAL=1` runs a call on the real clock through a clock path that does not exist. The real-clock cases are "a manual pipeline is not terminal and is BOUND on the real clock" and "--interval 0 polls at most once a second", which counts rounds over a real 2 s bound and proves nothing on the test clock, where `nap` never sleeps. The zero stuck window copy runs with no clock variable and waits its real 2 s bound.
+- The script sources `lib/test-clock.sh` from its own folder, so a case that runs an edited copy of the script copies that lib to `lib/` beside the copy.
+- When `lib/test-clock.sh` is missing beside the script, `watch-mr.sh` exits 3 with `watch-mr: scripts/lib/test-clock.sh not found` before its `jq` check.
+- Each round naps the smaller of `--interval` and the seconds left to the bound, so the clock file of a run that ends `BOUND` holds the bound less the real seconds the run took, not a whole multiple of the interval. A case that reads the clock file after a bounded run must allow for that.
 
 ## Related docs
 

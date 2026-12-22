@@ -4,7 +4,7 @@ summary: Constraints that the macOS system Python and a piped stdin put on the t
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-05
+last_reviewed: 2026-12-21
 source_refs:
   - plugins/toolkit/scripts/topic-recall.py
   - plugins/toolkit/hooks/session-start.sh
@@ -12,6 +12,7 @@ source_refs:
   - plugins/toolkit/scripts/seat-check.sh
   - plugins/toolkit/scripts/lib/agents-list.sh
   - plugins/toolkit/hooks/lead-flow-guard.sh
+  - verify.sh
 ---
 <!-- managed-by: toolkit -->
 
@@ -29,7 +30,7 @@ The toolkit's Python scripts run under whatever `python3` the PATH resolves firs
 - On macOS, `sys.executable` under `/usr/bin/python3` reports the Xcode developer path (`/Applications/Xcode.app/Contents/Developer/usr/bin/python3`), not `/usr/bin/python3`. A test that compares interpreter paths must allow for that.
 - A test child started with only `HOME` and `PATH` in its environment runs in the C locale, and Python turns on UTF-8 mode in the C locale. Such a test does not reproduce a stdout encoding failure, so the encoding fallback in `topic-recall.py` needs a different way to exercise it.
 - The git-ro suite (`plugins/toolkit/scripts/tests/git-ro/run-tests.sh`) hangs when stdin is a pipe that never closes, for example when the suite runs in the background. Its fixture `core.fsmonitor` driver ends in `exec cat`, and the setup's `git add -A` runs that driver, which then waits on stdin. When `verify.sh` runs in the background, redirect its stdin from `/dev/null`.
-- `verify.sh` runs each script suite twice through `both_bash`: once under `/bin/bash` 3.2 with every nested `bash` resolving to `/bin/bash` through its `BB_SHIM` folder, then once under the PATH bash. `both_bash` skips the first run when `/bin/bash` is not bash 3. Under `/bin/bash verify.sh` both runs are `/bin/bash`, because `BASH_SHIM` sends the PATH bash to `$BASH`.
+- `verify.sh` runs a both-shells suite under each bash that differs: a `/bin/bash` 3.2 pass with every nested `bash` resolving to `/bin/bash` through its `BB_SHIM` folder, and a PATH bash pass. It drops the 3.2 pass when `/bin/bash` is not bash 3, and drops the PATH bash pass when verify.sh itself runs under `/bin/bash` 3.2, because `BASH_SHIM` sends the PATH bash to `$BASH` and that pass would repeat the first. So `/bin/bash verify.sh` and CI's `bash verify.sh` on macOS run each such suite once, under 3.2, and a run under a newer PATH bash runs both passes side by side in the suite pool.
 
 ## Timeouts
 

@@ -245,9 +245,9 @@ expect REFUSED_VALUE "flow-outcome refuses a repo" put --plan fixture-plan --kin
 expect WROTE "ship-commit accepts its form" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --writer script
 expect WROTE "a second ship-commit under the same repo with another name writes" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"mod-a\",\"sha\":\"$SHA_B\"}" --writer script
 run st get --plan fixture-plan --kind ship-commit --key main
-{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_A"; } && ok "ship-commit --key main reads back its own sha" || no "ship-commit key main" "$OUT"
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q "$SHA_A" <<<"$(records)"; } && ok "ship-commit --key main reads back its own sha" || no "ship-commit key main" "$OUT"
 run st get --plan fixture-plan --kind ship-commit --key mod-a
-{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_B"; } && ok "ship-commit --key mod-a reads back its own sha" || no "ship-commit key mod-a" "$OUT"
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q "$SHA_B" <<<"$(records)"; } && ok "ship-commit --key mod-a reads back its own sha" || no "ship-commit key mod-a" "$OUT"
 expect REFUSED_VALUE "ship-commit refuses no repo" put --plan fixture-plan --kind ship-commit --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --writer script
 expect REFUSED_VALUE "ship-commit refuses the sha xyz" put --plan fixture-plan --kind ship-commit --repo "$SR" --value '{"name":"main","sha":"xyz"}' --writer script
 expect REFUSED_VALUE "ship-commit refuses no name" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"sha\":\"$SHA_A\"}" --writer script
@@ -330,14 +330,14 @@ run st get --kind test-seat-entry
 check "a withdrawn seat entry leaves the latest view" "$STATUS" "READ 0 skipped-version 0"
 expect WROTE "withdraw of one worker entry writes" withdraw --plan fixture-plan --kind test-worker-entry --key worker-a --key lead-1 --reason "removed" --writer script
 run st get --kind test-worker-entry
-{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q worker-b; } && ok "withdraw removes only that worker entry" || no "worker withdraw" "$OUT"
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q worker-b <<<"$(records)"; } && ok "withdraw removes only that worker entry" || no "worker withdraw" "$OUT"
 run st get --kind test-watch-state --key lead-1 --key worker-a
-{ [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q '"worker":"worker-a"'; } && ok "get by two keys returns the one watch state entry" || no "watch state" "$OUT"
+{ [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q '"worker":"worker-a"' <<<"$(records)"; } && ok "get by two keys returns the one watch state entry" || no "watch state" "$OUT"
 run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-state\",\"value\":{\"lead_session\":\"lead-1\",\"worker\":\"worker-c\",\"state\":\"idle\",\"since\":\"$TS0\"}}"
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 16" ] && ! records | grep -q '^test-'; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 16" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -492,7 +492,7 @@ python3 -I "$HERE/hold-lock.py" "$F/state.db" "$T/aside.ready" "$T/aside.release
 hold=$!
 if wait_for "$T/aside.ready" 100; then
   expect BUSY "set-aside under a held write prints BUSY" set-aside --busy-ms 200
-  { [ -f "$F/state.db" ] && ! ls "$F" | grep -q '^state-broken-'; } && ok "a BUSY set-aside moves nothing" || no "busy set-aside" "$(ls "$F")"
+  { [ -f "$F/state.db" ] && ! grep -q '^state-broken-' <<<"$(ls "$F")"; } && ok "a BUSY set-aside moves nothing" || no "busy set-aside" "$(ls "$F")"
 else
   no "set-aside busy" "hold-lock.py never became ready"
 fi
@@ -563,7 +563,7 @@ fresh; closed >/dev/null; closed >/dev/null
 B="$T/backups"; mkdir -p "$B"
 expect BACKED_UP "backup writes a snapshot" backup --to "$B"
 bk="${STATUS#BACKED_UP }"
-printf '%s\n' "${bk##*/}" | grep -qE '^state-[0-9]{8}T[0-9]{6}Z[.]db$' && ok "the backup name holds the stamp" || no "backup name" "$bk"
+grep -qE '^state-[0-9]{8}T[0-9]{6}Z[.]db$' <<<"${bk##*/}" && ok "the backup name holds the stamp" || no "backup name" "$bk"
 check "the backup passes integrity_check and holds every row" "$(sql "$bk" "PRAGMA integrity_check") $(rows "$bk")" "ok 2"
 check "the backup has header bytes 18 and 19 at 1" "$(header "$bk")" "1 1"
 expect REFUSED_TARGET "backup refuses a target inside the state folder" backup --to "$D"
@@ -622,10 +622,10 @@ if several_repos_fixture "$T/sr"; then
   st put --plan "$SR_PLAN" --kind reviewed-by-user --repo "$SR_MAIN1" --value "{\"shas\":[\"$SHA_A\"]}" --by-user >/dev/null
   st put --plan "$SR_PLAN" --kind reviewed-by-user --repo "$SR_WT2" --value "{\"shas\":[\"$SHA_B\"]}" --by-user >/dev/null
   run st get --kind reviewed-by-user --repo "$SR_MAIN1"
-  { [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_A" && ! records | grep -q "$SHA_B"; } \
+  { [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q "$SHA_A" <<<"$(records)" && ! grep -q "$SHA_B" <<<"$(records)"; } \
     && ok "several-repos reviewed-by-user for the first repo returns only its shas" || no "several-repos repo1" "$OUT"
   run st get --kind reviewed-by-user --repo "$SR_MAIN2"
-  { [ "$STATUS" = "READ 1 skipped-version 0" ] && records | grep -q "$SHA_B" && ! records | grep -q "$SHA_A"; } \
+  { [ "$STATUS" = "READ 1 skipped-version 0" ] && grep -q "$SHA_B" <<<"$(records)" && ! grep -q "$SHA_A" <<<"$(records)"; } \
     && ok "several-repos reviewed-by-user written from a worktree resolves to its main checkout" || no "several-repos repo2" "$OUT"
   expect WROTE "several-repos reviewed-by-user with no --repo is accepted" put --plan "$SR_PLAN" --kind reviewed-by-user --value "{\"shas\":[\"$SHA_A\"]}" --by-user
   expect REFUSED_VALUE "several-repos validation-step-accepted refuses --repo" put --plan "$SR_PLAN" --kind validation-step-accepted --repo "$SR_MAIN1" --value '{"step":"1","reason":"x"}' --by-user

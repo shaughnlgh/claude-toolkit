@@ -165,7 +165,7 @@ Status lines and exit codes:
 | `LEFT` | 13 | the caller's entry is gone (`wait` only) |
 | `DIRTY <dirty>` | 14 | the session's turn, with its entry seated, on a main checkout whose dirty count is above 0, which waiting does not clear |
 | none | 3 | the seat check or the lock failed five `wait` rounds in a row: the queue's own `error:` line, last on stderr, names the last round's cause, after the seat check's `error:` line, when one exists, from each round whose seat check failed |
-| none | 2 | error: the queue's own `error:` line, last on stderr, after the seat check's `error:` line when one exists, for a bad argument, a path that is not a git repo, a failed seat check on `join` or `list`, a lock that stayed taken on `join` or `leave`, a write that failed, a `join` whose session has no live row on two reads, or a `join` whose existing entry a leave or a sweep removed before its verdict read it |
+| none | 2 | error: the queue's own `error:` line, last on stderr, after the seat check's `error:` line when one exists, for a bad argument, a path that is not a git repo, a failed seat check on `join` or `list`, a lock that stayed taken on `join` or `leave`, a write that failed, a `join` whose session has no live row on two reads, or a `join` whose existing entry a leave or a sweep removed before its verdict read it, or a missing `scripts/lib/test-clock.sh` |
 
 Exit 15, `LEAD`, is retired. `leave` exits 0 once the caller's entry and miss marker are gone. `list` exits 0 and prints one line per entry whose session is live, in queue order, as the `live:` fields of seat-check behind `seated: ` or `waiter: `, reading the seat check again after five seconds when a seated entry's row is missing, then one `unqueued: <name>\t<status>\t<kind>\t<sessionId>\t<cwd>` line for each holder with no entry, apart from the `--lead` session.
 
@@ -173,9 +173,11 @@ Exit 15, `LEAD`, is retired. `leave` exits 0 once the caller's entry and miss ma
 
 `TOOLKIT_AGENTS_FILE` reaches seat-check through the environment, so it fixes the session list for every round. It is the test seam.
 
+`TOOLKIT_TEST_CLOCK` is the clock's test seam, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, the settle, interval and bound waits move that clock forward without sleeping, and the miss marks age on it, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
+
 `/toolkit:setup` check 6 offers a prompt-free allow rule for the script, because the seat run calls `join`, `list` and `leave` in the foreground and `wait` in the background.
 
-Tests: `bash plugins/toolkit/scripts/tests/seat-queue/run-tests.sh` (60 behavior cases against its own repo with two linked worktrees, with a stub `claude` on the `PATH` for the cases whose session list changes between rounds; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/seat-queue/run-tests.sh` (65 behavior cases against its own repo with two linked worktrees, with a stub `claude` on the `PATH` for the cases whose session list changes between rounds; also run by `verify.sh`).
 
 ## worker-spawn.sh
 
@@ -285,6 +287,8 @@ Status lines and exit codes:
 | `RUNNING` | 12 | `wait`: another watcher holds the lock |
 | none | 2 | error: a bad subcommand, option, duration, `--hold` id, `--self` id or session id, or a scratchpad whose parent is not a session id, with one `error:` line on stderr |
 | none | 3 | failure: a missing `jq` or library, or one failed read in `name`. In `wait`, `MAX_BAD_ROUNDS` (three) failed rounds in a row, where a failed round is a failed agents read, a non-zero `watch-read` other than `ENV_OLD` or `CHAIN_BROKEN`, or a failed `watch-write` such as `BAD_LINE` or `BUSY`. These end `wait` at once: `ENV_OLD` or `CHAIN_BROKEN` from `watch-read`, a missing python3, a lock pid file that cannot be written, and a failed read of the usage limits, the held workers or the round's agents rows. Each prints one `error:` line on stderr |
+
+`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, each round's time and the `--bound` and `--interval` waits run on that clock, which moves forward without sleeping, while the lock's staleness stays on the real clock, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
 
 Tests: `bash plugins/toolkit/scripts/tests/worker-watch/run-tests.sh` (behavior cases against per-case agents JSON through `TOOLKIT_AGENTS_FILE`, fixture transcripts through `TOOLKIT_PROJECTS_DIR`, worker entries and watch state in one temporary state folder per case, and a stub `claude` for the read failure cases; also run by `verify.sh`, which holds a floor on the pass count).
 
@@ -505,13 +509,15 @@ bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <p
 | 15 | `QUIET <sha> <minutes>` | review mode: for the whole `--settle` window no comment carried the marker, no review landed, and no bot review on `<sha>` said it did not review |
 | 16 | `UNREVIEWED <sha> <author> <text>` | threads and review modes: no bot review on `<sha>` landed and one said it did not review, on GitHub a Copilot refusal review and on GitLab a listed bot's note that carries CodeRabbit's `rate limited by coderabbit.ai` marker. Threads mode exits on the round that reads a refusal from every `--bot` login, else at the bound. Review mode exits when the settle window ends, or at the bound after a round with no marker. `<author>` is the first refusing bot and `<text>` its refusal sentence: for Copilot the sentence that opens its body, with whitespace joined to single spaces, cut at the first period after `this pull request`, and for CodeRabbit the sentence that holds `has exceeded the limit for the number of commits or files that can be reviewed`. |
 | 2 | (stderr message) | usage error: missing arguments, unknown host, unknown mode, bad number, missing or bad `--sha`, bad remotePath, bad duration, bad interval, unknown option, missing option value, `--none` outside pipeline and post-merge modes, `--branch` outside post-merge mode or missing in it, `--rerun` outside post-merge mode or not in the form `<id>:<attempt>`, a flag post-merge mode refuses, or GitLab threads mode without `--bot` |
-| 3 | (stderr message) | tool error: `jq` is not on PATH, checked before any API call, or `gh` or `glab` failed five rounds in a row, which includes a GitLab commit statuses reply that lacks an own job or bridge of the pipeline; the last error text goes to stderr |
+| 3 | (stderr message) | tool error: `scripts/lib/test-clock.sh` is not found beside the script, checked before any argument, `jq` is not on PATH, checked before any API call, or `gh` or `glab` failed five rounds in a row, which includes a GitLab commit statuses reply that lacks an own job or bridge of the pipeline; the last error text goes to stderr |
 
 The script never exits 1. Codes 0 and 10 to 16 are outcomes, and codes 2 and 3 are failures of the script itself. `<minutes>` is the whole minutes elapsed: since the start for `BOUND`, since the stuck condition first held for `STUCK`, and for `QUIET` since the first round with no marker, counted again after any round that sees one.
 
 The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and its post-merge verifier runs it in post-merge mode with `--bound 9 --none 2`. The ship-flow conductor runs it as a background command with `--bound 180` to wait out a pending pipeline, review or post-merge run.
 
-Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (182 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
+`TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, the interval waits move that clock and `SECONDS` forward without sleeping, so the bound, stuck, settle and none windows pass with no real wait, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
+
+Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (184 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
 
 ## override.sh
 
@@ -583,8 +589,8 @@ Reads the status lines of one call of `worker-spawn.sh`, `worker-spawn.sh --wake
 Invoke:
 
 ```bash
-python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source watch --task <task id> --scratchpad <scratchpad> [--exit <n>] [--repeat]
-python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source spawn|wake|watch|status|adopt|remove --exit <n> --scratchpad <scratchpad> [--repeat]
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source watch --task <task id> --scratchpad <scratchpad> [--exit <n>] [--repeat] [--busy-ms <n>]
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source spawn|wake|watch|status|adopt|remove --exit <n> --scratchpad <scratchpad> [--repeat] [--busy-ms <n>]
 python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" --outcomes [advise]
 ```
 
@@ -624,9 +630,9 @@ Lines it reads, keyed on source, first word and exit together, because the same 
 | `adopt` | each code of `worker-records.py --outcomes adopt` at its exit, and `linked:` at 0 |
 | `remove` | `REMOVED` 0, `REFUSED` 11, `UNKNOWN` 12, `NOTOWNED` 13, `UNRECORDED` 14, and `error:` at 2 and 3 |
 
-The script runs `worker-records.py status --format json` once, and only when an `IDLE`, `NOSTART` or worker `LIMIT` line needs the worker's type, name or plan. It cannot read a worker's report, so the advice for an `IDLE` or `NOSTART` worker states its conditions. A plan worker's advice names no removal before the user approves or drops the plan. For an execute, build or ship worker the `do:` line sends the lead to the orchestration Seat bullet first, then names the continue case, then any other blocked reason, then a question and no message, and names the `worker-remove.sh` command last. A worker whose name ends in `-seat` or `-seat-2` to `-seat-9` gets no remove command, because the Seat bullet decides its removal.
+The script runs `worker-records.py status --format json` once, and only when an `IDLE`, `NOSTART` or worker `LIMIT` line needs the worker's type, name or plan. `--busy-ms <n>`, a whole number from 1 to 59999, below the 60 s timeout of that call, passes that call its busy wait, which is otherwise the 10,000 ms default of `worker-records.py`. The script cannot read a worker's report, so the advice for an `IDLE` or `NOSTART` worker states its conditions. A plan worker's advice names no removal before the user approves or drops the plan. For an execute, build or ship worker the `do:` line sends the lead to the orchestration Seat bullet first, then names the continue case, then any other blocked reason, then a question and no message, and names the `worker-remove.sh` command last. A worker whose name ends in `-seat` or `-seat-2` to `-seat-9` gets no remove command, because the Seat bullet decides its removal.
 
-Tests: `bash plugins/toolkit/scripts/tests/lead-next/run-tests.sh` (267 behavior cases that run the script for real against a lead session folder with a scratchpad and a tasks folder, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. Its drift cases read every status word from `worker-records.py --outcomes` and from `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh`, read the `--wake` words of `worker-spawn.sh` under `wake` and its other words under `spawn`, and fail when a word has no row at its exit. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/lead-next/run-tests.sh` (271 behavior cases that run the script for real against a lead session folder with a scratchpad and a tasks folder, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. Its drift cases read every status word from `worker-records.py --outcomes` and from `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh`, read the `--wake` words of `worker-spawn.sh` under `wake` and its other words under `spawn`, and fail when a word has no row at its exit. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
 
 ## brief-items.py
 

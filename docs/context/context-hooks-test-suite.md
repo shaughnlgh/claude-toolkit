@@ -4,11 +4,13 @@ summary: How hooks/tests/run-all.sh counts the cases of the check files it sourc
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-21
 source_refs:
   - plugins/toolkit/hooks/tests/run-all.sh
   - plugins/toolkit/hooks/tests/merge-guard-check.sh
   - plugins/toolkit/hooks/tests/plugin-root-line-check.sh
+  - plugins/toolkit/hooks/tests/session-start-workers-check.sh
+  - verify-pool.py
 ---
 <!-- managed-by: toolkit -->
 
@@ -33,6 +35,9 @@ source_refs:
 
 - `plugin-root-line-check.sh` runs both hooks with a temporary HOME, a projects root that holds one git repo, and a `cp -R` copy of `plugins/toolkit` outside any plugin cache. It sets `GIT_CEILING_DIRECTORIES` to the temporary base, so git never treats the projects root as a repo. Its missing-lib case deletes the lib from that copy, so it runs last.
 - It reads the line prefix and the pointer clause from `hooks/lib/plugin-root-line.sh` and the installed-root `jq` expression from `commands/setup.md`, the same way `verify.sh` does, so none of them is hard-coded.
+- `verify.sh` runs each hook suite pass in its own TMPDIR, so the markers that hooks write under TMPDIR with a fixture's fixed session id never meet the other pass's markers.
+- Suites run side by side in `verify.sh`, so a hook case judges cost by CPU time read through the bash `times` builtin, or by an event margin far above its bound, and never by a wall margin a busy core can reach. The compact case in `session-start-workers-check.sh` compares the CPU time of the 4 MiB compact with its baseline and bounds its extra work plus its load-adjusted stall. The merge guard read case lets its stub `gh` sleep 30 s against a 1 s alarm and needs the denial within 20 s.
+- The compact case's injection line still runs against the hook's own 1200 ms link deadline, the `--deadline-ms` that `session-start.sh` passes to `worker-records.py session-start`, and the test does not change it.
 
 ## Registering a new hook
 

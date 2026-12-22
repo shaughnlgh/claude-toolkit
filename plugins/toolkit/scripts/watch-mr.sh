@@ -14,6 +14,9 @@ to_secs() {
   printf -v "$1" '%s' "$n"
 }
 finish() { printf '%s\n' "$2"; exit "$1"; }
+case ${BASH_SOURCE[0]} in */*) HERE=${BASH_SOURCE[0]%/*} ;; *) HERE=. ;; esac
+. "$HERE/lib/test-clock.sh" 2>/dev/null || { echo "watch-mr: scripts/lib/test-clock.sh not found" >&2; exit 3; }
+clock_init watch-mr
 command -v jq >/dev/null 2>&1 || { echo "watch-mr: jq not found on PATH" >&2; exit 3; }
 
 [ $# -ge 4 ] || usage "missing arguments"
@@ -343,5 +346,5 @@ while :; do
     finish 12 "BOUND $sha $((SECONDS / 60))"
   fi
   left=$((bound_s - SECONDS))
-  sleep "$((interval < left ? interval : left))"
+  nap "$((interval < left ? interval : left))"
 done

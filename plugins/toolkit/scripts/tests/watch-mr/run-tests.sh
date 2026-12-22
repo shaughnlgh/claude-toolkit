@@ -11,7 +11,8 @@ PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
 no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 
-W="$(mktemp -d -t watchmr)"
+unset TOOLKIT_TEST_CLOCK
+W="$(mktemp -d "${TMPDIR:-/tmp}/watchmr.XXXXXX")"
 trap 'rm -rf "$W"' EXIT
 export GITLAB_TOKEN=fake-gl-token-123 GH_TOKEN=fake-gh-token-456
 SHA=1111111111111111111111111111111111111111
@@ -58,9 +59,20 @@ chmod +x "$W/bin/stub"; cp "$W/bin/stub" "$W/bin/gh"; cp "$W/bin/stub" "$W/bin/g
 export PATH="$W/bin:$PATH"
 
 # new: fresh case dir in $C; fx <file> <content>: one fixture file
-new() { C="$(mktemp -d "$W/case.XXXXXX")"; printf '[]\n' > "$C/bridges"; printf '[]\n' > "$C/statuses"; printf '[]\n' > "$C/bridges77"; printf '[]\n' > "$C/statuses77"; }
+new() { C="$(mktemp -d "$W/case.XXXXXX")"; printf '[]\n' > "$C/bridges"; printf '[]\n' > "$C/statuses"; printf '[]\n' > "$C/bridges77"; printf '[]\n' > "$C/statuses77"; echo 0 > "$C/test-clock"; }
 fx() { printf '%s\n' "$2" > "$C/$1"; }
-run() { CASE="$C" bash "$WATCH" "$@" >"$C/out" 2>"$C/err"; rc=$?; cat "$C/out" "$C/err" >> "$W/all"; }
+# Checks that the first stderr line of a test-clock call is the announce line, then drops it.
+announced() {
+  local first=""; IFS= read -r first < "$1"
+  case $first in "watch-mr: on the test clock "*) tail -n +2 "$1" > "$1.t" && mv "$1.t" "$1" ;; *) no "a test-clock call printed no announce line first: $first" ;; esac
+}
+# Runs the watch on the case's test clock, or with REAL=1 on the real clock through a clock path that does not exist.
+run() {
+  local clk=$C/test-clock; [ -z "${REAL:-}" ] || clk=$C/no-clock/test-clock
+  CASE="$C" TOOLKIT_TEST_CLOCK="$clk" bash "$WATCH" "$@" >"$C/out" 2>"$C/err"; rc=$?
+  [ -n "${REAL:-}" ] || announced "$C/err"
+  cat "$C/out" "$C/err" >> "$W/all"
+}
 # expect <name> <exit> <line> <args...>: exit code, exact stdout line, exactly one line
 expect() {
   local name=$1 want_rc=$2 want=$3; shift 3
@@ -117,7 +129,11 @@ echo "== gitlab pipeline =="
 new; fx mr "$(glmr success)"
 expect "success is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
 new; fx mr "$(glmr manual)"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
-expect "a manual pipeline is not terminal and is BOUND" 12 "BOUND $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 2s
+START=$SECONDS; REAL=1 run "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 2s
+{ [ "$rc" = 12 ] && [ "$(cat "$C/out")" = "BOUND $SHA 0" ] && ! grep -q 'on the test clock' "$C/err" && [ $((SECONDS - START)) -ge 2 ]; } \
+  && ok "a manual pipeline is not terminal and is BOUND on the real clock" || no "a manual pipeline is not terminal and is BOUND on the real clock (exit $rc, stdout '$(cat "$C/out")', $((SECONDS - START))s)"
+new; fx mr "$(glmr running)"; fx jobs "[$(job e2e test running)]"; fx statuses "[$(st 1 e2e running)]"
+expect "a running pipeline with --interval 600 --bound 60 on the test clock ends BOUND and never GREEN" 12 "BOUND $SHA 60" "${GL[@]}" pipeline --sha "$SHA" --interval 600 --bound 60
 new; fx mr "$(glmr manual)"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
 expect "a pipeline held only by a blocking manual job is STUCK once the window passes" 11 "STUCK $SHA 0" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --stuck 0s --bound 30s
 new; fx mr "$(glmr failed)"; fx jobs "[$(job build build failed),$(job lint test failed true),$(job unit test success),$(job deploy deploy canceled)]"
@@ -146,7 +162,7 @@ expect "only an external status on a running pipeline is BOUND, not STUCK" 12 "B
 new; fx mr "$(glmr failed)"; printf '[%s]\n[%s]\n' "$(job build build failed)" "$(job deploy deploy canceled)" > "$C/jobs"
 expect "paginated job pages merge and RED names jobs from both pages" 10 "RED $SHA build,deploy" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
 new; fx mr "$(glmr running)"; fx jobs "[$(job e2e test running)]"; fx statuses "[$(st 1 e2e running)]"
-run "${GL[@]}" pipeline --sha "$SHA" --interval 0 --bound 2s
+REAL=1 run "${GL[@]}" pipeline --sha "$SHA" --interval 0 --bound 2s
 { [ "$rc" = 12 ] && [ "$(cat "$C/.n.mr")" -le 4 ]; } && ok "--interval 0 polls at most once a second" || no "--interval 0 polls at most once a second (exit $rc, $(cat "$C/.n.mr") rounds)"
 new; fx mr.1.err "connection reset by peer"; fx mr "$(glmr success)"
 expect "a transient failure then success is GREEN" 0 "GREEN $SHA" "${GL[@]}" pipeline --sha "$SHA" --interval 1 --bound 30s
@@ -250,6 +266,14 @@ new; fx mr "$(glmr running)"; fx notes "[$(note false 2026-10-01T10:30:00.000Z c
 expect "a rate-limit note from every listed bot is UNREVIEWED in round one" 16 "UNREVIEWED $SHA coderabbitai $LIMITED" "${GL[@]}" threads --sha "$SHA" --interval 1 --bound 30s --bot coderabbitai
 new; fx mr "$(glmr running)"; fx notes "[$(note false 2026-10-01T10:30:00.000Z coderabbitai false "Walkthrough. This MR treats a note that says $LIMITED as no review.")]"
 expect "a listed note that quotes the rate-limit sentence without the marker is LANDED" 0 "LANDED $SHA coderabbitai" "${GL[@]}" threads --sha "$SHA" --interval 1 --bound 30s --bot coderabbitai
+
+# Several repos: the ship flow watches each repo's PR or MR in turn, so a second run starts on a clock the first run moved.
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx checks '[{"name":"ci","bucket":"pending"}]'; fx runs '[{"status":"in_progress","conclusion":""}]'
+fx mr "$(glmr running)"; fx jobs "[$(job e2e test running)]"; fx statuses "[$(st 1 e2e running)]"
+run "${GH[@]}" pipeline --sha "$SHA" --interval 600 --bound 60; R1=$rc; O1=$(cat "$C/out")
+run "${GL[@]}" pipeline --sha "$SHA" --interval 600 --bound 60
+{ [ "$R1" = 12 ] && [ "$O1" = "BOUND $SHA 60" ] && [ "$rc" = 12 ] && [ "$(cat "$C/out")" = "BOUND $SHA 60" ] && [ "$(cat "$C/test-clock")" -ge 6000 ]; } \
+  && ok "two repos watched one after another on one test clock each count their own bound" || no "two repos watched one after another on one test clock each count their own bound (github exit $R1 '$O1', gitlab exit $rc '$(cat "$C/out")', clock $(cat "$C/test-clock"))"
 
 echo "== github threads =="
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx reviews "[{\"commit_id\":\"$SHA\",\"user\":$(ghuser 'coderabbitai[bot]' Bot)}]"
@@ -475,7 +499,7 @@ expect_err "gitlab post-merge: failed reads after one empty read never end NONE"
 new; fx pmpls "[$(glpm success),{\"id\":54,\"sha\":\"$SHA\",\"status\":\"failed\",\"ref\":\"main\"}]"
 expect "gitlab post-merge: the newest pipeline, listed first, decides" 0 "GREEN $SHA" "${GL[@]}" "${PM[@]}" --bound 30s
 # Post-merge mode refuses --stuck, so a copy with a zero default stuck window proves the bypass.
-sed 's/ stuck=10 / stuck=0s /' "$WATCH" > "$W/watch-stuck0.sh"
+sed 's/ stuck=10 / stuck=0s /' "$WATCH" > "$W/watch-stuck0.sh"; mkdir -p "$W/lib"; cp "$HERE/../../lib/test-clock.sh" "$W/lib/"
 grep -q ' stuck=0s ' "$W/watch-stuck0.sh" && ok "the zero stuck window copy changed its default" || no "the zero stuck window copy changed its default"
 new; fx pmpls "[$(glpm running)]"; fx jobs "[$(job unit test success),$(job deploy deploy manual)]"; fx statuses "[$(st 1 unit success),$(st 2 deploy manual)]"
 CASE="$C" bash "$W/watch-stuck0.sh" "${GL[@]}" "${PM[@]}" --bound 2s >"$C/out" 2>"$C/err"; rc=$?

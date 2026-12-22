@@ -4,11 +4,12 @@ summary: How worker-watch.sh encodes a usage limit line internally, how it reads
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-21
 source_refs:
   - plugins/toolkit/scripts/worker-watch.sh
   - plugins/toolkit/scripts/worker-records.py
   - plugins/toolkit/scripts/tests/worker-watch/run-tests.sh
+  - plugins/toolkit/scripts/lib/test-clock.sh
 ---
 <!-- managed-by: toolkit -->
 
@@ -34,12 +35,17 @@ source_refs:
 
 ## Suite rules
 
-- The `limit()` helper in `tests/worker-watch/run-tests.sh` sets `LAT` to the reset it writes, computed from its own `date +%s` read on each call. A case that writes two limit lines and compares its output with both resets gives each call a different offset and saves each reset right after its own call, then compares each output line with its own reset. The case for a lead limit and a worker limit passes 180 seconds for the lead and 120 for the worker and saves the lead's reset in `LLAT`, so a self line that printed the worker's reset fails. A case that gives both calls the same offset and compares both lines with the last `LAT` fails whenever a second boundary falls between the two calls, which happens under heavy CPU load, and a `sleep 1` between the two calls reproduces that failure on every run.
+- The `limit()` helper in `tests/worker-watch/run-tests.sh` sets `LAT` to the reset it writes, computed from its own `tnow` read on each call. A case that writes two limit lines and compares its output with both resets gives each call a different offset and saves each reset right after its own call, then compares each output line with its own reset. The case for a lead limit and a worker limit passes 180 seconds for the lead and 120 for the worker and saves the lead's reset in `LLAT`, so a self line that printed the worker's reset fails. A case that gives both calls the same offset and compares both lines with the last `LAT` fails whenever a second boundary falls between the two calls, which happens under heavy CPU load, and a `sleep 1` between the two calls reproduces that failure on every run.
 - Each case starts with its own state folder, seeds worker entries and stored watch state through `state.py put` with no state folder prefix of its own, and reads the stored signature back from the state file with `sig_of` and the fact count with `nf`. The suite unsets `CLAUDE_CONFIG_DIR` and exports `TOOLKIT_STATE_DIR` at its top level, so no case writes the developer's real state file.
 - Two limit holds make the watch skip the round: the lead's own limit, and the account-wide hold of a worker limit of type `five_hour` or `none`. While either stands, every worker's latest `worker-watch-state` fact keeps the signature it had before the hold. A case for one of these holds reads that signature with `sig_of` and expects the value from before the hold, and expects every held event on the first round after the hold ends. A worker limit of another type, such as the weekly `seven_day`, holds only that worker. The round still runs, so another worker's event fires, and the latest `worker-watch-state` fact of the limited worker holds `sig: "limit"`.
 - Each case sets `TOOLKIT_STATE_DIR=$T/state.$N` with a plain assignment and no export, and the value reaches the watch through the top-level export.
 - The NOSTART case runs with `--start-grace 0`, and the watch stores the state of its seeded entry, whose row reads idle, on the first round. A change that sends the watch's writes to another state folder fails that case.
+- Each case runs the watch on the test clock of [ADR 0041](../decisions/0041-watcher-scripts-take-a-test-clock.md) through `run` and `watch`: `case_` writes `$CASE/test-clock` holding 0, and `announced` checks that the first stderr line is the announce line and drops it. A fixture time that a case writes after a clock call, such as a stored state time, a sent time, a limit reset or a transcript mtime through `ago`, comes from `tnow`, which reads that clock, never from `date +%s`.
+- A lock fixture is stamped on the real clock through `ago_real`, because the watch reads lock staleness on the real clock. The case named "a live lock with the test clock 100 s ahead still gives RUNNING" fails when the lock age moves to the test clock.
+- `REAL=1` runs a call on the real clock through a clock path that does not exist. The real-clock cases are "a future reset holds a waiting worker with no NEEDS and no state change until the bound on the real clock" and "list is no longer a subcommand and exits 2".
+- The PATH `date` stub cases, whose stub reads a day later on every `date +%s`, and the no-bound case run with no clock variable, because a no-bound watch on the test clock would loop with no sleep.
 - `SIG` keys agents rows by `.sessionId`, so `seat_signal` in `functional-test.sh` takes a full session id, and `seat_new_sid` makes `SEAT_SID` a lowercase uuid when `CLAUDE_CODE_SESSION_ID` is unset.
+- `worker-watch.sh` rejects an unknown subcommand with exit 2 before it sources `lib/test-clock.sh`, so that exit prints no announce line. The case "list is no longer a subcommand and exits 2" runs with `REAL=1` for that reason, because `run` checks and drops the announce line only on the test clock.
 
 ## Related docs
 
