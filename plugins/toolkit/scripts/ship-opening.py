@@ -18,20 +18,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
 OUTCOMES = {
     "OPENED": 0, "USAGE": 2, "ENV": 3, "NOTE_UNREADABLE": 10, "BAD_VALUE": 11, "WRONG_PLACE": 12, "REFUSED_STATUS": 13,
-    "SUMMARY_UNKNOWN": 14, "FACT_MISSING": 15, "FACT_MISMATCH": 16, "EXECUTE_OWNS": 17, "ENV_OLD": 18, "NOT_READY": 19,
+    "FACT_MISSING": 15, "EXECUTE_OWNS": 17, "ENV_OLD": 18, "NOT_READY": 19,
     "CLOSING_OWED": 20, "HANDOFF_SET_HEAD": 21, "NO_BRANCH": 22, "NO_WORKTREE": 23, "REFUSED_BRANCH": 24, "REFUSED_MODULE": 25,
     "LOCK_UNREADABLE": 26, "ALREADY_MERGED": 27, "NOT_MERGED": 28, "HOST_READ_FAILED": 29, "STATE_UNREADABLE": 30,
-    "CALL_REFUSED": 31, "SEAT_DIFFERS": 32, "HELD_OPEN": 33,
+    "CALL_REFUSED": 31, "SEAT_DIFFERS": 32, "HELD_OPEN": 33, "SUMMARY_DIFFERS": 34,
 }
 # Every file the opening, the state command, the validator, the vault file command and section 8's plan-guide load after the worktree is gone, from the plugin root.
 COPY_SET = ('scripts/state.py', 'scripts/validate-plan.py', 'scripts/ship-opening.py', 'scripts/lib/observe.py',
-            'hooks/lib/vault-config.sh', 'skills/plan-guide/SKILL.md', 'scripts/vault-fs.sh')
+            'hooks/lib/vault-config.sh', 'skills/plan-guide/SKILL.md', 'scripts/vault-fs.sh', 'scripts/note-record.py')
 FIELDS = ('name', 'result', 'root', 'main', 'worktree', 'branch', 'head', 'host', 'repoHeader', 'remotePath', 'defaultBranch',
           'baseBranch', 'reviewer', 'reviewComment', 'reviewBot', 'reviewStatuses', 'noCiConfig', 'noPostMergeCi', 'ciScripts',
           'template', 'templateText', 'tagTrigger', 'startAt', 'mr', 'mergedSha', 'tagName', 'recordedSha', 'merged', 'stopsAtMr',
           'paths', 'dropped', 'stopsAtMrReasons', 'carriedCheck')
 ACCEPTED = ('execute-finished', 'execute-finished-seat-fix', 'direct-finished', 'direct-finished-seat-fix', 'seat-finished',
-            'ship-stopped', 'ship-finished', 'ship-finished-cleanup')
+            'ship-stopped-at-commit', 'ship-stopped', 'ship-finished', 'ship-finished-cleanup')
 EXECUTE_OWNED = ('execute-started', 'execute-blocked', 'execute-adjudicating', 'seat-started', 'seat-blocked')
 EXECUTE_ROUTES = ('execute', 'direct-drive', 'direct-chain')
 REF_RE = re.compile(r'[A-Za-z0-9._/][A-Za-z0-9._/-]*')
@@ -44,7 +44,6 @@ INTERPRETERS = ('bash', 'sh', 'zsh', 'python', 'python3', 'node', 'php', 'ruby',
 # Words that run the next word as the command: shell keywords and command wrappers.
 WRAPPERS = ('if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '(', 'sudo', 'env', 'exec', 'time', 'nohup', 'timeout',
             'command', 'xargs')
-PLACEHOLDER_SUFFIX = ': in progress'
 
 
 def load(name: str, rel: str):
@@ -160,17 +159,6 @@ def seat_lines(body: str) -> list:
     return lines
 
 
-def last_entry(sessions) -> dict:
-    kept = []
-    for entry in sessions if isinstance(sessions, list) else []:
-        entry = entry if isinstance(entry, dict) else {}
-        name, summary = str(entry.get('name') or ''), str(entry.get('summary') or '')
-        if name.startswith('worker-') and summary == name + PLACEHOLDER_SUFFIX:
-            continue
-        kept.append(entry)
-    return kept[-1] if kept else {}
-
-
 def state_get(args: tuple) -> list:
     code, out, err = OBS.read('state', HERE, args)
     try:
@@ -190,32 +178,23 @@ def latest_value(records: list) -> tuple:
 
 
 def gate(fm: dict, plan: str) -> str:
-    entry = last_entry(fm.get('sessions'))
-    summary = str(entry.get('summary') or '')
-    code_s = ST.flow_outcome_code(summary)
     route = text_key(fm, 'route') or 'plan'
-    if route in EXECUTE_ROUTES and code_s not in ACCEPTED:
-        raise Stop('CLOSING_OWED', 'route %s and the last summary "%s" begins with no accepted prefix: load execution-guide and follow its '
-                   'Straight to execute section, then ask again' % (route, summary[:120]))
-    if code_s is None:
-        raise Stop('SUMMARY_UNKNOWN', 'the last summary begins with no flow outcome prefix: %s' % one_line(summary)[:120])
-    # dual write: flow-outcome. The one place that reads both the summary and the fact, as a check, never as a fallback.
-    sid = str(entry.get('id') or '')
-    value, fact_sid = latest_value(state_get(('get', '--plan', plan, '--kind', 'flow-outcome', '--format', 'json')))
-    command = 'python3 -I %s put --writer script%s --plan %s --kind flow-outcome --value %s' % (
-        q(os.path.join(HERE, 'state.py')), ' --session ' + q(sid) if sid else '', q(plan), q(json.dumps({'code': code_s}, separators=(',', ':'))))
+    value, _ = latest_value(state_get(('get', '--plan', plan, '--kind', 'flow-outcome', '--format', 'json')))
+    code = value.get('code') if value else None
+    if route in EXECUTE_ROUTES and code not in ACCEPTED:
+        raise Stop('CLOSING_OWED', 'route %s and the latest flow outcome on this machine is %s: when steps are owed, load execution-guide and '
+                   'follow its Straight to execute section, then ask again%s' % (route, code or 'none', '' if code else ', and otherwise ' + ST.NO_FACT_CAUSES))
     if value is None:
-        raise Stop('FACT_MISSING', 'no flow-outcome fact for %s, the summary reads %s: a write site skipped its put, or a toolkit version '
-                   'that records no flow-outcome fact wrote the summary, and that run finishes on that version' % (plan, code_s), recordCommand=command)
-    fact_code = value.get('code')
-    if fact_code != code_s or (sid and fact_sid != sid):
-        raise Stop('FACT_MISMATCH', 'the flow-outcome fact reads %s from session %s, the last summary reads %s from session %s'
-                   % (fact_code, fact_sid or 'none', code_s, sid or 'none'), recordCommand=command)
-    if fact_code in EXECUTE_OWNED:
-        raise Stop('EXECUTE_OWNS', 'the flow outcome %s belongs to the execute flow, finish it there' % fact_code)
-    if fact_code not in ACCEPTED:
-        raise Stop('NOT_READY', 'the flow outcome %s means the slice is not ready to ship' % fact_code)
-    return fact_code
+        raise Stop('FACT_MISSING', 'no flow-outcome fact for %s on this machine: %s' % (plan, ST.NO_FACT_CAUSES))
+    entry = VP.last_flow_entry(fm)
+    entry_code = ST.flow_outcome_code(str(entry.get('summary') or '')) if entry else None
+    if entry_code and entry_code != code:
+        raise Stop('SUMMARY_DIFFERS', '%s %s %s' % (entry_code, code, ST.SUMMARY_DIFFERS_DETAIL % (entry_code, code)))
+    if code in EXECUTE_OWNED:
+        raise Stop('EXECUTE_OWNS', 'the flow outcome %s belongs to the execute flow, finish it there' % code)
+    if code not in ACCEPTED:
+        raise Stop('NOT_READY', 'the flow outcome %s means the slice is not ready to ship' % code)
+    return code
 
 
 def main_of(cwd: str) -> str:

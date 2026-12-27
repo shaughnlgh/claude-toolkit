@@ -28,18 +28,21 @@ TAB=$'\t'
 
 N=0
 NOTE="" SESS="" CHANGES=""
-# Starts a case: its own state folder and note, the worker W's own sessions entry, and two open held findings.
+# Starts a case: its own state folder and note, the worker W's own sessions entry, two open held findings and the execute-adjudicating fact.
 case_() {
   N=$((N + 1)); C="$T/c$N"; mkdir -p "$C"
   export TOOLKIT_STATE_DIR="$C/state"
   NOTE="$C/plan - $P.md"
   SESS="$(entry "$W" worker-execute-p1 'execute-flow adjudicating: 2 findings')"
   CHANGES="$(held "$K1")"$'\n'"$(held "$K2")"
+  fo execute-adjudicating
 }
 entry() { printf '  - date: 2026-12-18\n    id: %s\n    name: %s\n    summary: %s\n' "$1" "$2" "$3"; }
 held() { printf -- '- Finding held: %s [important, score 0.7, final 0.7, bar 0.6] (the approach may be off)' "$1"; }
 writenote() { printf -- '---\ntype: plan\nplan: %s\nsessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$P" "$SESS" "$P" "$CHANGES" > "$NOTE"; }
 st() { python3 -I "$STATE" "$@" >/dev/null; }
+# fo <code>: the flow-outcome fact note-record.py record writes.
+fo() { st put --plan "$P" --kind flow-outcome --writer script --value "{\"code\":\"$1\"}"; }
 # wentry <worker> <lead> [<event> <from>]: the worker-entry row worker-records.py record writes.
 wentry() {
   local from=""; [ -z "${4:-}" ] || from=",\"from_session\":\"$4\""
@@ -97,10 +100,20 @@ case_; CHANGES="$(held "api: $K1")"; wentry "$W" "$L"; rule "$L" "--writer scrip
 read_ "$W"
 { has "OPEN${TAB}api: $K1${TAB}no-ruling" && has "UNUSED${TAB}web: $K1"; } \
   && ok "a ruling for a root-prefixed finding that names another repo settles nothing and prints UNUSED" || no "root prefix" "$OUT"
-case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'execute-flow blocked: the fix stage died')"; wentry "$W" "$L"
-read_ "$W"; code_ok "a run whose last summary begins execute-flow blocked: prints REFUSED_BLOCKED" REFUSED_BLOCKED
-case_; SESS="$(entry "$W" worker-execute-p1 'seat-run blocked: step 3 failed')"; wentry "$W" "$L"
-read_ "$W"; code_ok "a run whose last summary begins seat-run blocked: prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'execute-flow blocked: the fix stage died')"; wentry "$W" "$L"; fo execute-blocked
+read_ "$W"; code_ok "a run whose latest flow outcome is execute-blocked prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; SESS="$(entry "$W" worker-execute-p1 'seat-run blocked: step 3 failed')"; wentry "$W" "$L"; fo seat-blocked
+read_ "$W"; code_ok "a run whose latest flow outcome is seat-blocked prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'execute-flow blocked: the fix stage died')"; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"
+read_ "$W"; line_ok "a blocked last summary with an execute-adjudicating fact reads rulings" "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}script${TAB}$S${TAB}fine"
+case_; export TOOLKIT_STATE_DIR="$C/no-facts"; wentry "$W" "$L"
+read_ "$W"; code_ok "a plan with no flow-outcome fact on this machine prints NO_OUTCOME" NO_OUTCOME
+case $STATUS in *"another machine"*) ok "the NO_OUTCOME detail names the other machine" ;; *) no "the NO_OUTCOME detail names the other machine" "$STATUS" ;; esac
+case_; fo execute-finished; CHANGES="$CHANGES"$'\n'"- Finding for the PR: $K2 [important, score 0.7, final 0.7] (ruled by $S): move it"
+SESS="$SESS"$'\n'"$(entry "$X" ship-p1 'ship rulings read')"; rule "$X" --by-user "$K1" did-not-matter "the user said so"
+read_ "$X"
+{ has "SETTLED${TAB}$K1${TAB}did-not-matter${TAB}person${TAB}33333333${TAB}the user said so" && has "RULINGS 1 0"; } \
+  && ok "a ship session found by its own ship rulings read entry reads RULINGS with its person row settled" || no "ship resume entry" "$OUT"
 case_; CHANGES="Fix rounds used: 1"
 read_ "$W"; code_ok "a note with no open Finding held: line prints NO_HELD" NO_HELD
 case_; writenote; run env -u CLAUDE_CODE_SESSION_ID python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1
@@ -143,14 +156,14 @@ read_ "$W"
 case_
 read_ "$W"
 { has "OPEN${TAB}$K1${TAB}no-ruling" && has "OPEN${TAB}$K2${TAB}no-ruling" && has "RULINGS 0 2"; } \
-  && ok "an empty state file leaves every held finding open with reason no-ruling" || no "empty state" "$OUT"
+  && ok "a state file with no run-ruling row leaves every held finding open with reason no-ruling" || no "no ruling rows" "$OUT"
 case_; wentry "$W" "$L"; rule "$L" "--writer script" "$K1" did-not-matter "fine"
 read_ "$W" --format json
 printf '%s' "$OUT" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d["records"]; sys.exit(0 if d["outcome"]=="RULINGS" and r[0]["row"]=="settled" and r[1]=={"row":"open","key":"src/b.sh: gap","reason":"no-ruling"} else 1)' \
   && ok "--format json prints one object with the settled and open records" || no "json form" "$OUT"
 run python3 -I "$RR" --outcomes
 check_lines="$(printf '%s\n' "$OUT" | awk '{print $2}' | tr '\n' ' ')"
-[ "$check_lines" = "RULINGS USAGE ENV NOTE_UNREADABLE REFUSED_BLOCKED NO_HELD STATE_UNREADABLE CHAIN_BROKEN " ] && ok "--outcomes lists every code" || no "--outcomes" "$OUT"
+[ "$check_lines" = "RULINGS USAGE ENV NOTE_UNREADABLE REFUSED_BLOCKED NO_HELD STATE_UNREADABLE CHAIN_BROKEN NO_OUTCOME " ] && ok "--outcomes lists every code" || no "--outcomes" "$OUT"
 
 # Key cases
 FPR="- Finding for the PR: $K1 [important, score 0.7, final 0.7] (ruled by $S): move the check into the guard"

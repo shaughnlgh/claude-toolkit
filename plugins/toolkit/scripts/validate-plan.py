@@ -8,6 +8,8 @@ Exit codes:
   1  contract violation(s) — each printed as "VIOLATION: ..."
   2  usage error, unreadable path, or malformed/unsupported frontmatter
 
+Each "FINDING: ..." line names a Run status block problem and leaves the exit code unchanged.
+
 Never writes. No network, no vault config, no third-party packages.
 
 Parser scope (deliberate, documented): this is NOT a YAML parser. It parses
@@ -18,6 +20,7 @@ continuations, one level deep). Anything else (block scalars, flow style on
 structured keys, deeper nesting, tab indentation) is rejected with exit 2
 rather than silently misparsed.
 """
+import hashlib
 import os
 import re
 import sys
@@ -180,29 +183,84 @@ def parse_frontmatter(lines):
     return data
 
 
-def strip_fences(body):
-    """Drop fenced code blocks with a small stateful scan (not a regex), so example
-    headings inside a fence don't satisfy the required-section check. A fence opens on
-    a line that is only ``` or ~~~ (3+, optionally indented, optional info string) and
-    closes on a later line of the SAME fence char that is at least as long, with nothing
-    but the fence. An unclosed fence consumes the rest of the body. Not a Markdown parser
-    beyond this."""
-    out, fence_char, fence_len = [], None, 0
-    for line in body.split("\n"):
+def fence_mask(lines):
+    """True for each line inside a fenced code block or on a fence line, by a small
+    stateful scan (not a regex). A fence opens on a line that is only ``` or ~~~ (3+,
+    optionally indented, optional info string) and closes on a later line of the SAME
+    fence char that is at least as long, with nothing but the fence. An unclosed fence
+    covers the rest of the lines. Not a Markdown parser beyond this."""
+    mask, fence_char, fence_len = [], None, 0
+    for line in lines:
         m = re.match(r"^[ \t]*(`{3,}|~{3,})[ \t]*(\S*)[ \t]*$", line)
         if m:
             ch, ln = m.group(1)[0], len(m.group(1))
             if fence_char is None:
-                fence_char, fence_len = ch, ln  # open (drop this line)
-                continue
-            if ch == fence_char and ln >= fence_len and m.group(2) == "":
-                fence_char = None  # close (drop this line)
-                continue
-            # a fence-looking line inside a different/nonclosing fence: it's content, drop
+                fence_char, fence_len = ch, ln
+            elif ch == fence_char and ln >= fence_len and m.group(2) == "":
+                fence_char = None
+            mask.append(True)
             continue
-        if fence_char is None:
-            out.append(line)
-    return "\n".join(out)
+        mask.append(fence_char is not None)
+    return mask
+
+
+def strip_fences(body):
+    """Drop fenced code blocks, so example headings inside a fence don't satisfy the
+    required-section check."""
+    lines = body.split("\n")
+    return "\n".join(l for l, f in zip(lines, fence_mask(lines)) if not f)
+
+
+PLACEHOLDER_SUFFIX = ": in progress"
+
+
+def last_flow_entry(fm):
+    """The last sessions entry, skipping each worker- entry whose summary is exactly
+    "<name>: in progress", or None."""
+    sessions = fm.get("sessions")
+    kept = []
+    for entry in sessions if isinstance(sessions, list) else []:
+        entry = entry if isinstance(entry, dict) else {}
+        name, summary = str(entry.get("name") or ""), str(entry.get("summary") or "")
+        if name.startswith("worker-") and summary == name + PLACEHOLDER_SUFFIX:
+            continue
+        kept.append(entry)
+    return kept[-1] if kept else None
+
+
+STATUS_HEADING = "Run status"
+STATUS_OPEN = "<!-- toolkit:status-block printed from this machine's state file by note-record.py, a hand edit is replaced on the next print -->"
+STATUS_HASH_LINE = "<!-- toolkit:status-block sha256:%s -->"
+STATUS_HASH_RE = re.compile(r"^<!-- toolkit:status-block sha256:([0-9a-f]{64}) -->$")
+CHANGES_HEADING = "Plan Changes During Execution"
+STATUS_HEADING_RE = re.compile(rf"^##\s+{re.escape(STATUS_HEADING)}\s*$")
+
+
+def status_block_hash(inner_lines) -> str:
+    return hashlib.sha256("\n".join(inner_lines).encode("utf-8")).hexdigest()
+
+
+def check_status_block(body, findings):
+    """No heading: an older note, nothing to check. Two headings, a missing marker or a
+    hash that differs: one finding each. Reads no fact out of the block."""
+    lines = body.split("\n")
+    mask = fence_mask(lines)
+    heads = [i for i, l in enumerate(lines) if not mask[i] and STATUS_HEADING_RE.match(l)]
+    if not heads:
+        return
+    if len(heads) > 1:
+        findings.append(f"a second ## {STATUS_HEADING} heading: the next note-record.py write removes it "
+                        "when it holds only a printed block or nothing, and refuses the note when it holds other text")
+    end = next((i for i in range(heads[0] + 1, len(lines)) if not mask[i] and re.match(r"^##\s", lines[i])),
+               len(lines))
+    opens = [i for i in range(heads[0] + 1, end) if not mask[i] and lines[i] == STATUS_OPEN]
+    hashes = [i for i in range(opens[0] + 1, end) if not mask[i] and STATUS_HASH_RE.match(lines[i])] if opens else []
+    if not hashes:
+        findings.append(f"the {STATUS_HEADING} block has no opening or hash marker")
+        return
+    if status_block_hash(lines[opens[0] + 1:hashes[0]]) != STATUS_HASH_RE.match(lines[hashes[0]]).group(1):
+        findings.append(f"the {STATUS_HEADING} block differs from its stored hash, so it was edited by hand: "
+                        "the next note-record.py write prints it again")
 
 
 def section(body, heading):
@@ -229,7 +287,7 @@ def settle_key(rest, open_keys):
 
 
 def change_lines(body):
-    return (section(strip_fences(body), "Plan Changes During Execution") or "").split("\n")
+    return (section(strip_fences(body), CHANGES_HEADING) or "").split("\n")
 
 
 def open_held(body) -> list:
@@ -581,7 +639,7 @@ def main():
     # REMEMBER_LINE_SINCE) --
     remember_exempt = created_date is not None and created_date < REMEMBER_LINE_SINCE
     if status == "completed" and not remember_exempt:
-        changes = section(body_nocode, "Plan Changes During Execution") or ""
+        changes = section(body_nocode, CHANGES_HEADING) or ""
         lines = REMEMBER_LINE_RE.findall(changes)
         if not lines or lines[-1]:
             violations.append("status completed requires a Remember: line under "
@@ -593,6 +651,10 @@ def main():
     if re.search(r"\[\[\s*mr-description(\s|\]|\|)", body):
         violations.append("links the retired mr-description artifact (removed from the contract)")
 
+    findings = []
+    check_status_block(body, findings)
+    for f in findings:
+        print(f"FINDING: {f}")
     if violations:
         for v in violations:
             print(f"VIOLATION: {v}")

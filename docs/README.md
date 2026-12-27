@@ -72,6 +72,8 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0041`](decisions/0041-watcher-scripts-take-a-test-clock.md): Watcher scripts take a test clock.
 - [`0042`](decisions/0042-the-lead-reads-back-the-users-typed-words.md): The lead reads back the user's typed words. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md).
 - [`0043`](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md): The ship spawn folder comes from the lead's worktree fact. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md) and [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
+- [`0044`](decisions/0044-the-plan-note-shows-a-status-block-printed-from-the-state-file.md): The plan note shows a status block printed from the state file.
+- [`0045`](decisions/0045-flows-route-on-the-flow-outcome-fact.md): Flows route on the flow-outcome fact. Amends [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
 
 ## Context notes
 
@@ -81,6 +83,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-hooks-test-suite.md`](context/context-hooks-test-suite.md): Hooks test suite.
 - [`context-macos-script-portability.md`](context/context-macos-script-portability.md): macOS script portability.
 - [`context-model-routing.md`](context/context-model-routing.md): Model routing.
+- [`context-note-line-kinds.md`](context/context-note-line-kinds.md): Note line kinds.
 - [`context-plan-note-section-checks.md`](context/context-plan-note-section-checks.md): Plan note section checks.
 - [`context-plugin-packaging.md`](context/context-plugin-packaging.md): Plugin packaging.
 - [`context-review-scoring.md`](context/context-review-scoring.md): Review scoring.

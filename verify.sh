@@ -155,6 +155,7 @@ bg_add ship-opening "$ROOT" bash "$P/scripts/tests/ship-opening/run-tests.sh"
 both_add worker-spawn "$ROOT" "$P/scripts/tests/worker-spawn/run-tests.sh"
 both_add worker-records "$ROOT" "$P/scripts/tests/worker-records/run-tests.sh"
 both_add state "$ROOT" "$P/scripts/tests/state/run-tests.sh"
+both_add note-record "$ROOT" "$P/scripts/tests/note-record/run-tests.sh"
 both_add worktree-fact "$ROOT" "$P/scripts/tests/worktree-fact/run-tests.sh"
 both_add read-back "$ROOT" "$P/scripts/tests/read-back/run-tests.sh"
 both_add worker-remove "$ROOT" "$P/scripts/tests/worker-remove/run-tests.sh"
@@ -553,17 +554,18 @@ if [[ "$pa_sec" == *'git worktree add'* ]] && [[ "$pa_sec" == *'only while it si
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\./p' "$P/skills/ship-flow/SKILL.md")"
 if [[ "$sf1" == *'<planName>: run the closing cleanup'* ]] && [[ "$sf1" == *'or the closing cleanup'* ]] && grep -qF 'read rule 5 first and no other rule' "$P/skills/ship-flow/SKILL.md" && grep -qF '<planName>: run the closing cleanup' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow section 1 accepts the closing cleanup ask on a completed note and section 3 reads only rule 5 for it"; else no "closing cleanup ask missing from ship-flow section 1 or section 3, or from plan-guide"; fi
 if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKILL.md" && grep -qF 'Closing step owed:' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow and plan-guide carry the same Closing step owed: literal"; else no "Closing step owed: literal missing from ship-flow or plan-guide"; fi
-ph_ef="$(grep -F 'That entry skips every spawn placeholder entry' "$P/skills/execute-flow/SKILL.md" | head -1)"
-ph_so="$P/scripts/ship-opening.py"
-if [[ "$ph_ef" == *"\`<that entry's name>: in progress\`"* ]] && grep -qF "startswith('worker-')" "$ph_so" && grep -qF "': in progress'" "$ph_so" && grep -qF ': in progress\"' <<<"$(grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh")"; then ok "execute-flow section 1 defines the spawn placeholder skip as '<name>: in progress', ship-opening.py skips the same worker- entries, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip missing from execute-flow section 1 or ship-opening.py, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
-if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py record *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py and brief-items.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py or brief-items.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
+ph_ef="$(sed -n '/^## 1\. /,/^## 2\. /p' "$P/skills/execute-flow/SKILL.md")"
+ph_vp="$(sed -n '/^def last_flow_entry/,/^def /p' "$P/scripts/validate-plan.py")"
+ph_def='^[[:space:]]*PLACEHOLDER_SUFFIX[[:space:]]*='
+if [[ "$ph_ef" == *'note-record.py outcome'* ]] && [[ "$ph_vp" == *'startswith("worker-")'* ]] && [[ "$ph_vp" == *'PLACEHOLDER_SUFFIX'* ]] && grep -qxF 'PLACEHOLDER_SUFFIX = ": in progress"' "$P/scripts/validate-plan.py" && grep -qF 'last_flow_entry(' "$P/scripts/ship-opening.py" && grep -qF 'last_flow_entry(' "$P/scripts/note-record.py" && ! grep -qE "$ph_def" "$P/scripts/ship-opening.py" "$P/scripts/note-record.py" && grep -qF ': in progress\"' <<<"$(grep -F 'print ind "  summary: ' "$P/scripts/worker-spawn.sh")"; then ok "execute-flow section 1 names note-record.py outcome, validate-plan.py last_flow_entry skips the worker- entries whose summary is '<name>: in progress', ship-opening.py and note-record.py call it and define no PLACEHOLDER_SUFFIX, and worker-spawn.sh writes that summary"; else no "spawn placeholder skip: execute-flow section 1 lacks note-record.py outcome, validate-plan.py last_flow_entry lost the ': in progress' skip, ship-opening.py or note-record.py does not call it or defines PLACEHOLDER_SUFFIX, or worker-spawn.sh no longer writes the ': in progress' summary"; fi
+if grep -qF 'scripts/seat-queue.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/seat-queue.sh <join|leave|list|wait>' "$P/commands/setup.md" && grep -qF 'scripts/worker-spawn.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-watch.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-remove.sh *)' "$P/commands/setup.md" && grep -qF 'scripts/worker-records.py record *)' "$P/commands/setup.md" && grep -qF 'scripts/lead-next.py *)' "$P/commands/setup.md" && grep -qF 'scripts/brief-items.py *)' "$P/commands/setup.md" && grep -qF 'scripts/note-record.py record *)' "$P/commands/setup.md" && grep -qF 'scripts/note-record.py print *)' "$P/commands/setup.md" && grep -qF 'scripts/note-record.py outcome *)' "$P/commands/setup.md" && grep -qF '[--lead <sessionId>]' "$P/commands/setup.md" && grep -qF 'claude --bg' "$P/commands/setup.md"; then ok "setup offers the prompt-free seat-queue, worker script, worker-records.py, lead-next.py, brief-items.py and three note-record.py rules, the seat-queue usage line with its lead flag, and checks for claude --bg"; else no "setup lacks the seat-queue, worker script, worker-records.py, lead-next.py, brief-items.py or note-record.py allow rules, the seat-queue usage line or its lead flag, or the claude --bg check"; fi
 su_rules="$(sed -n '/^## Rules$/,$p' "$P/commands/setup.md")"
 su_doc="$(sed -n '/^### `\/toolkit:setup`$/,/^### `\/toolkit:topic`$/p' "$ROOT/docs/commands.md")"
 su_miss=""
 for t in 'AskUserQuestion' '(Recommended)' 'yes <name>' 'pending (human)' 'protect-files.sh'; do [[ "$su_rules" == *"$t"* ]] || su_miss="${su_miss} rules:'${t}'"; done
 for t in 'AskUserQuestion' 'yes <name>' 'pending (human)'; do [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} docs:'${t}'"; done
 grep -qF 'yes <name>' "$P/doctrine/git-safety.md" || su_miss="${su_miss} git-safety:'yes <name>'"
-for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout' 'lead next rule' 'brief items rule' 'Toolkit Scripts lead lines' 'state rules replacement'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
+for t in 'Toolkit Scripts watch-mr line' 'Toolkit Scripts topic-index line' 'replace Own PR Merge' 'replace Own MR Merge' 'rewrite repository environment entries' 'worker scripts rules' 'Toolkit Scripts worker lines' 'Toolkit Scripts worker-spawn line' 'Toolkit Scripts seat-queue lead flag' 'remove askUserQuestionTimeout' 'lead next rule' 'brief items rule' 'Toolkit Scripts lead lines' 'state rules replacement' 'note record rules'; do grep -qF "$t" "$P/commands/setup.md" && [[ "$su_doc" == *"$t"* ]] || su_miss="${su_miss} offer:'${t}'"; done
 [ -z "$su_miss" ] && ok "setup's Rules, its doc and git-safety state the yes <name> line, the Rules and doc the question form and the other-session rule, the Rules the file guard confirm, and setup and its doc name the new offers" || no "setup question wording missing:${su_miss}"
 su_old=""
 [[ "$su_rules" == *'Never ask through AskUserQuestion'* ]] && su_old="${su_old} rules:'Never ask through AskUserQuestion'"
@@ -693,7 +695,6 @@ done
 [ -z "$dq_miss" ] && ok "crawl always asks the route with the four route labels, hands the straight to execute route to execution-guide, and no skill, doctrine, doc or site page keeps the old no-plan wording" || no "route question:${dq_miss}"
 dr_sec="$(sed -n '/^## Straight to execute$/,/^## Runtime-Evidence Debugging$/p' "$P/skills/execution-guide/SKILL.md")"
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/ship-flow/SKILL.md")"
-sf_fm="$(sed -n '2,/^---$/p' "$P/skills/ship-flow/SKILL.md")"
 dr_miss=""
 for t in 'Step done: <step>: <evidence>' 'Step skipped: <step>:' 'Step later: <step>:' 'Done:' 'Owed:' 'CAPTURE_PROMPT' 'skills/red-team/SKILL.md' 'Remember: skipped' 'route: execute' 'a note that reads `direct-drive` or `direct-chain` opens as `route: execute`' 'direct-route finished:' 'so a reply that leaves a step for later starts no ship flow' 'The ship flow runs only when every step is done, is deferred to the seat, or carries a `Step skipped:` line' 'A `Step later:` step counts as owed here' 'in plain text and never through AskUserQuestion' 'A non-empty `dead` fails the step' 'no `Changed path:` line names' 'keep that record unchanged' 'whether to build on it or on a fresh branch' 'A build worker goes on from the first owed step' 'Worker status bullet'
 do
@@ -707,11 +708,10 @@ for t in 'this skill ends here, after step 6' 'every `confirmed` finding counts 
 do
   grep -qF -- "$t" "$P/skills/red-team/SKILL.md" || dr_miss="${dr_miss} red-team:'${t}'"
 done
-[[ "$sf1" == *'direct-route finished:'* ]] || dr_miss="${dr_miss} ship-flow section 1:'direct-route finished:'"
+[[ "$sf1" == *'`direct-finished`'* ]] || dr_miss="${dr_miss} ship-flow section 1 accepted codes:'direct-finished'"
 [[ "$sf1" == *'first load `execution-guide`'* ]] || dr_miss="${dr_miss} ship-flow section 1:'first load \`execution-guide\`'"
 grep -qF 'the heading `Direct route steps skipped`' "$P/skills/ship-flow/SKILL.md" || dr_miss="${dr_miss} ship-flow preview:'Direct route steps skipped'"
-[[ "$sf_fm" == *'direct-route finished:'* ]] || dr_miss="${dr_miss} ship-flow description:'direct-route finished:'"
-[ -z "$dr_miss" ] && ok "execution-guide defines the direct route's steps, step lines, two modes and closing record, plan-guide defines the route key and the step lines, red-team hands its doc and remember passes to the direct route, and ship-flow accepts the direct-route finished: prefix the direct route writes" || no "direct route:${dr_miss}"
+[ -z "$dr_miss" ] && ok "execution-guide defines the direct route's steps, step lines, two modes and closing record, plan-guide defines the route key and the step lines, red-team hands its doc and remember passes to the direct route, and ship-flow section 1 lists the direct-finished code the direct route records among its accepted codes" || no "direct route:${dr_miss}"
 pb_doc="$(sed -n '/^## plan-builder\.js$/,/^## execute-runner\.js$/p' "$ROOT/docs/workflows.md")"
 tl_miss=""
 for t in 'a.discoveryOnly' 'a.skipDiscovery' 'a.grill' 'PLAN_CONTEXT'; do grep -qF "$t" "$P/workflows/plan-builder.js" || tl_miss="${tl_miss} plan-builder.js:'${t}'"; done
@@ -913,7 +913,7 @@ want "override refuses an agent override when hooks/lib/component-names.sh is mi
 rm -rf "$onh"
 
 echo "== Plan validator =="
-take "plan-validator fixture suite" validate-plan 91
+take "plan-validator fixture suite" validate-plan 97
 take "brief-validator fixture suite" validate-brief 21
 
 echo "== Topic recall =="
@@ -933,8 +933,18 @@ take "several-repos commands suite" several-repos 64
 
 echo "== git-ro execution boundary =="
 take "git-ro behavior suite" git-ro 12
-python3 "$P/scripts/validate-plan.py" "$P/scripts/tests/validate-plan/fixtures/2026-01-01-example-feature/plan - example-feature.md" >/dev/null 2>&1
+python3 -I "$P/scripts/validate-plan.py" "$P/scripts/tests/validate-plan/fixtures/2026-01-01-example-feature/plan - example-feature.md" >/dev/null 2>&1
 code "validate-plan accepts a canonical plan" "$?" 0
+vi_hits="$(grep -rnE --exclude-dir=__pycache__ --exclude-dir=node_modules 'python3[[:space:]]+[^-[:space:]][^[:space:]]*validate-plan[.]py' "$P" "$ROOT/docs" "$ROOT/verify.sh" "$ROOT/functional-test.sh")"; vi_rc=$?
+# A call through a variable set to a validate-plan.py path is checked in the file that sets it.
+while IFS= read -r vv; do
+  [ -n "$vv" ] || continue
+  vn="$(printf '%s' "${vv#*:}" | sed -E 's/^[[:space:]]*(local |export )?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/')"
+  vh="$(grep -nE "python3[[:space:]]+\"?\\\$\\{?$vn([^A-Za-z0-9_]|\$)" "${vv%%:*}" | sed "s|^|${vv%%:*}:|")"
+  [ -z "$vh" ] || vi_hits="$(printf '%s\n%s\n' "$vi_hits" "$vh" | grep .)"
+done <<< "$(grep -rEo --exclude-dir=__pycache__ --exclude-dir=node_modules '^[[:space:]]*(local |export )?[A-Za-z_][A-Za-z0-9_]*="[^"]*validate-plan[.]py"$' "$P" "$ROOT/docs" "$ROOT/verify.sh" "$ROOT/functional-test.sh")"
+vi_hits="$(printf '%s\n' "$vi_hits" | sed "s|^$ROOT/||" | cut -c1-120 | tr '\n' ';')"; vi_hits="${vi_hits%;}"; [ "$vi_rc" -le 1 ] || vi_hits="$vi_hits (grep could not read the tree, exit $vi_rc)"
+[ -z "$vi_hits" ] && ok "every python3 call of validate-plan.py in plugins, docs, verify.sh and functional-test.sh, by path or through a variable, passes -I" || no "a python3 call of validate-plan.py lacks -I: $vi_hits"
 
 echo "== seat-check holder rule =="
 take "seat-check behavior suite" seat-check 21
@@ -1067,6 +1077,7 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
 both_take "state behavior suite" state 369
+both_take "note-record behavior suite" note-record 184
 both_take "worktree-fact behavior suite" worktree-fact 41
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
@@ -1128,23 +1139,27 @@ for x in sorted(flow - table):
 for x in sorted(table - flow):
     bad("table", "FLOW_OUTCOMES lacks %s" % " -> ".join(x))
 prefixes = tuple(p for p, _ in flow)
-# Accepted codes: the opening's ACCEPTED holds the codes whose prefix starts with a ship-flow accepted prefix, and no other.
-am = re.search(r"none of the five accepted prefixes (.*?), the opening prints", read(sf))
-listed = tuple(re.findall(r"`([^`]+)`", am.group(1))) if am else ()
-want = {c for p, c in flow if listed and p.startswith(listed)}
-if not listed or set(const(so, "ACCEPTED")) != want:
-    bad("accepted", "ACCEPTED %s, the ship-flow accepted prefixes give %s" % (sorted(const(so, "ACCEPTED")), sorted(want)))
+# Accepted codes: the opening's ACCEPTED equals the backticked codes ship-flow lists after none of the accepted codes.
+am = re.search(r"none of the accepted codes (.*?), the opening prints", read(sf))
+listed = set(re.findall(r"`([^`]+)`", am.group(1))) if am else set()
+if not listed or set(const(so, "ACCEPTED")) != listed:
+    bad("accepted", "ACCEPTED %s, the ship-flow accepted codes %s" % (sorted(const(so, "ACCEPTED")), sorted(listed)))
 for c in sorted(set(const(so, "EXECUTE_OWNED")) - {c for _, c in flow}):
     bad("accepted", "EXECUTE_OWNED holds %s, which FLOW_OUTCOMES lacks" % c)
-# Flow literals and the summary write clause, over every markdown file under skills, doctrine, templates and commands.
+# Flow literals, the summary write clause and the summary reader phrases, over every markdown file under skills, doctrine, templates and commands.
 phrases = ("with the summary", "set the summary", "sets the summary", "record the summary", "records the summary", "rewrite the summary",
-           "the summary begins", "the summary is", "summary to", "summary to begin", "the session entry", "set the")
+           "the summary begins", "the summary is", "summary to", "summary to begin", "the session entry", "set the", "record the",
+           "summary, which begins", "whose summary")
 write_re = re.compile(r"(?:%s)\s*`" % "|".join(re.escape(p) for p in phrases), re.I)
 used, clause_n = set(), 0
+readers = ("last summary", "entry summary", "entry's summary", "summary that begins", "summary of `", "summary of the last entry")
 for d in ("skills", "doctrine", "templates", "commands"):
     for f in sorted(glob.glob(os.path.join(plug, d, "**", "*.md"), recursive=True)):
         for i, l in enumerate(read(f).split("\n"), 1):
             lits = re.findall(r"`([^`\n]+)`", l)
+            low = l.lower()
+            if "summary of the last entry" in low or "the last summary is" in low or (any(r in low for r in readers) and any(lit.startswith(prefixes) for lit in lits)):
+                bad("reader", "%s:%d" % (os.path.relpath(f, plug), i))
             for lit in lits:
                 if re.match(r"(execute-flow|seat-run|direct-route|ship-flow) [a-z]", lit):
                     hit = [p for p in prefixes if lit.startswith(p)]
@@ -1153,11 +1168,23 @@ for d in ("skills", "doctrine", "templates", "commands"):
                         bad("literal", "%s:%d `%s` starts with no table prefix" % (os.path.relpath(f, plug), i, lit))
             if any(lit.startswith(prefixes) for lit in lits) and write_re.search(l):
                 clause_n += 1
-                if "flow outcome rule" not in l.lower():
+                if "outcome record rule" not in l.lower():
                     bad("clause", "%s:%d" % (os.path.relpath(f, plug), i))
 for p in sorted(set(prefixes) - used):
     bad("literal", "table prefix %s starts no backticked literal" % p)
 out.append("clause-lines\t%d" % clause_n)
+# Section 1 of execute-flow routes on the note-record.py outcome read, and only note-record.py among the shipped scripts holds the start-work: literal.
+ef1 = re.search(r"^## 1\. .*?\n(.*?)(?=^## 2\.)", read(os.path.join(plug, "skills", "execute-flow", "SKILL.md")), re.S | re.M)
+if not ef1 or "note-record.py outcome" not in ef1.group(1):
+    bad("section1", "execute-flow section 1 does not name note-record.py outcome")
+for lit in (re.findall(r"`([^`\n]+)`", ef1.group(1)) if ef1 else ()):
+    if lit.startswith(prefixes):
+        bad("section1", "execute-flow section 1 holds `%s`" % lit)
+for d, ds, fs in os.walk(os.path.join(plug, "scripts")):
+    ds[:] = [x for x in ds if x not in ("tests", "__pycache__")]
+    for x in fs:
+        if x != "note-record.py" and "start-work:" in read(os.path.join(d, x)):
+            bad("section1", "scripts/%s holds start-work:" % os.path.relpath(os.path.join(d, x), os.path.join(plug, "scripts")))
 # Copy set: section 1 names each entry, and every .py, .sh or SKILL.md name the four scripts hold sits in COPY_SET.
 copy = const(so, "COPY_SET")
 sf_text = read(sf)
@@ -1168,7 +1195,7 @@ for e in copy:
     if not s1 or e not in s1.group(1):
         bad("copyset", "ship-flow section 1 does not name %s" % e)
 names = {os.path.basename(e) for e in copy}
-for p in (so, ob, st, os.path.join(plug, "scripts", "validate-plan.py")):
+for p in (so, ob, st, os.path.join(plug, "scripts", "validate-plan.py"), os.path.join(plug, "scripts", "note-record.py")):
     for n in ast.walk(ast.parse(read(p))):
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith((".py", ".sh", "SKILL.md")) and os.path.basename(n.value) not in names:
             bad("copyset", "%s:%d names %s, which COPY_SET lacks" % (os.path.basename(p), n.lineno, n.value))
@@ -1226,15 +1253,93 @@ so_report dual "every dual write: marker under plugins/toolkit has a row in the 
 so_report table "plan-guide's Summary prefix table equals state.py FLOW_OUTCOMES both ways"
 so_report literal "every backticked flow literal under skills, doctrine, templates and commands starts with a table prefix, and every table prefix starts one"
 so_n="$(printf '%s\n' "$so_out" | awk -F '\t' '$1 == "clause-lines" { print $2 }')"
-if [ "${so_n:-0}" -ge 19 ]; then so_report clause "each of the ${so_n} summary write lines names the flow outcome rule"; else no "the summary write clause check matched ${so_n:-0} lines, fewer than 19"; fi
-so_report accepted "ship-opening.py ACCEPTED equals the codes of the ship-flow accepted prefixes, and EXECUTE_OWNED names only FLOW_OUTCOMES codes"
-so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py, validate-plan.py and vault-fs.sh name by path sits in COPY_SET, apart from the plan-index.py and vault-index.py that only the index and topic-index arms of vault-fs.sh run"
+if [ "${so_n:-0}" -ge 19 ]; then so_report clause "each of the ${so_n} summary write lines names the outcome record rule"; else no "the summary write clause check matched ${so_n:-0} lines, fewer than 19"; fi
+so_report reader "no line under skills, doctrine, templates or commands reads a summary by its table prefix, copies the summary of the last entry or says the last summary is"
+so_report section1 "execute-flow section 1 names note-record.py outcome and holds no backticked table prefix, and only note-record.py among the shipped scripts holds start-work:"
+so_report accepted "ship-opening.py ACCEPTED equals the backticked codes after none of the accepted codes in ship-flow, and EXECUTE_OWNED names only FLOW_OUTCOMES codes"
+so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py, validate-plan.py, note-record.py and vault-fs.sh name by path sits in COPY_SET, apart from the plan-index.py and vault-index.py that only the index and topic-index arms of vault-fs.sh run"
 so_report copyroot "every <copy-root>/<path> in ship-flow and plan-guide names a COPY_SET file"
 so_report seat "ship-opening.py names Seat: worktree only in the function that carries dual write: seat-worktree, and lib/observe.py never names it"
 so_report names "ship-opening.py and lib/observe.py name no Module checkout: line and no merge-permission-recorded kind"
 so_report proc "only lib/observe.py read names subprocess, and neither opening file names os.system, os.popen, os.exec, os.spawn or pty"
 so_mg="$(grep -lF 'ship-opening' "$P/hooks/merge-guard.sh" "$P"/hooks/lib/* 2>/dev/null)"
 [ -z "$so_mg" ] && ok "hooks/merge-guard.sh and hooks/lib name no ship-opening" || no "ship-opening named in: $(printf '%s' "$so_mg" | tr '\n' ' ' | sed "s#$P/##g")"
+# One pass over the note line kinds table and state.py KINDS prints "<check>\t<problem>" lines, and nothing when both hold.
+nl_checks() {
+  python3 -I - "$@" <<'PY'
+import importlib.util, os, re, sys
+root, plug = sys.argv[1], sys.argv[2]
+def read(p):
+    with open(p, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+spec = importlib.util.spec_from_file_location("toolkit_state_verify", os.path.join(plug, "scripts", "state.py"))
+st = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(st)
+doc = os.path.join(root, "docs", "context", "context-note-line-kinds.md")
+text = read(doc) if os.path.isfile(doc) else ""
+sec = re.search(r"^## Note line kinds\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+outside = re.search(r"^## Outside this list\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+rows = [l for l in (sec.group(1).split("\n") if sec else []) if l.startswith("|")][2:]
+moves = {"execute run", "seat run and worktree", "ship flow", "straight to execute"}
+stems, readers, named = set(), set(), set()
+for r in rows:
+    cells = [c.strip() for c in r.strip().strip("|").split("|")]
+    if len(cells) != 5:
+        print("kinds\t%d cells, wanted 5: %s" % (len(cells), r[:60]))
+        continue
+    stem = cells[0].strip("`").split("<")[0].rstrip()
+    stems.add(stem.rstrip(":").strip().casefold())
+    if cells[4] not in moves:
+        print("kinds\t%s Moves with %s" % (cells[0], cells[4]))
+    if cells[3] != "none" and cells[3] not in st.KINDS:
+        print("kinds\t%s Fact kind %s is no KINDS name" % (cells[0], cells[3]))
+    for i in (1, 2):
+        for f in re.findall(r"`([^`]+)`", cells[i]):
+            named.add(f)
+            if i == 2:
+                readers.add(f)
+            if not os.path.isfile(os.path.join(root, f)):
+                print("kinds\t%s names %s, which does not exist" % (cells[0], f))
+            elif stem not in read(os.path.join(root, f)):
+                print("kinds\t%s names %s, which lacks %s" % (cells[0], f, stem))
+if len(rows) < 50:
+    print("kinds\tthe table holds %d rows, fewer than 50" % len(rows))
+named |= set(re.findall(r"`([^`]+)`", outside.group(1))) if outside else set()
+for top in ("scripts", "hooks", "workflows", "skills"):
+    for d, ds, fs in os.walk(os.path.join(plug, top)):
+        ds[:] = [x for x in ds if x not in ("tests", "__pycache__", "node_modules")]
+        for x in fs:
+            p = os.path.join(d, x)
+            rel = os.path.relpath(p, root)
+            if (top != "skills" or x == "SKILL.md") and "Plan Changes During Execution" in read(p) and rel not in (named if top == "skills" else readers):
+                print("kinds\t%s holds Plan Changes During Execution and the table does not name it" % rel)
+for k, v in st.KINDS.items():
+    if v.get("label") and v["label"].strip().casefold() in stems:
+        print("label\tKINDS %s label %s equals a Line kind stem" % (k, v["label"]))
+PY
+}
+nl_out="$(nl_checks "$ROOT" "$P" 2>&1)"; nl_rc=$?
+# nl_report: key, pass sentence. Reports the problems that one pass found under that key.
+nl_report() {
+  local hits; hits="$(printf '%s\n' "$nl_out" | awk -F '\t' -v k="$1" '$1 == k { print $2 }')"
+  if [ "$nl_rc" = 0 ] && [ -z "$hits" ]; then ok "$2"; else no "$2 -> $(printf '%s' "${hits:-$nl_out}" | tr '\n' ';')"; fi
+}
+nl_report kinds "the note line kinds table has five cells per row, a known Moves with and Fact kind, at least 50 rows, every named file holds its literal, and it names every script, hook, workflow and SKILL.md that holds Plan Changes During Execution"
+nl_report label "no state.py KINDS label equals a note line kind"
+# The status block markers stay in validate-plan.py and the tests, note-record.py takes the section heading from validate-plan.py, and no hook, workflow, agent or template names the Run status heading.
+sb_hits="$(grep -rlF --exclude-dir=__pycache__ 'toolkit:status-block' "$P" | grep -vE "^$P/scripts/(validate-plan[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"
+grep -qF 'Plan Changes During Execution' "$P/scripts/note-record.py" && sb_hits="${sb_hits}scripts/note-record.py:'Plan Changes During Execution' "
+sb_hits="${sb_hits}$(grep -rlF 'Run status' "$P/hooks" "$P/workflows" "$P/agents" "$P/templates" 2>/dev/null | sed "s|^$P/||" | tr '\n' ' ')"
+[ -z "$sb_hits" ] && ok "only validate-plan.py and the tests name toolkit:status-block, note-record.py holds no Plan Changes During Execution literal, and no hook, workflow, agent or template names Run status" || no "status block marker or heading named outside its home: $sb_hits"
+# The no-fact sentence and the summary-differs detail each have one definition, in state.py, and each fact reader quotes them.
+nf_hits="$(grep -rlE --exclude-dir=__pycache__ --exclude-dir=tests '(NO_FACT_CAUSES|SUMMARY_DIFFERS_DETAIL)[[:space:]]*=' "$P/scripts" | grep -vxF "$P/scripts/state.py" | sed "s|^$P/||" | tr '\n' ' ')"
+for f in ship-opening.py run-rulings.py note-record.py; do grep -qF 'NO_FACT_CAUSES' "$P/scripts/$f" || nf_hits="${nf_hits}scripts/${f}:missing "; done
+for f in ship-opening.py note-record.py; do grep -qF 'ST.SUMMARY_DIFFERS_DETAIL' "$P/scripts/$f" || nf_hits="${nf_hits}scripts/${f}:no SUMMARY_DIFFERS_DETAIL "; done
+[ -z "$nf_hits" ] && ok "only state.py defines NO_FACT_CAUSES and SUMMARY_DIFFERS_DETAIL, ship-opening.py, run-rulings.py and note-record.py each name NO_FACT_CAUSES, and ship-opening.py and note-record.py each name SUMMARY_DIFFERS_DETAIL" || no "NO_FACT_CAUSES or SUMMARY_DIFFERS_DETAIL defined outside state.py or not named by a reader: $nf_hits"
+# The run id files note-record.py reads carry the names execute-flow writes them under.
+rf_miss=""; for f in $(grep -oE '"[a-z-]+-%s[.]runid"' "$P/scripts/note-record.py" | tr -d '"' | sed 's/%s/<planName>/'); do grep -qF "<scratchpad>/$f" "$P/skills/execute-flow/SKILL.md" || rf_miss="$rf_miss $f"; done
+[ "$(grep -oE '"[a-z-]+-%s[.]runid"' "$P/scripts/note-record.py" | grep -c .)" -eq 2 ] || rf_miss="$rf_miss (note-record.py RUNID_FILES does not hold two forms)"
+[ -z "$rf_miss" ] && ok "execute-flow names each run id file note-record.py reads" || no "a run id file note-record.py reads is not named by execute-flow:$rf_miss"
 if grep -qF 'scripts/ship-opening.py *)' "$P/commands/setup.md" && ! grep -qF 'ship-opening.py open' "$P/commands/setup.md"; then ok "setup offers the ship opening allow rule and never names ship-opening.py open"; else no "setup lacks the ship opening allow rule or names ship-opening.py open"; fi
 # The ship opening is a script with no agent, so the public pages must not describe a verifier reading the host.
 if [ ! -f "$ROOT/docs/skills.md" ]; then no "docs/skills.md is missing"; elif [ ! -f "$ROOT/site/walkthrough-ship.html" ]; then no "site/walkthrough-ship.html is missing"; elif ! grep -qF 'through one verifier' "$ROOT/docs/skills.md" && ! grep -qF 'One verifier reads the host' "$ROOT/site/walkthrough-ship.html"; then ok "docs/skills.md and the ship walkthrough name no verifier for the ship opening reads"; else no "docs/skills.md or site/walkthrough-ship.html still says a verifier makes the ship opening reads"; fi
@@ -1425,6 +1530,10 @@ seam="${seam# }$(grep -nF 'TOOLKIT_OPENING_TEST_CALL' "$P/scripts/ship-opening.p
 seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_TEST_CLOCK' "$P")"; seam_rc=$?
 seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(lib/test-clock[.]sh|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
 seam="${seam# }"; [ -z "$seam" ] && ok "only scripts/lib/test-clock.sh and the tests name TOOLKIT_TEST_CLOCK" || no "a shipped file names the test clock variable: $seam"
+# Permanent: the note record test seam stays in note-record.py and the tests.
+seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_NOTE_RECORD_TEST_BETWEEN' "$P")"; seam_rc=$?
+seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(note-record[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
+seam="${seam# }"; [ -z "$seam" ] && ok "only note-record.py and the tests name TOOLKIT_NOTE_RECORD_TEST_BETWEEN" || no "a shipped file names the note record test seam: $seam"
 # Permanent: grep -q exits at its first match, so under pipefail a writer piped into it can die of SIGPIPE and fail a green case.
 gq_cmd='((command|env|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]|;&()]*/)?[ef]?grep([[:space:]]+-[-A-Za-z0-9]+)*[[:space:]]+(-[A-Za-z0-9]*q[A-Za-z0-9]*|--quiet|--silent)([[:space:]]|$)'
 gq_files=("$ROOT/verify.sh"); while IFS= read -r f; do gq_files+=("$f"); done < <(find "$P/hooks/tests" "$P/scripts/tests" "$P/workflows/tests" -name fixtures -prune -o -type f \( -name '*.sh' -o -path '*/stubs/*' \) -print | sort)
@@ -1750,7 +1859,7 @@ if so_has "$so11d" '<name>: Seat fix:' && so_has "$so11b" 'before any push'; the
 if so_has "$so11c" 'Seat run blocked: the run left paths that no fix wrote'; then ok "seat order: a direct seat run stops on a stray path that no fix wrote"; else no "seat order: section 11c lost the stray path stop"; fi
 if so_has "$(sed -n '/^### Validation Steps$/,/^### Reuse check/p' "$P/skills/plan-guide/SKILL.md")" 'only from the main checkout'; then ok "seat order: plan-guide Validation Steps names the main-checkout-only step"; else no "seat order: plan-guide Validation Steps lost only from the main checkout"; fi
 if grep -qF -e '--lead' "$P/scripts/seat-queue.sh" && grep -qF 'the own lead holds no seat' "$P/scripts/seat-queue.sh" && so_has "$so_orseat" 'holds no seat'; then ok "seat order: seat-queue.sh drops the own lead from the holders and the orchestration Seat bullet says the run's lead holds no seat"; else no "seat order: seat-queue.sh lost the --lead holder rule or the orchestration Seat bullet lost holds no seat"; fi
-if so_has "$EG_DIRECT" 'direct-route finished: seat fix' && so_has "$(cat "$OR")" 'direct-route finished: seat fix' && so_has "$(sed -n '/^## 3b\. /,/^## 4\. /p' "$P/skills/ship-flow/SKILL.md")" 'no `seatHold` and no `mergeCheck`' && so_has "$so1" 'still equals its last'; then ok "seat order: the fix loop rules are named in execution-guide, orchestration, ship-flow 3b and execute-flow section 1"; else no "seat order: a fix loop rule is missing from execution-guide, orchestration, ship-flow 3b or execute-flow section 1"; fi
+if so_has "$EG_DIRECT" 'direct-route finished: seat fix' && so_has "$(cat "$OR")" 'direct-finished-seat-fix' && so_has "$(sed -n '/^## 3b\. /,/^## 4\. /p' "$P/skills/ship-flow/SKILL.md")" 'no `seatHold` and no `mergeCheck`' && so_has "$so1" 'still equals its last'; then ok "seat order: the fix loop rules are named in execution-guide, orchestration, ship-flow 3b and execute-flow section 1"; else no "seat order: a fix loop rule is missing from execution-guide, orchestration, ship-flow 3b or execute-flow section 1"; fi
 if so_has "$so11d" 'Seat fix commit:' 'git commit -F -' && [[ "$so11d" != *'new shipping record'* ]] && so_has "$EG_DIRECT" 'Seat fix commit:' && so_has "$so_flows" 'seat fix commit' 'only on a note whose ceiling is' && so_has "$so_gloss" 'seat fix commit'; then ok "seat order: the seat fix commit is named in section 11d, execution-guide, git-safety Flows and the glossary Flow entry"; else no "seat order: the seat fix commit is missing from section 11d, execution-guide, git-safety Flows or the glossary Flow entry, or 11d names a new shipping record"; fi
 if grep -qE '^  seat\)' "$ROOT/functional-test.sh"; then ok "seat order: functional-test.sh dispatches a seat) mode"; else no "seat order: functional-test.sh has no seat) mode"; fi
 if grep -qF 'if (!SEAT_RUN) {' "$P/workflows/execute-runner.js" && grep -qF 'if (!blocked.length && !SEAT_RUN) {' "$P/workflows/execute-runner.js"; then ok "seat guard: the runner skips the doc pass and the remember pass on a seat run"; else no "seat guard: execute-runner.js lost the SEAT_RUN guard on the doc pass or the remember pass"; fi

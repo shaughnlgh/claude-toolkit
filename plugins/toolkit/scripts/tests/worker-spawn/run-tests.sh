@@ -94,7 +94,7 @@ vnote() {  # $1 the sessions block, or - for no sessions key, $2 the lines after
 }
 entry_count() { grep -cF 'name: "worker-execute-proj-12"' "$VNOTE"; }
 name_count() { grep -c 'worker-execute-proj-12' "$VNOTE"; }
-valid() { python3 "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; }
+valid() { python3 -I "$TOOLKIT/scripts/validate-plan.py" "$VNOTE" >/dev/null; }
 seen_before_start() { printf 'cp "%s" "$CASE/seen"\n' "$VNOTE" > "$CASE/onspawn"; }
 trust() { jq -n --arg p "$1" --argjson v "$2" '{projects: {($p): {hasTrustDialogAccepted: $v}}}' > "$HOME/.claude.json"; }
 transcript() {  # $1 file, $2 shared-message number, then the scratchpad paths the transcript names

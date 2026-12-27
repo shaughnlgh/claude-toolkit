@@ -145,7 +145,7 @@ Append the tripwires to Validation Steps and the walk-away checks to Risks, one 
 
 Record the session entry per `plan-guide`, with the id taken from the scratchpad path. When the gate in section 6 sets `status: approved`, the session summary must say that the approval came from the `approveIf` judge and quote the goal sentence, so a reader knows that a model judged the plan against a goal the user wrote and that no human read the note first. Create stubs for unresolved Related Topics per the topic command (`<plugin-root>/commands/topic.md`).
 
-Then run `python3 <plugin-root>/scripts/validate-plan.py "<plan note path>"` and require exit 0. A failure is reported with the validator output, never patched silently.
+Then run `python3 -I <plugin-root>/scripts/validate-plan.py "<plan note path>"` and require exit 0. A failure is reported with the validator output, never patched silently.
 
 ## 6. Gate
 

@@ -4,7 +4,7 @@ summary: Where the toolkit's one local state file lives, its append-only fact la
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-22
+last_reviewed: 2026-12-27
 source_refs:
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/tests/state/run-tests.sh
@@ -12,6 +12,7 @@ source_refs:
   - plugins/toolkit/commands/setup.md
   - plugins/toolkit/scripts/ship-opening.py
   - plugins/toolkit/scripts/worker-records.py
+  - plugins/toolkit/scripts/note-record.py
 ---
 <!-- managed-by: toolkit -->
 
@@ -53,6 +54,8 @@ The `KINDS` list in `state.py` is the one checked list of fact kinds. Each kind 
 - Its version and the field form of every version it still accepts.
 - Its session option, when it has one: `required` takes `--session`, `uuid` takes the writing session's full id, and `env` takes the session from `CLAUDE_CODE_SESSION_ID` for every writer, on `put` and `withdraw`, and prints `REFUSED_WRITER` when that variable is unset or a `--session` or stdin `session` differs from it.
 - Its `requires` rules, when it has them: a field that holds a listed value needs the named optional fields too, else `REFUSED_VALUE` with the expected form, which names the rule.
+- Its `label`, on every plan-scoped kind: the short words that `note-record.py` prints for the kind in a plan note's Run status block. A kind with no label prints its name. No label equals a note line kind, which `verify.sh` checks.
+- Its `history`, on `reviewed-by-user` only: `union`, so the Run status block prints the union of the kind's values over its history, as its reader takes it.
 
 A value with an unknown field, a missing field, a wrong type, or a plan or repo outside the kind's scope prints `REFUSED_VALUE` with the kind's expected form. No kind field is a yes or no answer. A later task adds its kinds to this list with its own suite cases and no layout change. `state.py kinds` lists them.
 
@@ -82,7 +85,7 @@ A `run-ruling` fact settles one held finding of one execute run. `finding` is th
 
 A `seat-worktree` fact records the worktree the lead readied for a plan. Only `worktree-fact.py record` writes it, after its read-only git checks, because `state.py put` refuses the kind from the command line, with the worktree's main checkout as the repo and the worktree path in `worktree`, and the kind carries `session: env`, so the row carries the lead's session from the environment. The ship spawn reads only facts and withdrawals of this kind that the lead's chain wrote, with every session that has a worker entry or a worker transcript dropped from that chain, takes the newest per plan among the facts whose main checkout's folder name is the note's repo key, which must name one main checkout, and accepts the folder only while it is a linked worktree of that checkout under its .claude/worktrees folder and the only worktree that holds the note's branch, so the ship spawn refuses a fact that a worker or a session off the lead's chain wrote under its own id. The row's session is the id in the environment, so this holds only as far as the session id check in [hooks](../hooks.md#block-dangerous-commandssh) keeps a command from setting that id, and a script file that the command runs stays out of that check's sight.
 
-The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins. The plan-guide flow outcome rule holds the same table, and `verify.sh` holds the two equal both ways. A `flow-outcome` fact carries the run id when the flow has one.
+The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins, so `ship-flow stopped: at commit` maps to `ship-stopped-at-commit` and every other `ship-flow stopped:` summary to `ship-stopped`. That table is the code list of the kind's `code` field. A reader treats a code it does not list as not accepted and stops, so a new code needs no kind version. The plan-guide Summary prefix table holds the same rows, and `verify.sh` holds the two equal both ways. `note-record.py record` is the one writer: it puts the fact and writes the summary in one call, and the flows route on the fact, never on the summary. A `flow-outcome` fact carries the run id when the flow has one. `NO_FACT_CAUSES` in `state.py` is the one no-fact sentence: `note-record.py outcome`, the ship opening and `run-rulings.py` each quote it when the plan has no fact on this machine, and `verify.sh` fails when another script defines it.
 
 The two ship repo kinds, `ship-commit` and `ship-post-merge-state`, always carry the ship block's main checkout as the repo and the block's name as `name`, on a one-repo note too, and a reader always passes `--repo <main>` with the name as a key. For a top-level repo that is its main checkout and its name, for an external module its own checkout and the module name, and for a nested module the project's main checkout and the module name, because a nested module has no checkout outside the project worktree. Both survive the removal of the project worktree.
 
@@ -194,33 +197,31 @@ Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo ki
 
 ## Dual-write sites
 
-A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table. The two `ship-opening.py` rows write nothing. One is the one read of both copies, as a check and never as a fallback. The other is the read of the `Seat: worktree` line, whose `seat-worktree` marker names a kind that the lead's readying records through `worktree-fact.py`, and the ship opening's switch to reading that fact belongs to a later task.
+A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table. The `ship-opening.py` row writes nothing. It is the read of the `Seat: worktree` line, whose `seat-worktree` marker names a kind that the lead's readying records through `worktree-fact.py`, and the ship opening's switch to reading that fact belongs to a later task.
 
 | File | Sentence | Kind | Removed when |
 |---|---|---|---|
-| `plugins/toolkit/skills/plan-guide/SKILL.md` | the `sessions` entry summary, through the flow outcome rule | `flow-outcome` | the summary readers read the fact |
 | `plugins/toolkit/skills/plan-guide/SKILL.md` | the Closing step item 3 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 commit sha line | `ship-commit` | section 7 knownShas and recordedSha read the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
-| `plugins/toolkit/scripts/ship-opening.py` | the summary check read of the last summary | `flow-outcome` | the summary readers read the fact |
 | `plugins/toolkit/scripts/ship-opening.py` | the read of the last `Seat: worktree` line as the source of the root | `seat-worktree` | ship-opening.py reads the seat-worktree fact |
 
 ## Parent categories
 
-Later tasks move these categories of run facts into the state file. The test kinds in `scripts/tests/state/test-kinds.json` stand in for each one, and the suite proves the layout holds them with no layout change. Worker entry, Message receipt and Worker watch state are registered kinds now, and their rows name the kind and its key. Every row's `session` column holds the writing session when the writer passes one.
+Later tasks move these categories of run facts into the state file. The test kinds in `scripts/tests/state/test-kinds.json` stand in for each one, and the suite proves the layout holds them with no layout change. Worker entry, Message receipt and Worker watch state are registered kinds now, and their rows name the kind and its key. Session summary is the `flow-outcome` kind, and the Updated stamp and Sessions entry rows stay note text that `note-record.py` writes in the same call. Every row's `session` column holds the writing session when the writer passes one.
 
 | Category | Plan | Repo | Key fields | Session use |
 |---|---|---|---|---|
 | Worker entry, the `worker-entry` kind | empty | empty | `worker_session` | the writing session's full id, and the owning lead's id is the `lead_session` value field |
 | Note line | required | optional | line kind | session column only |
-| Session summary | required | empty | session id | the session id is the key |
+| Session summary, the `flow-outcome` kind, written with the summary by `note-record.py` | required | empty | session id | the session id is the key |
 | Run option | required | empty | option | session column only |
 | Run id file | required | empty | run id | session column only |
 | Message receipt, the `message-sent` and `message-receipt` kinds | empty | empty | `worker_session`, `message_id` | the writing session's full id |
 | Brief item | required | empty | item | session column only |
 | Seat entry | empty | required | holder | session column only |
-| Updated stamp | required | empty | none | session column only |
-| Sessions entry | required | empty | session id | the session id is the key |
+| Updated stamp, note text that `note-record.py` writes with the flow-outcome fact, no kind | required | empty | none | session column only |
+| Sessions entry, note text that `note-record.py` writes with the flow-outcome fact, no kind | required | empty | session id | the session id is the key |
 | Worker watch state, the `worker-watch-state` kind | empty | empty | `lead_session`, `worker_session` | the lead's session id is a key field |
 
 ## Gotchas
@@ -240,8 +241,9 @@ Later tasks move these categories of run facts into the state file. The test kin
 - The kind-name ban in `verify.sh` finds the libs that `hooks/merge-guard.sh` sources with `grep -oE 'lib/[a-z-]+[.]sh'`, so a lib the guard starts to source joins the ban with no edit to the check.
 - `REFUSED_VALUE` shows a one-of field in the expected form as `<one of: a|b|...>`.
 - `verify.sh` reads the Dual-write sites table as every line that starts with `|` after the header and separator lines, with cell 1 as the repo-relative file and cell 3 as the kind. A second table, or a prose line that starts with `|`, in that section breaks the check.
-- The plan-guide flow outcome rule paragraph holds the only backticked copy in plan-guide of each `state.py put` code, because the call-site check allows each code on exactly one line, and the Closing step put defers to it. The rule takes `run_id` from the first line of the `.runid` file, because the token pattern refuses the file's multi-line content.
-- Every summary write line in `execute-flow`, `execution-guide` and `ship-flow` names the plan-guide flow outcome rule, `ship-flow` under `<copy-root>` and the others under `<plugin-root>`. `verify.sh` matches those lines with its summary write phrase list and fails below a floor on their count, so a new summary write line carries the clause.
+- The plan-guide State put codes paragraph holds the only backticked copy in plan-guide of each `state.py put` code, because the call-site check allows each code on exactly one line, and the Closing step put and the outcome record rule defer to it. `note-record.py` takes `run_id` from the first line of the `.runid` file, because the token pattern refuses the file's multi-line content.
+- Every summary write line in `execute-flow`, `execution-guide` and `ship-flow` names the plan-guide outcome record rule, `ship-flow` under `<copy-root>` and the others under `<plugin-root>`. `verify.sh` matches those lines with its summary write phrase list and fails below a floor on their count, so a new summary write line carries the clause.
+- Routing reads this machine's facts, so a run continues on the machine and toolkit version that recorded it. A second machine finds no fact and stops with the causes `NO_FACT_CAUSES` names. A summary that a session writes by Edit with a table prefix leaves no fact, and plan-guide § No fact recovery settles it on the lead's or the user's typed words.
 - `UUID_RE` in `state.py` takes lowercase hexadecimal only and ends with `\Z` under `re.match`, so an uppercase id or a trailing newline fails. `WORKER_SESSION_RE` takes the `-2` to `-9` suffix after a 63-character base, which `WORKER_RE` refuses, and `merge-permission-recorded` still checks its `worker` field with `WORKER_RE`.
 - `put` checks the value through `check_fact` before the writer, and the session last. So a writer case needs a valid value, and on a worker kind the full-id session check prints `REFUSED_VALUE` with `<kind> expects --session with the writing session's full id` only after the writer check passes. `withdraw` runs the same session check after its writer, key and reason checks, and refuses a worker kind with `REFUSED_WRITER` before any of them.
 - The CLI `--writer` takes only `script` and `hook`, so `--writer person` prints `USAGE` with exit 2 before `put` runs. A person writer comes only through `--by-user`, and on a kind that takes no person writer the writer check prints `REFUSED_WRITER` before the session check.
@@ -253,4 +255,5 @@ Later tasks move these categories of run facts into the state file. The test kin
 
 - [scripts.md](../scripts.md) for the `state.py` usage, outcome codes and guardrails.
 - [context-script-status-lines.md](context-script-status-lines.md) for the status-line and call-site pattern.
+- [context-note-line-kinds.md](context-note-line-kinds.md) for the note line kinds, their writers and readers, and the task that moves each into a fact.
 - [prerequisites.md](../prerequisites.md) for the Python and SQLite floors.

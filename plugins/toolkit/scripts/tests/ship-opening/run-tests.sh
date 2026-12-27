@@ -6,6 +6,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 OPEN="$TOOLKIT/scripts/ship-opening.py"
+NREC="$TOOLKIT/scripts/note-record.py"
 STATE="$TOOLKIT/scripts/state.py"
 OBSERVE="$TOOLKIT/scripts/lib/observe.py"
 STUBS="$HERE/stubs"
@@ -123,11 +124,12 @@ has() { case "$2" in *"$3"*) ok "$1" ;; *) no "$1" "[$2] lacks [$3]" ;; esac; }
 lacks() { case "$2" in *"$3"*) no "$1" "[$2] holds [$3]" ;; *) ok "$1" ;; esac; }
 detail() { jf 'd["detail"]'; }
 rec() { jf "d['records'][${2:-0}]['$1']"; }
-# record_cmd: runs the recordCommand of the last opening against the fixture state folder.
-record_cmd() {
-  local cmd
-  cmd="$(jf 'd["recordCommand"]')"
-  ( export TOOLKIT_STATE_DIR="$SD"; eval "$cmd" ) >/dev/null
+# nrec <summary>: note-record.py record on NOTE as session s-new, under a HOME whose vault config roots at the note's folder.
+nrec() {
+  mkdir -p "$F/nr-home/.claude"
+  printf '{"vault_path": "%s", "root_folder": "."}\n' "$F/vault" > "$F/nr-home/.claude/toolkit-vault.json"
+  env -u CLAUDE_CODE_SESSION_ID HOME="$F/nr-home" TOOLKIT_STATE_DIR="$SD" python3 -I "$NREC" record --note "$NOTE" --plan "$PLAN" \
+    --summary "$1" --session s-new
 }
 # main_on_branch: removes the plan worktree and puts the main checkout on the plan branch.
 main_on_branch() { git -C "$M" worktree remove --force "$W" && git -C "$M" switch -q "$BR" && CWD="$M"; }
@@ -191,8 +193,8 @@ fo execute-stopped s-one
 ex NOT_READY "gate: summary 'execute-flow stopped:' is not ready" ship
 SESS="$(entry s-one worker-execute-a 'built the slice by hand')"
 writenote
-ex SUMMARY_UNKNOWN "gate: a free summary on a plan route refuses" ship
-has "gate: the unknown summary refusal names the summary" "$(detail)" 'built the slice by hand'
+fo execute-finished s-one
+ex OPENED "gate: a free summary on a plan route routes on an accepted fact" ship
 SESS="$(entry s-one worker-execute-a 'execute-flow finished: ok'; entry s-two worker-ship-b 'worker-ship-b: in progress')"
 writenote
 fo execute-finished s-one
@@ -210,7 +212,7 @@ ex NOTE_UNREADABLE "gate: a missing note refuses" ship
 mk
 for pair in 'execute-flow finished: seat fix|execute-finished-seat-fix|OPENED' 'execute-flow finished:|execute-finished|OPENED' \
   'seat-run finished:|seat-finished|OPENED' 'direct-route finished: seat fix|direct-finished-seat-fix|OPENED' \
-  'direct-route finished:|direct-finished|OPENED' 'ship-flow stopped:|ship-stopped|OPENED' \
+  'direct-route finished:|direct-finished|OPENED' 'ship-flow stopped: at commit|ship-stopped-at-commit|OPENED' 'ship-flow stopped:|ship-stopped|OPENED' \
   'ship-flow finished: closing cleanup|ship-finished-cleanup|OPENED' 'ship-flow finished:|ship-finished|OPENED' \
   'execute-flow run started|execute-started|EXECUTE_OWNS' 'execute-flow blocked:|execute-blocked|EXECUTE_OWNS' \
   'execute-flow adjudicating:|execute-adjudicating|EXECUTE_OWNS' 'seat-run started|seat-started|EXECUTE_OWNS' \
@@ -228,73 +230,90 @@ ex OPENED "summary check: a matching pair passes" ship
 check "summary check: flowOutcome is the fact's code" "$(jf 'd["flowOutcome"]')" execute-finished
 mk
 SD="$F/state-empty"
-ex FACT_MISSING "summary check: a missing fact refuses" ship
-has "summary check: FACT_MISSING names a skipped put" "$(detail)" 'skipped its put'
-has "summary check: FACT_MISSING names a summary from a toolkit version that records no flow-outcome fact" "$(detail)" 'records no flow-outcome fact'
-has "summary check: the record command carries the last entry id" "$(jf 'd["recordCommand"]')" "--session 's-one'"
-record_cmd
-ex OPENED "summary check: after FACT_MISSING with the summary true, the record command gives OPENED" ship
+ex FACT_MISSING "summary check: a released-version finished summary with no fact refuses" ship
+has "summary check: FACT_MISSING names the older version" "$(detail)" 'older toolkit version'
+has "summary check: FACT_MISSING names the other machine" "$(detail)" 'another machine'
+has "summary check: FACT_MISSING names the skipped record" "$(detail)" 'without note-record.py record'
+check "summary check: FACT_MISSING carries no record command" "$(jf 'd.get("recordCommand")')" null
+fo execute-finished s-one
+ex OPENED "summary check: after the fact is recorded, FACT_MISSING gives way to OPENED" ship
+mk
+SD="$F/state-new" NX="updated: 2026-01-01"
+SESS="$(entry s-old lead-a 'plan approved by the lead')"
+writenote
+check "summary check: note-record.py records the run start on the released-shape note" "$(nrec 'execute-flow run started' | cut -d' ' -f1-2)" "RECORDED execute-started"
+check "summary check: note-record.py records the run finish on the released-shape note" "$(nrec 'execute-flow finished: done' | cut -d' ' -f1-2)" "RECORDED execute-finished"
+ex OPENED "summary check: a note approved on the released version and recorded through note-record.py opens" ship
+mk
+fo execute-started s-one
+ex SUMMARY_DIFFERS "summary check: a summary ahead of the fact refuses" ship
+has "summary check: SUMMARY_DIFFERS names both codes" "$(detail)" 'execute-finished execute-started'
+mk
+fo execute-blocked s-one
+ex SUMMARY_DIFFERS "summary check: a fact ahead of a summary a person edited refuses" ship
+fo execute-finished s-one
+ex OPENED "summary check: after a later fact that matches the summary, the opening opens" ship
 mk
 SESS="$(entry s-one worker-execute-a 'execute-flow blocked: tests fail')"
 writenote
-ex FACT_MISMATCH "summary check: a stale execute-finished fact after a later blocked summary refuses" ship
-mk
-fo execute-blocked s-one
-ex FACT_MISMATCH "summary check: a stale execute-blocked fact under a finished summary refuses" ship
-record_cmd
-ex OPENED "summary check: after the stale fact with the summary true, the record command gives OPENED" ship
+ex SUMMARY_DIFFERS "summary check: a stale execute-finished fact after a later blocked summary refuses" ship
 mk
 fo ship-stopped s-ship
-ex FACT_MISMATCH "summary check: a ship-stopped fact newer than an execute-flow finished summary refuses" ship
+ex SUMMARY_DIFFERS "summary check: a ship-stopped fact newer than an execute-flow finished summary refuses" ship
 SESS="$(entry s-one worker-execute-a 'ship-flow stopped: the session died')"
 writenote
-op ship
-record_cmd
-ex OPENED "summary check: after the fact newer than the summary, the rewrite and the record command give OPENED" ship
+ex OPENED "summary check: after the summary is rewritten to the fact's code, the opening opens" ship
 mk
 fo execute-finished s-other
-ex FACT_MISMATCH "summary check: a matching code from another session refuses" ship
-has "summary check: the session mismatch names the fact's session" "$(detail)" 's-other'
-has "summary check: the session mismatch names the entry's session" "$(detail)" 's-one'
+ex OPENED "summary check: a matching code from another session opens, because the gate reads codes" ship
 mk
 SESS="$(entry s-one worker-execute-a 'ship-flow stopped: resumed'; entry s-two worker-execute-b 'execute-flow finished: ok')"
 writenote
 fo execute-finished s-two
 fo ship-stopped s-one
-ex FACT_MISMATCH "summary check: a resumed session that updated its earlier entry in place refuses" ship
+ex SUMMARY_DIFFERS "summary check: a resumed session that updated its earlier entry in place refuses" ship
 SESS="$(entry s-one worker-execute-a 'ship-flow stopped: resumed'; entry s-two worker-execute-b 'ship-flow stopped: resumed')"
 writenote
-op ship
-record_cmd
-ex OPENED "summary check: after the resumed session, the rewrite of the last entry and the record command give OPENED" ship
+ex OPENED "summary check: after the rewrite of the last entry, the opening opens" ship
+mk
+SESS="$(entry s-one worker-execute-a 'execute-flow finished: ok'; entry s-two worker-ship-b 'worker-ship-b: in progress')"
+writenote
+fo execute-started s-one
+ex SUMMARY_DIFFERS "summary check: a placeholder-last note checks the entry before it" ship
 
 # closing owed:
-mk
-SESS="$(entry s-one worker-execute-a 'built the slice')"
 for r in execute direct-drive direct-chain; do
-  NR=$r
+  mk
+  SD="$F/state-empty" NR=$r
   writenote
-  ex CLOSING_OWED "closing owed: a free summary on route $r" ship
+  ex CLOSING_OWED "closing owed: a note on route $r with no fact" ship
 done
+has "closing owed: with no fact the detail names the no-fact causes" "$(detail)" 'another machine'
+mk
 NR=direct-drive
 SESS="$(entry s-one worker-execute-a 'seat-run blocked: seat busy')"
 writenote
 fo seat-blocked s-one
-ex CLOSING_OWED "closing owed: a seat-run blocked summary on a direct note" ship
+ex CLOSING_OWED "closing owed: a seat-blocked fact on a direct note" ship
 NR=plan
-SESS="$(entry s-one worker-execute-a 'built the slice')"
 writenote
-ex SUMMARY_UNKNOWN "closing owed: the same free summary on a plan route" ship
+ex EXECUTE_OWNS "closing owed: the same seat-blocked fact on a plan route belongs to the execute flow" ship
 mk
-fo ship-finished s-one
+NR=execute
+SESS="$(entry s-one worker-execute-a 'direct-route finished: built')"
+writenote
+fo execute-started s-one
+ex CLOSING_OWED "closing owed: the route check comes before the summary check on a route: execute note" ship
+mk
+fo execute-started s-one
 NR=direct-chain
 SESS="$(entry s-one worker-execute-a 'built the slice')"
 writenote
-ex CLOSING_OWED "closing owed: an earlier ship-finished fact and a later build summary on a direct note" ship
+ex CLOSING_OWED "closing owed: an execute-started fact on a direct note" ship
 fo direct-finished s-one
 SESS="$(entry s-one worker-execute-a 'direct-route finished: built')"
 writenote
-ex OPENED "closing owed: after the direct-finished put and the closing summary" ship
+ex OPENED "closing owed: a route: direct-chain note with a direct-finished fact opens" ship
 
 # worktree:
 mk
@@ -724,7 +743,7 @@ srnote() {
     else
       printf 'repos:\n  - repo: %s\n    branch: %s\n    mr:\n  - repo: %s\n    branch: %s\n    mr:\n' "$SR_REPO1" "$SR_BRANCH1" "$SR_REPO2" "$SR_BRANCH2"
     fi
-    printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$(entry s-one worker-execute-a 'execute-flow finished: ok')" \
+    printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$(entry s-one worker-execute-a "${SR_SUMMARY:-execute-flow finished: ok}")" \
       "$SR_PLAN" "$SR_SEATS"
   } > "$SR_NOTE"
 }
@@ -739,6 +758,13 @@ check "several repos: each block reads its own Base branch line" "$(jf '[r["base
 check "several repos: each block has its own startAt" "$(jf '[r["startAt"] for r in d["records"]]')" '["mr", "push"]'
 check "several repos: repoRoot is the projects root" "$(jf 'd["repoRoot"]')" "$SR_PROJECTS"
 check "several repos: several is true" "$(jf 'd["several"]')" true
+SR_SUMMARY='ship-flow stopped: at commit (shop)'
+srnote
+fo ship-stopped-at-commit s-one
+ex OPENED "several repos: an at-commit summary naming a repo and its ship-stopped-at-commit fact agree and open" ship
+SR_SUMMARY=""
+srnote
+fo execute-finished s-one
 CWD="$SR_MAIN1"
 ex WRONG_PLACE "several repos: a run from inside a checkout refuses" ship
 CWD="$SR_PROJECTS"
@@ -886,7 +912,7 @@ SD="$F/never-made"
 ex FACT_MISSING "fresh machine: a state folder that does not exist gives FACT_MISSING" ship
 if [ -e "$SD" ]; then no "fresh machine: the opening creates no state folder"; else ok "fresh machine: the opening creates no state folder"; fi
 fo execute-finished s-one
-ex OPENED "fresh machine: after the plan-guide put of the matching code the opening opens" ship
+ex OPENED "fresh machine: after the record of the matching code the opening opens" ship
 
 # copy:
 mk
@@ -905,7 +931,7 @@ while IFS= read -r rel; do
 done <<EOF
 $COPY_LIST
 EOF
-check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/7"
+check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/8"
 rm -rf "$T/tree1"
 # Section 8's note write runs vault-fs.sh from the copy, under a vault config with a root folder.
 VH="$T/vfs-home" VV="$T/vfs-vault"
@@ -1131,7 +1157,10 @@ check "form: the text form prints the status line and one tab-separated line per
   "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 33 2"
 outcomes="$(python3 -I "$OPEN" --outcomes)"
 check "form: every --outcomes line reads open <CODE> <exit>" "$(printf '%s\n' "$outcomes" | grep -cvE '^open [A-Z_]+ [0-9]+$')" 0
-check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 27
+check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 26
+has "form: --outcomes lists SUMMARY_DIFFERS" "$outcomes" "open SUMMARY_DIFFERS 34"
+lacks "form: --outcomes lists no SUMMARY_UNKNOWN" "$outcomes" "SUMMARY_UNKNOWN"
+lacks "form: --outcomes lists no FACT_MISMATCH" "$outcomes" "FACT_MISMATCH"
 has "form: --outcomes lists HELD_OPEN" "$outcomes" "open HELD_OPEN 33"
 echo '[]' > "$F/pr/$(printf '%s' "$BR" | tr '/' '_')"
 ex ENV "form: a gh stub printing a JSON list gives ENV" ship

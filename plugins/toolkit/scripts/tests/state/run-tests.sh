@@ -204,7 +204,7 @@ execute-cap-raised	1	person	required	empty		0	execute-cap-raised expects {"reaso
 resume-from-journal	1	person	required	empty	run_id	0	resume-from-journal expects {"run_id": "<token>", "from_stage": "<token>" optional} plan required repo empty
 merge-permission-recorded	1	script	required	empty	worker	0	merge-permission-recorded expects {"worker": "<worker name>", "ceiling": "<text>"} plan required repo empty
 plan-closed	1	script	required	empty		0	plan-closed expects {} plan required repo empty
-flow-outcome	1	script	required	empty		0	flow-outcome expects {"code": "<one of: execute-started|execute-finished-seat-fix|execute-finished|execute-blocked|execute-adjudicating|execute-stopped|seat-started|seat-finished|seat-blocked|direct-finished-seat-fix|direct-finished|ship-stopped|ship-finished-cleanup|ship-finished>", "run_id": "<token>" optional} plan required repo empty
+flow-outcome	1	script	required	empty		0	flow-outcome expects {"code": "<one of: execute-started|execute-finished-seat-fix|execute-finished|execute-blocked|execute-adjudicating|execute-stopped|seat-started|seat-finished|seat-blocked|direct-finished-seat-fix|direct-finished|ship-stopped-at-commit|ship-stopped|ship-finished-cleanup|ship-finished>", "run_id": "<token>" optional} plan required repo empty
 ship-commit	1	script	required	required	name	0	ship-commit expects {"name": "<text>", "sha": "<commit sha>"} plan required repo required
 ship-post-merge-state	1	script	required	required	sha,name	0	ship-post-merge-state expects {"sha": "<commit sha>", "name": "<text>", "state": "<one of: green|red|pending|unread|none|skipped>"} plan required repo required
 worker-entry	1	script,person	empty	empty	worker_session	0	worker-entry expects {"worker_session": "<uuid>", "name": "<worker session name>", "type": "<one of: investigate|plan|execute|ship|build>", "plan": "<plan name or ->", "lead_session": "<uuid>", "spawned_by": "<uuid>", "event": "<one of: spawned|woken|adopted|removed|superseded>", "cwd": "<text>", "from_session": "<uuid>" optional} plan empty repo empty
@@ -217,6 +217,10 @@ KINDS_EOF
 )"
 run st kinds
 check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	')" "$EARLIER_KINDS"
+labels="$(python3 -I -c 'import importlib.util,sys
+spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print("\n".join(k["label"] for k in m.KINDS.values() if "label" in k))' "$STATE")"
+check "kinds output carries no block label, so labels leave it unchanged" "$(records | grep -cF "$labels")" 0
 
 # merge permission is a record only
 fresh; closed >/dev/null
@@ -249,6 +253,7 @@ fresh; SR="$T/ship-repo"; git init -q "$SR"
 expect WROTE "flow-outcome accepts its form" put --plan fixture-plan --kind flow-outcome --value '{"code":"execute-finished","run_id":"run-1"}' --writer script
 run st get --plan fixture-plan --kind flow-outcome
 check "flow-outcome reads back its code" "$(records | cut -f9)" '{"code":"execute-finished","run_id":"run-1"}'
+expect WROTE "flow-outcome accepts the ship-stopped-at-commit code" put --plan fixture-plan --kind flow-outcome --value '{"code":"ship-stopped-at-commit"}' --writer script
 expect REFUSED_VALUE "flow-outcome refuses a code outside the list" put --plan fixture-plan --kind flow-outcome --value '{"code":"start-work"}' --writer script
 expect REFUSED_VALUE "flow-outcome refuses a repo" put --plan fixture-plan --kind flow-outcome --repo "$SR" --value '{"code":"execute-finished"}' --writer script
 expect WROTE "ship-commit accepts its form" put --plan fixture-plan --kind ship-commit --repo "$SR" --value "{\"name\":\"main\",\"sha\":\"$SHA_A\"}" --writer script
@@ -646,6 +651,9 @@ printf '{"vault_path":"%s"}\n' "$V" > "$H/.claude/toolkit-vault.json"
 D="$V/state"
 expect REFUSED_LOCATION "a state folder inside the vault prints REFUSED_LOCATION" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
 expect REFUSED_LOCATION "where on a state folder inside the vault prints REFUSED_LOCATION" where
+check "vault_root returns the vault_path of the config, as before vault_config was split out" "$(env HOME="$H" python3 -I -c 'import importlib.util,sys
+spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+print(m.vault_root(), m.vault_config()["vault_path"])' "$STATE")" "$V $V"
 fresh
 printf '{not json\n' > "$H/.claude/toolkit-vault.json"
 expect ENV "a vault config state.py cannot parse prints ENV" put --plan fixture-plan --kind plan-closed --value '{}' --writer script
