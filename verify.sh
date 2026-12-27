@@ -1066,9 +1066,9 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_take "state behavior suite" state 362
+both_take "state behavior suite" state 369
 both_take "worktree-fact behavior suite" worktree-fact 41
-both_take "read-back behavior suite" read-back 56
+both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
 ss_types="$(sed -nE 's/^WORKER_SESSION_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"

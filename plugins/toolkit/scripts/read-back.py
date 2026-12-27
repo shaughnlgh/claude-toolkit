@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # toolkit-outcomes
-# Prints the user's own typed turns and answered question forms from the calling session's own transcript, from before its newest compaction, and marks slash commands, ! inputs and session prompts as items that never count.
+# Prints the user's own typed turns and answered question forms from the calling session's own transcript, from before its newest compaction, and marks slash commands, ! inputs, session prompts and turns whose pasted text cannot be set apart as items that never count.
 # Prints one status line, an outcome code then detail, then the items. Writes nothing. Usage and codes in docs/scripts.md and on --outcomes.
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
 OUTCOMES = {"READBACK": 0, "NONE": 0, "USAGE": 2, "ENV": 3, "NOTSELF": 10, "NOTRANSCRIPT": 11, "AMBIGUOUS": 12, "WORKER": 13, "ENV_OLD": 18}
 DEFAULT_LIMIT = 60
-PASTED_RE = re.compile(r"<pasted_content\b[^>]*>(.*?)</pasted_content\b[^>]*>", re.S)
+OPEN_RE = re.compile(r'<pasted_content id="([^"<>]+)">')
+PASTE_TAG_RE = re.compile(r"<\s*(?:/\s*)?pasted[\s_-]*content", re.I)
 FORM_KEYS = {"questions", "answers", "annotations"}
 PROMPT_LINE = "[a prompt that started or resumed this session, not counted]"
+UNSURE_PASTE_LINE = "[a turn whose pasted text cannot be set apart from typed words, not counted]"
 ST = WR = None
 
 
@@ -82,9 +84,24 @@ def tag(text, name):
     return m.group(1).strip() if m else ""
 
 
-def pasted(m):
-    inner = m.group(1).strip("\n")
+def pasted(inner):
+    inner = inner.strip("\n")
     return "[pasted text, %d lines, not typed by the user]" % (inner.count("\n") + 1 if inner else 0)
+
+
+def typed(text):
+    m = PASTE_TAG_RE.search(text)
+    if not m:
+        return "typed", [text]
+    # A block can only open at the first tag, since every exact opening tag is one.
+    o = OPEN_RE.match(text, m.start())
+    if not o:
+        return "pasted", [UNSURE_PASTE_LINE]
+    close = '</pasted_content id="%s">' % o.group(1)
+    q = text.find(close, o.end())
+    if q == -1 or PASTE_TAG_RE.search(text, q + len(close)):
+        return "pasted", [UNSURE_PASTE_LINE]
+    return "typed", [text[:m.start()] + pasted(text[o.end():q]) + text[q + len(close):]]
 
 
 def note_calls(rec, sid, calls):
@@ -125,7 +142,7 @@ def kind_of(rec, text):
     if head.startswith("<bash-input>") and local:
         return "bang", ["[a ! input, not counted]", "! " + tag(text, "bash-input")]
     if human and rec.get("promptSource") in ("typed", "queued"):
-        return "typed", [PASTED_RE.sub(pasted, text)]
+        return typed(text)
     return None
 
 

@@ -20,6 +20,7 @@ mkdir -p "$HOME" "$TOOLKIT_PROJECTS_DIR"
 L=11111111-1111-4111-8111-111111111111
 O=33333333-3333-4333-8333-333333333333
 PROMPT="> [a prompt that started or resumed this session, not counted]"
+PASTED="> [a turn whose pasted text cannot be set apart from typed words, not counted]"
 
 N=0
 # Starts a case: its own Claude config folder in folder C.
@@ -42,6 +43,29 @@ hides() {
 }
 # shows_only <name> <lines> <text>: the lines appear and the text does not.
 shows_only() { case "$OUT" in *"$3"*) no "$1" "printed: $3" ;; *"$2"*) ok "$1" ;; *) no "$1" "missing: $2" ;; esac; }
+# crafted <A|B> <path>: writes one typed turn of about 600 KB in that crafted paste shape, then a compaction, to the path.
+crafted() {
+  python3 -I - "$1" "$2" "$L" <<'PY'
+import json, sys
+shape, path, sid = sys.argv[1:]
+real = 'Check <pasted_content id="813a">one</pasted_content id="813a"> '
+if shape == "A":
+    text = real + "".join('<pasted_content id="d%d">' % i for i in range(24000)) + ' CRAFTEDSECRET</pasted_content id="813a"> end'
+else:
+    text = real + "words <" + " " * 600000 + 'CRAFTEDSECRET</pasted_content id="813a"> end'
+base = {"isSidechain": False, "sessionId": sid, "userType": "external", "entrypoint": "cli"}
+turn = dict(base, type="user", uuid="dddddddd-0000-4000-8000-000000000001", timestamp="2026-01-01T13:00:01.000Z", origin={"kind": "human"}, promptSource="typed", turnOrigin="human", message={"role": "user", "content": text})
+cut = {"type": "system", "subtype": "compact_boundary", "uuid": "dddddddd-0000-4000-8000-000000000002", "timestamp": "2026-01-01T13:00:02.000Z", "sessionId": sid, "content": "Conversation compacted"}
+with open(path, "w") as f:
+    f.write(json.dumps(turn) + "\n" + json.dumps(cut) + "\n")
+PY
+}
+# rb_cpu5: runs as the lead with at most 5 seconds of CPU time, so a kill on SIGXCPU leaves a nonzero CODE.
+rb_cpu5() { OUT="$(ulimit -t 5; env CLAUDE_CODE_SESSION_ID="$L" python3 -I "$RB" --scratchpad "$(pad "$L")")"; CODE=$?; STATUS="${OUT%%$'\n'*}"; }
+# crafted_ok <name> <path>: the run printed exactly one pasted item line, within its CPU time.
+crafted_ok() {
+  if [ "$CODE" = 0 ] && [ "$OUT" = "READBACK 1 items from $2"$'\nitem 2026-01-01T13:00:01Z pasted\n'"$PASTED" ]; then ok "$1"; else no "$1" "exit $CODE: ${OUT:0:200}"; fi
+}
 
 if suite_case printed; then
 
@@ -58,8 +82,34 @@ shows "a form answer prints its question and label" $'item 2026-01-01T10:00:10Z 
 shows "a file with one line that is not JSON still prints the rest" $'item 2026-01-01T10:00:02Z typed\n'
 case_; P="$(place -work-repo lead.jsonl)"; sed 's|</pasted_content id=\\"1\\">|</pasted_content>|' "$FX/lead.jsonl" >"$P"
 if grep -qF '</pasted_content>' "$P"; then rb
-  shows_only "a pasted span closed by a bare tag prints as the pasted marker and not its text" $'> Look at this [pasted text, 3 lines, not typed by the user] and fix it\n' "PASTEDTEXT"
-else no "a pasted span closed by a bare tag prints as the pasted marker and not its text" "the copy holds no bare close tag"; fi
+  shows_only "a pasted span closed by a bare tag prints only the pasted item line and not its pasted text" $'item 2026-01-01T10:00:05Z pasted\n'"$PASTED"$'\nitem ' "PASTEDTEXT"
+  hides "a pasted span closed by a bare tag does not print the typed words around it" "Look at this"
+else no "a pasted span closed by a bare tag prints only the pasted item line and not its pasted text" "the copy holds no bare close tag"; fi
+
+fi
+
+if suite_case pastes; then
+
+case_; place -work-repo pastes.jsonl >/dev/null; rb
+shows_only "tags inside one real paste stay masked and the typed words around it print" $'item 2026-01-01T12:00:01Z typed\n> Check this [pasted text, 3 lines, not typed by the user] and fix it\n' "PASTEINNER"
+shows_only "a paste whose bytes close and reopen a block with the session's id prints only the pasted item line" $'item 2026-01-01T12:00:02Z pasted\n'"$PASTED"$'\nitem ' "PASTETWOBLOCKS"
+shows_only "a paste whose bytes hold a lone closing tag with the session's id prints only the pasted item line" $'item 2026-01-01T12:00:03Z pasted\n'"$PASTED"$'\nitem ' "PASTELONECLOSE"
+shows_only "a typed turn holding a lone closing tag prints only the pasted item line" $'item 2026-01-01T12:00:04Z pasted\n'"$PASTED"$'\nitem ' "TYPEDLONECLOSE"
+shows_only "a typed turn holding a lone opening tag prints only the pasted item line" $'item 2026-01-01T12:00:05Z pasted\n'"$PASTED"$'\nitem ' "TYPEDLONEOPEN"
+shows_only "a block whose tags differ in letter case prints only the pasted item line" $'item 2026-01-01T12:00:06Z pasted\n'"$PASTED"$'\nitem ' "PASTECASE"
+shows_only "a block whose opening tag carries extra spaces prints only the pasted item line" $'item 2026-01-01T12:00:07Z pasted\n'"$PASTED"$'\nitem ' "PASTESPACEOPEN"
+shows_only "a block whose closing tag carries a space after the slash prints only the pasted item line" $'item 2026-01-01T12:00:08Z pasted\n'"$PASTED"$'\nitem ' "PASTESPACECLOSE"
+shows_only "a block whose tags carry a double space before the id prints only the pasted item line" $'item 2026-01-01T12:00:09Z pasted\n'"$PASTED"$'\nitem ' "PASTEDOUBLESPACE"
+shows_only "a block whose opening and closing ids differ prints only the pasted item line" $'item 2026-01-01T12:00:10Z pasted\n'"$PASTED"$'\nitem ' "PASTEIDS"
+shows_only "a turn with two real pastes prints only the pasted item line" $'item 2026-01-01T12:00:11Z pasted\n'"$PASTED"$'\nitem ' "TYPEDBETWEEN"
+shows_only "a single paste prints as typed with the words around it and the pasted marker" $'item 2026-01-01T12:00:12Z typed\n> Check this [pasted text, 2 lines, not typed by the user] and fix it\n' "PASTECLEAN"
+shows "a typed turn that says pasted content in plain words prints verbatim" $'item 2026-01-01T12:00:13Z typed\n> I pasted content earlier, see above'
+shows_only "a turn whose only paste tag carries a space after the opening bracket prints only the pasted item line" $'> I pasted content earlier, see above\nitem 2026-01-01T12:00:13Z pasted\n'"$PASTED"$'\nitem ' "PASTELONESPACED"
+shows_only "a turn whose only paste tag joins its two words with a hyphen prints only the pasted item line" $'item 2026-01-01T12:00:13Z pasted\n'"$PASTED"$'\nitem 2026-01-01T12:00:13Z pasted\n'"$PASTED" "PASTELONEHYPHEN"
+case_; P="$(place -work-repo pastes.jsonl)"; crafted A "$P"; rb_cpu5
+crafted_ok "a 600 KB turn holding thousands of paste openings with distinct ids reads as one pasted item line within 5 seconds of CPU time" "$P"
+case_; P="$(place -work-repo pastes.jsonl)"; crafted B "$P"; rb_cpu5
+crafted_ok "a 600 KB turn holding a tag opener followed by a long run of spaces reads as one pasted item line within 5 seconds of CPU time" "$P"
 
 fi
 

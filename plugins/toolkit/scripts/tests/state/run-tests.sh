@@ -600,6 +600,33 @@ sqlw "$D/state.db" "PRAGMA journal_mode=DELETE" >/dev/null; rm "$D/state.lock"; 
 run st get --plan fixture-plan
 chmod 700 "$D"
 { [ "$STATUS" = "READ 1 skipped-version 0" ] && [ ! -e "$D/state.lock" ]; } && ok "get on a read-only state folder with no lock file still reads" || no "read-only get" "$STATUS $(ls "$D")"
+# Runs st with the arguments after $1 into $T/$1.out while hold-conn.py aside holds the exclusive lock on D and moves the state file aside once st waits on it.
+read_aside() {
+  local name=$1 rd
+  shift
+  TOOLKIT_STATE_DIR="$D" python3 -I "$HERE/hold-conn.py" aside "$T/$name.ready" state-kept.db & HOLD=$!
+  if wait_for "$T/$name.ready" 100; then
+    st "$@" > "$T/$name.out" & rd=$!
+    wait "$HOLD" || no "$name" "hold-conn.py never saw $1 wait on the lock"
+    wait "$rd"
+  else
+    no "$name" "hold-conn.py never became ready"; wait "$HOLD"
+  fi
+}
+present() { [ -e "$1" ] && echo present || echo absent; }
+fresh; closed >/dev/null; RB="$T/read-backups"; mkdir -p "$RB"
+read_aside rd1 backup --to "$RB"
+check "backup that finds the state file moved aside once it holds the lock prints no state file" "$(head -1 "$T/rd1.out")" "BACKED_UP no state file"
+check "backup that finds the state file moved aside once it holds the lock copies nothing" "$(ls -A "$RB")" ""
+check "backup that finds the state file moved aside once it holds the lock creates no state file" "$(present "$D/state.db")" "absent"
+fresh; closed >/dev/null
+read_aside rd2 where
+check "where that finds the state file moved aside once it holds the lock prints layout none" "$(head -1 "$T/rd2.out")" "AT $D/state.db layout none"
+check "where that finds the state file moved aside once it holds the lock creates no state file" "$(present "$D/state.db")" "absent"
+fresh; closed >/dev/null
+read_aside rd3 get --plan fixture-plan
+check "get that finds the state file moved aside once it holds the lock reads 0" "$(head -1 "$T/rd3.out")" "READ 0 skipped-version 0"
+check "get that finds the state file moved aside once it holds the lock creates no state file" "$(present "$D/state.db")" "absent"
 
 # downgrade
 fresh; closed >/dev/null

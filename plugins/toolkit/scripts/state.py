@@ -374,10 +374,16 @@ if sqlite3 is not None:
                     self.lock_fd = None
 
 
-def connect(path, busy_ms, lock=True):
+def connect(path, busy_ms, lock=True, create=False):
+    """A connection to the state file, or None when create is off and no file is there once the lock is held."""
     fd = take_lock(busy_ms) if lock else None
+    if not create and not path.is_file():
+        if fd is not None:
+            os.close(fd)
+        return None
     try:
-        conn = sqlite3.connect(str(path), timeout=busy_ms / 1000, isolation_level=None, factory=LockedConnection)
+        target, uri = (str(path), False) if create else (path.as_uri() + "?mode=rw", True)
+        conn = sqlite3.connect(target, timeout=busy_ms / 1000, isolation_level=None, factory=LockedConnection, uri=uri)
     except BaseException:
         if fd is not None:
             os.close(fd)
@@ -397,7 +403,7 @@ def open_db(write, busy_ms):
         return connect(path, busy_ms) if path.is_file() else None
     os.makedirs(str(path.parent), mode=0o700, exist_ok=True)
     os.close(os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600))
-    conn = connect(path, busy_ms)
+    conn = connect(path, busy_ms, create=True)
     set_wal(conn, busy_ms)
     migrate(conn)
     return conn
@@ -790,7 +796,7 @@ def set_aside(busy_ms):
     try:
         if not path.is_file():
             return "no state file"
-        conn = connect(path, busy_ms, lock=False)
+        conn = connect(path, busy_ms, lock=False, create=True)
         try:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("ROLLBACK")
@@ -908,6 +914,8 @@ def where():
     if not path.is_file():
         return "%s layout none" % path
     conn = connect(path, BUSY_MS)
+    if conn is None:
+        return "%s layout none" % path
     try:
         have = user_version(conn)
         check_pages(conn, path)
@@ -926,6 +934,8 @@ def backup(to):
         return "no state file"
     dest = target / ("state-%s.db" % file_stamp())
     src = connect(state_path(), BUSY_MS)
+    if src is None:
+        return "no state file"
     try:
         check_pages(src, state_path())
         try:
@@ -978,6 +988,8 @@ def downgrade_file(target):
     if not state_path().is_file():
         return "no state file"
     conn = connect(state_path(), BUSY_MS)
+    if conn is None:
+        return "no state file"
     try:
         have = downgrade(conn, target)
     finally:
@@ -990,6 +1002,8 @@ def upgrade():
     if not path.is_file():
         return "none"
     conn = connect(path, BUSY_MS)
+    if conn is None:
+        return "none"
     try:
         check_pages(conn, path)
         have = user_version(conn)
