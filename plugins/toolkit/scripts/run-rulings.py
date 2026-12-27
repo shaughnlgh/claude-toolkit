@@ -18,8 +18,8 @@ MIN_PYTHON = (3, 9)
 # ship-runner.js directionOk holds the same 1000-character limit for a carried finding's direction, so a change edits both.
 DIRECTION_MAX = 1000
 OUTCOMES = {"RULINGS": 0, "USAGE": 2, "ENV": 3, "NOTE_UNREADABLE": 10, "REFUSED_BLOCKED": 11, "NO_HELD": 12, "STATE_UNREADABLE": 13,
-            "CHAIN_BROKEN": 14}
-BLOCKED = ("execute-flow blocked:", "seat-run blocked:")
+            "CHAIN_BROKEN": 14, "NO_OUTCOME": 15}
+BLOCKED = ("execute-blocked", "seat-blocked")
 ST = WR = VP = None
 
 
@@ -140,9 +140,6 @@ def rulings(plan, run):
 
 def read(args, me):
     sessions, body = read_note(args.note)
-    last = str(sessions[-1].get("summary", "")) if sessions else ""
-    if last.startswith(BLOCKED):
-        raise Stop("REFUSED_BLOCKED", "the last summary begins %s" % next(b for b in BLOCKED if last.startswith(b)))
     if args.key is None:
         cands = VP.open_held(body)
     else:
@@ -156,8 +153,14 @@ def read(args, me):
         entry = entries.get(me)
         succ = store.succession()
         rows = rulings(args.plan, args.run)
+        outcomes, _ = ST.get({"plan": args.plan, "kind": "flow-outcome"}, False)
+        code = json.loads(outcomes[-1]["value"]).get("code") if outcomes else None
     except (ST.Outcome, ST.sqlite3.Error, OSError, ValueError) as e:
         raise Stop("STATE_UNREADABLE", "%s: %s" % (type(e).__name__, getattr(e, "detail", "") or e))
+    if not outcomes:
+        raise Stop("NO_OUTCOME", "no flow-outcome fact for %s on this machine: %s" % (args.plan, ST.NO_FACT_CAUSES))
+    if code in BLOCKED:
+        raise Stop("REFUSED_BLOCKED", "the latest flow outcome is %s" % code)
     mode = mode_of(sessions, me, entry)
     lead = (entry or {}).get("lead_session") if mode == "worker" else None
     lines, records, settled = [], [], 0

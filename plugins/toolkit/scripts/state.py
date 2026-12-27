@@ -112,7 +112,7 @@ MIGRATIONS: list = [
 ]
 
 COMMIT_SHA_RE = re.compile(r"[0-9a-f]{7,40}")
-# The one table from session summary prefix to flow outcome code. plan-guide holds the same table and verify.sh holds the two equal.
+# The one table from session summary prefix to flow outcome code. plan-guide holds the same table and verify.sh holds the two equal. Flows route on the fact, never on the summary.
 FLOW_OUTCOMES = (
     ("execute-flow run started", "execute-started"),
     ("execute-flow finished: seat fix", "execute-finished-seat-fix"),
@@ -125,10 +125,19 @@ FLOW_OUTCOMES = (
     ("seat-run blocked:", "seat-blocked"),
     ("direct-route finished: seat fix", "direct-finished-seat-fix"),
     ("direct-route finished:", "direct-finished"),
+    ("ship-flow stopped: at commit", "ship-stopped-at-commit"),
     ("ship-flow stopped:", "ship-stopped"),
     ("ship-flow finished: closing cleanup", "ship-finished-cleanup"),
     ("ship-flow finished:", "ship-finished"),
 )
+NO_FACT_CAUSES = ("a run recorded by an older toolkit version continues on that version, a run recorded on another machine continues on that "
+                  "machine, a session on this version that wrote its summary without note-record.py record left no fact, and a plan where no "
+                  "flow recorded an outcome on this machine has none to route on: when a session skipped the record, on the lead's or the "
+                  "user's typed words a session runs note-record.py record with the summary the step meant to write")
+SUMMARY_DIFFERS_DETAIL = ("the last sessions entry reads %s and the latest flow-outcome fact on this machine is %s, so the summary was written "
+                          "without note-record.py record or the fact was recorded after a hand edit of the summary: on the lead's or the user's "
+                          "typed words, the session that owns the step runs note-record.py record with the summary that states the true outcome, "
+                          "which writes the fact and the summary together, and nothing writes a fact by hand")
 POST_MERGE_STATES = ("green", "red", "pending", "unread", "none", "skipped")
 WORKER_EVENTS = ("spawned", "woken", "adopted", "removed", "superseded")
 
@@ -143,24 +152,25 @@ T = {"type": "timestamp", "optional": True}
 
 
 # The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, session, requires, forms. A recorded permission is never a grant.
+# label and history serve only the note-record.py status block, which prints no flow-outcome or merge-permission-recorded label.
 KINDS: dict = {
-    "reviewed-by-user": {"writers": ["person"], "plan": "required", "repo": "optional", "key": [], "timed": False, "version": 1,
+    "reviewed-by-user": {"label": "Commits the user reviewed", "history": "union", "writers": ["person"], "plan": "required", "repo": "optional", "key": [], "timed": False, "version": 1,
                          "forms": {1: {"shas": {"type": "sha40 list"}}}},
-    "validation-step-accepted": {"writers": ["person"], "plan": "required", "repo": "empty", "key": ["step"], "timed": False, "version": 1,
+    "validation-step-accepted": {"label": "Accepted validation step", "writers": ["person"], "plan": "required", "repo": "empty", "key": ["step"], "timed": False, "version": 1,
                                  "forms": {1: {"step": {"type": "text"}, "reason": {"type": "text"}}}},
-    "execute-cap-raised": {"writers": ["person"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
+    "execute-cap-raised": {"label": "Raised execute cap", "writers": ["person"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
                            "forms": {1: {"reason": {"type": "text"}}}},
-    "resume-from-journal": {"writers": ["person"], "plan": "required", "repo": "empty", "key": ["run_id"], "timed": False, "version": 1,
+    "resume-from-journal": {"label": "Journal resume asked", "writers": ["person"], "plan": "required", "repo": "empty", "key": ["run_id"], "timed": False, "version": 1,
                             "forms": {1: {"run_id": {"type": "token"}, "from_stage": {"type": "token", "optional": True}}}},
-    "merge-permission-recorded": {"writers": ["script"], "plan": "required", "repo": "empty", "key": ["worker"], "timed": False, "version": 1,
+    "merge-permission-recorded": {"label": "Merge permission on record", "writers": ["script"], "plan": "required", "repo": "empty", "key": ["worker"], "timed": False, "version": 1,
                                   "session": "required", "forms": {1: {"worker": {"type": "worker name"}, "ceiling": {"type": "text"}}}},
-    "plan-closed": {"writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
+    "plan-closed": {"label": "Plan closed", "writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
                     "forms": {1: {}}},
-    "flow-outcome": {"writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
+    "flow-outcome": {"label": "Flow outcome", "writers": ["script"], "plan": "required", "repo": "empty", "key": [], "timed": False, "version": 1,
                      "forms": {1: {"code": {"type": "one of", "values": [c for _, c in FLOW_OUTCOMES]}, "run_id": {"type": "token", "optional": True}}}},
-    "ship-commit": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["name"], "timed": False, "version": 1,
+    "ship-commit": {"label": "Shipped commit", "writers": ["script"], "plan": "required", "repo": "required", "key": ["name"], "timed": False, "version": 1,
                     "forms": {1: {"name": {"type": "text"}, "sha": {"type": "commit sha"}}}},
-    "ship-post-merge-state": {"writers": ["script"], "plan": "required", "repo": "required", "key": ["sha", "name"], "timed": False, "version": 1,
+    "ship-post-merge-state": {"label": "Pipeline after merge", "writers": ["script"], "plan": "required", "repo": "required", "key": ["sha", "name"], "timed": False, "version": 1,
                               "forms": {1: {"sha": {"type": "commit sha"}, "name": {"type": "text"},
                                             "state": {"type": "one of", "values": list(POST_MERGE_STATES)}}}},
     # Worker kinds: no guard reads them. The ship spawn reads the lead's chain and the worker entries only to narrow which seat-worktree facts it accepts. writers is a label the caller declares, and worker-entry's person
@@ -191,14 +201,14 @@ KINDS: dict = {
                          "session": "uuid", "withdraw": "never", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
                                                           "self_reset": {"type": "token", "optional": True}, "succession_checked": T}}},
     # A ruling settles one held finding for execute-flow section 8 and is never a permission. finding is the runner's <file>: <title> key.
-    "run-ruling": {"writers": ["script", "person"], "plan": "required", "repo": "empty", "key": ["run_id", "finding"],
+    "run-ruling": {"label": "Ruling on a held finding", "writers": ["script", "person"], "plan": "required", "repo": "empty", "key": ["run_id", "finding"],
                    "timed": False, "version": 1, "session": "env",
                    "requires": {"outcome": {"for-the-pr": ["direction"]}},
                    "forms": {1: {"run_id": {"type": "token"}, "finding": {"type": "text"},
                                  "outcome": {"type": "one of", "values": ["did-not-matter", "intentional", "for-the-pr"]},
                                  "reason": {"type": "text"}, "direction": {"type": "text", "optional": True}}}},
     # repo holds the main checkout of the worktree's repo, so the latest view keeps one fact per plan and main checkout.
-    "seat-worktree": {"writers": ["script"], "plan": "required", "repo": "required", "key": [], "timed": False, "version": 1,
+    "seat-worktree": {"label": "Plan worktree", "writers": ["script"], "plan": "required", "repo": "required", "key": [], "timed": False, "version": 1,
                       "session": "env", "forms": {1: {"worktree": {"type": "text"}}}},
 }
 
@@ -275,7 +285,8 @@ def state_path() -> Path:
     return state_dir() / STATE_FILE
 
 
-def vault_root() -> Path | None:
+def vault_config() -> dict | None:
+    # The parsed vault config that hooks/lib/vault-config.sh finds, or None when no config file exists. ENV on a parse failure.
     lib = str(PLUGIN / "hooks" / "lib" / "vault-config.sh")
     found = subprocess.run(["bash", "-c", '. "$1" || exit 2; vault_config_file', "bash", lib], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
     path = found.stdout.strip()
@@ -285,11 +296,22 @@ def vault_root() -> Path | None:
         return None
     try:
         with open(path, encoding="utf-8") as f:
-            vault = json.load(f).get("vault_path")
-    except (OSError, ValueError, AttributeError) as e:
+            cfg = json.load(f)
+    except (OSError, ValueError) as e:
         raise Outcome("ENV", "cannot parse vault config %s: %s" % (path, e))
+    if not isinstance(cfg, dict):
+        raise Outcome("ENV", "cannot parse vault config %s: not a JSON object" % path)
+    cfg["_path"] = path
+    return cfg
+
+
+def vault_root() -> Path | None:
+    cfg = vault_config()
+    if cfg is None:
+        return None
+    vault = cfg.get("vault_path")
     if not isinstance(vault, str) or not vault:
-        raise Outcome("ENV", "vault config %s has no vault_path string" % path)
+        raise Outcome("ENV", "vault config %s has no vault_path string" % cfg["_path"])
     return Path(os.path.expanduser(vault))
 
 

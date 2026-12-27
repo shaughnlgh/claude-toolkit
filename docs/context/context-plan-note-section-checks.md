@@ -4,10 +4,11 @@ summary: How the toolkit's validator and hooks find a line inside a plan note se
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-11-05
+last_reviewed: 2026-12-27
 source_refs:
   - plugins/toolkit/scripts/validate-plan.py
   - plugins/toolkit/hooks/remember-guard.sh
+  - plugins/toolkit/scripts/note-record.py
   - plugins/toolkit/scripts/tests/validate-plan/
   - plugins/toolkit/hooks/tests/remember-guard-check.sh
 ---
@@ -20,11 +21,19 @@ source_refs:
 ## Reading a section
 
 - A scan for a section line is fence-aware in both directions. A line inside a fenced code block never counts as the line, and a `## ` line inside a fence never ends the section.
+- `fence_mask(lines)` in `validate-plan.py` is the one Python fence rule: it marks each line inside a fenced code block or on a fence line. `strip_fences` drops the marked lines, and the Run status check and `note-record.py` read the mask directly, so all three apply one rule.
 - `validate-plan.py` gets this by stripping fences first. `section(body, heading)` receives the body with fenced code removed and returns the text after the first `## <heading>` line, up to the next `## ` heading.
 - A `### ` subheading does not end a section.
 - `section()` reads only the first unfenced heading with that name.
-- `remember-guard.sh` cannot call the Python helper, so its `has_remember_line` awk applies the same fence rule as `strip_fences`. A fence opens on three or more backticks or tildes plus an optional info word. It closes on a bare run of the same character that is at least as long.
+- `remember-guard.sh` cannot call the Python helper, so its `has_remember_line` awk applies the same fence rule as `fence_mask`. A fence opens on three or more backticks or tildes plus an optional info word. It closes on a bare run of the same character that is at least as long.
 - The awk scan checks every `## Plan Changes During Execution` heading in the note, not only the first. A plan with that heading twice and the line only under the second one passes the hook but fails the validator.
+
+## The Run status section
+
+- A plan note may hold one optional `## Run status` section, placed directly before `## Plan Changes During Execution`. Only `note-record.py` writes it, from this machine's state file, and a note with no such heading is an older note that validates as before. The required-heading check refuses no extra heading, so a note with the section also validates on an older validator.
+- The section holds a printed block between an opening marker and a hash marker, `<!-- toolkit:status-block sha256:<hex> -->`, whose hex is the sha256 of the lines between the two markers. `STATUS_HEADING`, `STATUS_OPEN`, `STATUS_HASH_LINE`, `STATUS_HASH_RE` and `CHANGES_HEADING` in `validate-plan.py` are the one copy of each literal, and `note-record.py` builds its block from them.
+- `check_status_block` prints a `FINDING:` line, with exit code unchanged, for a second unfenced `## Run status` heading, a block with no opening or hash marker, and a block whose lines differ from the stored hash, which is a hand edit. The next `note-record.py` write prints the block again and removes a second section that holds only a printed block or nothing. It refuses any Run status section, the first one included, that holds text outside its printed block.
+- No script, hook or prompt reads the block back as a record. The block sits outside Plan Changes During Execution, so no reader of that section counts a printed line.
 
 ## Gating a new content rule
 

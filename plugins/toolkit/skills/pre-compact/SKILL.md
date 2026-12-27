@@ -23,7 +23,7 @@ Fire when the user asks "is it okay to compact", "is it safe to compact", "prepa
 
 Run every check before writing the handoff. If a check fails, do the missing work first, then run the check again.
 
-1. If an active plan or work note exists, it has a session entry for this session id, and the entry's summary matches the real state of the work. The session id is the UUID directory segment of the scratchpad path. Load `plan-guide` before editing a plan note. If the summary begins with a flow name (`execute-flow`, `ship-flow`, or `plan-flow`), leave it exactly as it is, because the flows resume by those summaries, and put the real state in the handoff only.
+1. If an active plan or work note exists, it has a session entry for this session id, and the entry's summary matches the real state of the work. The session id is the UUID directory segment of the scratchpad path. Load `plan-guide` before editing a plan note. If the summary begins with a flow name, such as execute-flow, seat-run, direct-route, ship-flow or plan-flow, leave it exactly as it is and put the real state in the handoff only. The flow that wrote it owns it, and the plan-guide outcome record rule wrote a summary with a table prefix together with its flow outcome fact.
 2. Every vault note or handoff promised in this conversation is written.
 3. Every uncommitted change in the repo is named under `open:` in the handoff as uncommitted, with its paths. This skill never commits. Committing belongs to the ship flow or the human.
 4. Every running background task, agent, or shell is named under `open:` in the handoff.

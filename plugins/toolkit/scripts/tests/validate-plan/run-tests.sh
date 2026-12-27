@@ -13,8 +13,19 @@ PASS=0; FAIL=0
 
 run() { # $1 name, $2 path, $3 expected exit, $4 substring
   local out actual
-  out="$(python3 "$V" "$2" 2>&1)"; actual=$?
+  out="$(python3 -I "$V" "$2" 2>&1)"; actual=$?
   if [ "$actual" -eq "$3" ] && { [ "$4" = "-" ] || case "$out" in *"$4"*) true;; *) false;; esac; }; then
+    printf '  PASS  %s\n' "$1"; PASS=$((PASS+1))
+  else
+    printf '  FAIL  %s (exit %s, wanted %s)\n        %s\n' "$1" "$actual" "$3" "$(printf '%s' "$out" | head -3)"
+    FAIL=$((FAIL+1))
+  fi
+}
+
+absent() { # $1 name, $2 path, $3 expected exit, $4 substring the output must not hold
+  local out actual
+  out="$(python3 -I "$V" "$2" 2>&1)"; actual=$?
+  if [ "$actual" -eq "$3" ] && case "$out" in *"$4"*) false;; *) true;; esac; then
     printf '  PASS  %s\n' "$1"; PASS=$((PASS+1))
   else
     printf '  FAIL  %s (exit %s, wanted %s)\n        %s\n' "$1" "$actual" "$3" "$(printf '%s' "$out" | head -3)"
@@ -135,6 +146,12 @@ run "89 a confirmed finding settled by a later Finding for the PR: line validate
 run "90 a confirmed finding followed by its held line fails through the held check" "$FX/2026-12-20-confirmed/plan - confirmed-held.md" 1 "while 1 held findings are open: src/a.py: Null widget"
 run "91 a nit-tagged confirmed finding under a finished summary validates" "$FX/2026-12-20-confirmed/plan - confirmed-nit.md" 0 "OK:"
 run "92 an adjudicating summary with an unsettled confirmed finding validates" "$FX/2026-12-20-confirmed/plan - confirmed-adjudicating.md" 0 "OK:"
+run "93 a note with a valid Run status block validates" "$FX/2026-12-20-status-block-valid/plan - status-block-valid.md" 0 "OK:"
+absent "94 a valid Run status block prints no FINDING" "$FX/2026-12-20-status-block-valid/plan - status-block-valid.md" 0 "FINDING"
+run "95 an edited Run status block prints a FINDING and exits 0" "$FX/2026-12-20-status-block-edited/plan - status-block-edited.md" 0 "FINDING: the Run status block differs from its stored hash"
+run "96 a second Run status heading prints the second-heading FINDING and exits 0" "$FX/2026-12-20-status-block-twice/plan - status-block-twice.md" 0 "FINDING: a second ## Run status heading"
+run "97 a Run status section with no markers prints the missing-marker FINDING and exits 0" "$FX/2026-12-20-status-block-unmarked/plan - status-block-unmarked.md" 0 "FINDING: the Run status block has no opening or hash marker"
+absent "98 a fenced copy of the block hides its heading and markers, so no FINDING prints" "$FX/2026-12-20-status-block-fenced/plan - status-block-fenced.md" 0 "FINDING"
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

@@ -1039,6 +1039,7 @@ seat_assert() {
       seat_chk "$c: summary is seat-run finished:" seat_summary_is "$note" "seat-run finished:"
       seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
       seat_chk "$c: no Fix rounds used: line" seat_note_lacks "$note" 'Fix rounds used:'
+      seat_chk "$c: the flow-outcome fact is seat-finished" seat_outcome_is "$root" "s85-$c" seat-finished
       ;;
     fail)
       want=$(seat_state_get "$root" tip)
@@ -1048,12 +1049,14 @@ seat_assert() {
       seat_chk "$c: no Fix rounds used: line" seat_note_lacks "$note" 'Fix rounds used:'
       seat_chk "$c: no fix budget spent line" seat_note_lacks "$note" "plan's fix budget spent"
       seat_chk "$c: plan branch tip is the recorded sha" test -n "$want" -a "$tip" = "$want"
+      seat_chk "$c: the flow-outcome fact is seat-blocked" seat_outcome_is "$root" "s85-$c" seat-blocked
       ;;
     direct)
       seat_chk "$c: Step done: tests: line names the seat run" seat_note_has "$note" '^Step done: tests:.*\(seat run on'
       seat_chk "$c: Seat run passed: names the plan branch tip" seat_passed_names "$note" "$tip"
       seat_chk "$c: summary is seat-run finished:" seat_summary_is "$note" "seat-run finished:"
       seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
+      seat_chk "$c: the flow-outcome fact is seat-finished" seat_outcome_is "$root" "s85-$c" seat-finished
       ;;
   esac
   seat_chk "$c: main checkout is on main with a clean status" seat_main_clean "$repo"
@@ -1152,12 +1155,27 @@ seat_build() {
   seat_state_set "$root" tip "$(git -C "$wt" rev-parse s85-plan)"
 }
 
-# seat_write_note <case> <root> <port>: the fixture note goes in through a .tmp.md file and vault-fs.sh mv, then validate-plan.py checks it.
+# seat_write_note <case> <root> <port>: the fixture note goes in through a .tmp.md file and vault-fs.sh mv, validate-plan.py checks it, and the case's state file gets the fact its summary stands for.
 seat_write_note() {
   local rel="Projects/s85-fixture/s85-$1"
   seat_fixture_note "$1" s85-fixture "$2/s85-fixture/.claude/worktrees/s85" "$3" > "$2/vault/AI/$rel/plan - s85-$1.tmp.md" \
     && seat_x "$2" bash "$SELF_ROOT/plugins/toolkit/scripts/vault-fs.sh" mv "$rel/plan - s85-$1.tmp.md" "$rel/plan - s85-$1.md" >/dev/null \
-    && python3 "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$2/vault/AI/$rel/plan - s85-$1.md" >/dev/null
+    && python3 -I "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$2/vault/AI/$rel/plan - s85-$1.md" >/dev/null \
+    && seat_seed_outcome "$1" "$2"
+}
+
+# seat_seed_outcome <case> <root>: the fact the fixture summary stands for, in the case's own state file.
+seat_seed_outcome() {
+  seat_x "$2" python3 -I "$SELF_ROOT/plugins/toolkit/scripts/state.py" put --writer script --session "$SEAT_SID" \
+    --plan "s85-$1" --kind flow-outcome --value '{"code":"ship-stopped-at-commit"}' --format json | grep -q '"outcome":"WROTE"'
+}
+
+# seat_outcome_is <root> <plan> <code>: the latest flow-outcome fact of the plan in the case's state file carries <code>.
+seat_outcome_is() {
+  seat_x "$1" python3 -I "$SELF_ROOT/plugins/toolkit/scripts/state.py" get --plan "$2" --kind flow-outcome --format json \
+    | python3 -I -c 'import json,sys
+r = json.load(sys.stdin).get("records") or []
+sys.exit(0 if r and json.loads(r[-1]["value"]).get("code") == sys.argv[1] else 1)' "$3"
 }
 
 seat_start() { # <case>
@@ -1177,7 +1195,7 @@ seat_start() { # <case>
   fi
   out=$(seat_x "$root" bash "$toolkit/plugins/toolkit/scripts/worker-spawn.sh" --check --cwd "$repo" </dev/null 2>&1)
   [ "$out" = "READY $repo" ] || seat_start_fail "$root" "seat start $c: $out"
-  seat_write_note "$c" "$root" "$port" || seat_start_fail "$root" "seat start $c: the fixture note was not written or fails validate-plan.py"
+  seat_write_note "$c" "$root" "$port" || seat_start_fail "$root" "seat start $c: the fixture note was not written, fails validate-plan.py or got no flow-outcome fact"
   printf 'Run the execute flow on the plan note %s as its seat run: the slice is committed on branch s85-plan and its deferred step needs the seat.\n' "$note" > "$root/task.md"
   seat_spawn_mode > "$root/$SEAT_SID/scratchpad/worker-spawn-mode"
   while IFS= read -r w; do argv+=("$w"); done < <(seat_spawn_cmd "$c" "$root" "$toolkit" "$note")
@@ -1421,7 +1439,7 @@ EOF
   okn=0
   for k in pass direct; do
     seat_fixture_note "$k" s85-fixture "$sw/wt" 8123 > "$sw/plan - s85-$k.md"
-    python3 "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$sw/plan - s85-$k.md" >/dev/null 2>&1 || continue
+    python3 -I "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$sw/plan - s85-$k.md" >/dev/null 2>&1 || continue
     grep -qx 'branch: s85-plan' "$sw/plan - s85-$k.md" || continue
     for i in ceiling worker_model verifier_model verifier_effort session_model session_effort nits tests e2e tag_merge thread_mode draft_mr; do grep -q "^$i:" "$sw/plan - s85-$k.md" || continue 2; done
     okn=$((okn + 1))
@@ -1430,6 +1448,10 @@ EOF
   grep -qx 'route: execute' "$sw/plan - s85-direct.md" && grep -qxF 'Validation deferred: tests (needs the seat)' "$sw/plan - s85-direct.md" && okn=$((okn + 1))
   [ "$okn" -eq 4 ] && ok "seat_fixture_note pass and direct: validate-plan.py passes, the twelve run options and the case's own lines are there" || no "seat_fixture_note checks passed $okn of 4"
   [ "$(seat_last_summary "$sw/plan - s85-pass.md")" = "ship-flow stopped: at commit" ] && ok "seat_last_summary reads the last sessions entry" || no "seat_last_summary"
+  mkdir -p "$sw/seed/home"
+  if seat_seed_outcome pass "$sw/seed" && seat_outcome_is "$sw/seed" s85-pass ship-stopped-at-commit && ! seat_outcome_is "$sw/seed" s85-pass ship-stopped; then
+    ok "seat seed: seat_seed_outcome puts a ship-stopped-at-commit fact that seat_outcome_is reads back, and seat_outcome_is with ship-stopped fails"
+  else no "seat seed: seat_seed_outcome and seat_outcome_is did not read back ship-stopped-at-commit"; fi
   [ "$(seat_spawn_mode)" = "permission_mode: auto" ] && ok "seat_spawn_mode prints exactly permission_mode: auto" || no "seat_spawn_mode"
   rows="$(seat_spawn_cmd pass /tmp/r /tmp/tk /tmp/note.md)"
   okn=0; for k in --type execute --key s85-pass-seat --seat; do printf '%s\n' "$rows" | grep -qxF -- "$k" && okn=$((okn + 1)); done

@@ -49,7 +49,7 @@ A skill whose name ends in `-flow`, driven by a Workflow script under `plugins/t
 
 ### Flow outcome
 
-The fixed code a flow records in the [state file](#state-file) when it writes its session summary, taken from one list held with the `flow-outcome` kind in `scripts/state.py`. The ship flow's opening decides from it.
+The fixed code a flow records in the [state file](#state-file) when it writes its session summary, taken from one list held with the `flow-outcome` kind in `scripts/state.py`. `scripts/note-record.py` records it together with the summary, and every flow routes on it. See [ADR 0045](decisions/0045-flows-route-on-the-flow-outcome-fact.md).
 
 ### flow-run-options
 
@@ -107,6 +107,10 @@ The strongest model any agent or worker session a lead starts may run on, Opus, 
 
 `scripts/lead-next.py`, which reads the status lines of one worker script call and prints the one action the lead takes for each line and its reason, and never acts. See [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md).
 
+### Note line kind
+
+One kind of line that a flow writes under Plan Changes During Execution, such as `Launch:` or `Remember:`, listed with its writer, its readers and the task that moves it into a fact. See [the note line kinds](context/context-note-line-kinds.md).
+
 ### Once step
 
 A Validation Step marked `[once]` after its number, a paid or slow step that the execute run runs in exactly one pass, its own `verify:once` pass on the final tree. A failed once step is held, and it never runs again without the user's `Once step rerun:` line. See [ADR 0038](decisions/0038-validation-steps-declare-what-they-cover.md).
@@ -118,6 +122,10 @@ The code a toolkit script prints first on its one status line, paired with a fix
 ### Outcome line
 
 The one-line statement of the outcome as the grill understands it, always shown for the user to correct, even when nothing else needs asking.
+
+### Outside writer's line
+
+A note line or summary that a tool outside the toolkit writes, which a flow reads as text because that writer records no fact. The one such line is the `start-work:` summary. See [the note line kinds](context/context-note-line-kinds.md#outside-writers-lines).
 
 ### Pack
 
@@ -186,6 +194,10 @@ The user's own words, recorded in a brief note's Lead's notes, that let the lead
 ### State file
 
 The one local file that holds the facts of a run, written only by scripts and hooks. It sits at `<Claude config dir>/toolkit/state.db`, one per machine, and `scripts/state.py` writes and reads it. See [scripts.md](scripts.md#statepy).
+
+### Status block
+
+The read-only part of a plan note that a script prints from the [state file](#state-file), under its own `## Run status` heading, with a stored hash. Nothing reads it back as a record. See [ADR 0044](decisions/0044-the-plan-note-shows-a-status-block-printed-from-the-state-file.md).
 
 ### Straight to execute
 
