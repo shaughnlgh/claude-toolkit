@@ -1,0 +1,12 @@
+{
+  "name": "deny env -u of the session id piped after a single-quoted ;; inside a command substitution",
+  "stdin": {
+    "tool_input": {
+      "command": "x=\"$(echo ';;'|env -u CLAUDE_CODE_SESSION_ID foo)\""
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "a command may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

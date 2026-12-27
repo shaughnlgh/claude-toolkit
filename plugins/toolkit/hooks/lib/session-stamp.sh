@@ -19,12 +19,12 @@ STAMP_SQ_RE='^([^'\'']*)'\''(.*)$'
 STAMP_AQ_RE='^(([^'\''\\]|\\.)*)'\''(.*)$'
 STAMP_DQ_RE='^(([^"\\]|\\.)*)"(.*)$'
 STAMP_HD_RE='^(-?)[[:space:]]*(\\?)(['\''"]?)([A-Za-z0-9_.-]+)'
-STAMP_CASE_RE=$'^(&?[[:space:]]*[(]?)([^\n&|()`$<>]*([|][^\n&|()`$<>]*)*)[)]'
+STAMP_CASE_RE=$'^(&?[[:space:]]*[(]?)([^\n\002&|()`$<>]*([|][^\n\002&|()`$<>]*)*)[)]'
 STAMP_ESC_RE='^([^\\]*)\\(.)(.*)$'
 STAMP_SEPS=$'\n;|&()`'
 # Size bounds that keep the check well inside the hook's timeout under bash 3.2: the whole text, the text outside here-document bodies
 # and one line of it. A larger command returns 4.
-STAMP_MAX_ALL=262144 STAMP_MAX_CODE=16384 STAMP_MAX_LINE=4096
+STAMP_MAX_ALL=262144 STAMP_MAX_CODE=4096 STAMP_MAX_LINE=4096
 # Seconds of wall time the check may take, well inside the 10 second timeout that hooks.json gives the hook.
 STAMP_BUDGET=4
 STAMP_ASCII=' !"#$%&'\''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~'
@@ -314,11 +314,11 @@ stamp_seg() {
   done
 }
 
-# Prints $1 with each newline read as ; and each other blank as \037, the form stamp_seg splits words on.
-stamp_blank() { printf '%s' "$1" | tr $'\n \t\v\f\r' $'\073\037\037\037\037\037'; }
+# Prints $1 with each newline read as ; and each other blank or quote marker \002 as \037, the form stamp_seg splits words on.
+stamp_blank() { printf '%s' "$1" | tr $'\n \t\v\f\r\002' $'\073\037\037\037\037\037\037'; }
 
 # Sets STAMP_U to the masked text $1 with each plain case pattern list after ;; ;& or ;;& read as blanks, because a pattern never runs.
-# A list that holds $, a redirection or a newline, or that starts with esac, stays as it is.
+# A list that holds $, a redirection, a newline, a single quote, a backslash or the quote marker \002, or that starts with esac, stays as it is.
 stamp_case() {
   local f m p=x k=0 out=""
   STAMP_U=$1
@@ -327,7 +327,7 @@ stamp_case() {
   for f in ${STAMP_P[@]+"${STAMP_P[@]}"}; do
     if [ "$k" -gt 0 ] && { [ -z "$p" ] || [ "${f:0:1}" = '&' ]; } && [[ $f =~ $STAMP_CASE_RE ]]; then
       p=${BASH_REMATCH[1]} m=${BASH_REMATCH[2]}
-      [[ $m =~ ^[[:space:]]*esac([[:space:]|]|$) ]] || { stamp_blanks "$m"; f=$p$STAMP_U${f:${#p}+${#m}}; }
+      [[ $m =~ ^[[:space:]]*esac([[:space:]|]|$) ]] || [[ $m == *[\'\\]* ]] || { stamp_blanks "$m"; f=$p$STAMP_U${f:${#p}+${#m}}; }
     fi
     out+=$f';' p=$f k=$((k + 1))
   done
@@ -375,7 +375,7 @@ stamp_span() {
 }
 
 # Reads $1 as a shell reads it. Sets SS to the text outside here-document bodies, SM to the same text of the same length with each quoted
-# character read as x (a double-quoted span that holds $(, a backtick or ${ stays as code, its quotes read as blanks), the STAMP_HD_* arrays
+# character read as x (a double-quoted span that holds $(, a backtick or ${ stays as code, its quotes read as \002), the STAMP_HD_* arrays
 # to each here-document, and STAMP_UNBAL when a quote or a here-document is left open. An open double-quoted span builds in dm and joins
 # SM when it closes, so SM is never copied again.
 stamp_scan() {
@@ -394,7 +394,7 @@ stamp_scan() {
       fi
       continue
     fi
-    [ "${#line}" -le "$STAMP_MAX_LINE" ] && [ "${#SS}" -le "$STAMP_MAX_CODE" ] || { STAMP_LONG=1; return 0; }
+    [ "${#line}" -le "$STAMP_MAX_LINE" ] && [ $((${#SS} + ${#line})) -le "$STAMP_MAX_CODE" ] || { STAMP_LONG=1; return 0; }
     ls=$((${#SM} + ${#dm}))
     rest=$line
     while [ -n "$rest" ]; do
@@ -411,7 +411,7 @@ stamp_scan() {
             pre=${BASH_REMATCH[1]}; rest=${BASH_REMATCH[3]}
             SS+=$pre\"; stamp_xs "$pre"; dm+=$STAMP_U\"; inq=""
             span=${SS:qs}
-            if [[ $span == *'$('* || $span == *'`'* || $span == *'${'* ]]; then stamp_span "$span"; SM+=" $STAMP_SPAN "; else SM+=$dm; fi
+            if [[ $span == *'$('* || $span == *'`'* || $span == *'${'* ]]; then stamp_span "$span"; SM+=$'\002'$STAMP_SPAN$'\002'; else SM+=$dm; fi
             dm=""
           else
             SS+=$rest; stamp_xs "$rest"; dm+=$STAMP_U; rest=""

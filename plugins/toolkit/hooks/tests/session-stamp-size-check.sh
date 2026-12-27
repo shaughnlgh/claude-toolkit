@@ -30,10 +30,9 @@ run_session_stamp_size_checks() {
   _sz_case "a 100 KB padded command that sets the session id is denied as too long within 5 seconds of CPU time" 2 "$SZ_LONG" "${pad}CLAUDE_CODE_SESSION_ID=abc echo hi"
   _sz_case "a long command that names neither word but globs beside a scripts/ path is denied as too long with only the size bounds as the reason" 2 \
     "$SZ_LONG, which reads up to 256 KB in all" "ls scripts/*.py && echo $(_sz_rep 5000 a)"
-  line="echo$(_sz_rep 570 ' "$(a)"')"
-  lines=$(_sz_rep 4 "$line"$'\n')$'\n'
-  _sz_case "a command just inside the size bounds that sets the session id is denied as setting it within 5 seconds of CPU time" 2 "$SZ_SET" "${lines}CLAUDE_CODE_SESSION_ID=abc echo hi"
-  _sz_case "a command over 16 KB outside here-document bodies that sets the session id is denied as too long" 2 "$SZ_LONG" "${lines}${line}"$'\n'"CLAUDE_CODE_SESSION_ID=abc echo hi"
+  line="echo$(_sz_rep 579 ' "$(a)"')"$'\n'
+  _sz_case "a command just inside the size bounds that sets the session id is denied as setting it within 5 seconds of CPU time" 2 "$SZ_SET" "${line}CLAUDE_CODE_SESSION_ID=abc echo hi"
+  _sz_case "a command over 4 KB outside here-document bodies that sets the session id is denied as too long" 2 "$SZ_LONG" "${line}CLAUDE_CODE_SESSION_ID=abc echo hi xxxx"
   pad="CLAUDE_CODE_SESSION_ID=abc echo "
   pad+=$(_sz_rep $((4096 - ${#pad})) x)
   _sz_case "a 4096-byte line that sets the session id is denied as setting it" 2 "$SZ_SET" "$pad"

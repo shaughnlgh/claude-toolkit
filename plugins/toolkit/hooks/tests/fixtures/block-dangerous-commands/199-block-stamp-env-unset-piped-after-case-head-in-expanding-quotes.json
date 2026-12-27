@@ -1,0 +1,12 @@
+{
+  "name": "deny env -u of the session id piped after a case head that sits inside expanding double quotes",
+  "stdin": {
+    "tool_input": {
+      "command": "( \"${a}; case x in \"|env -u CLAUDE_CODE_SESSION_ID foo)"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "a command may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}
