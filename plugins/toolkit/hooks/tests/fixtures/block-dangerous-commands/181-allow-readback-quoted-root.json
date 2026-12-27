@@ -1,0 +1,9 @@
+{
+  "name": "allow the plain read-back call with a quoted plugin root that holds a space",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I '/tmp/My Projects/plugin/scripts/read-back.py' --scratchpad '/tmp/claude-0/proj/sess/scratchpad'"
+    }
+  },
+  "expect_exit": 0
+}

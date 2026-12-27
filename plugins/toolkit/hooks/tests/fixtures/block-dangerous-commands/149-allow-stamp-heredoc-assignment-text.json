@@ -1,0 +1,9 @@
+{
+  "name": "allow a here-document to cat whose body holds an assignment text",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<EOF\nCLAUDE_CODE_SESSION_ID=x\nEOF"
+    }
+  },
+  "expect_exit": 0
+}

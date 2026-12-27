@@ -211,7 +211,7 @@ jq -e '[.records[]? | select(.row == "outside")] | length == 1 and .[0].entries 
 AD=$(CLAUDE_CODE_SESSION_ID="$D" python3 -I "$P/scripts/worker-records.py" adopt --by-user --lead "$D" --worker "$W" 2>&1 | head -1)
 case $AD in ADOPTED*) ;; *) fail "adopt --by-user ends in ADOPTED, got $AD" ;; esac
 has_fact worker-entry '.v.worker_session == $w and .v.event == "adopted" and .writer == "person" and .session == $d' || fail "adopted event written by person with session D"
-RM=$(bash "$P/scripts/worker-remove.sh" --scratchpad "$TMP/$D/scratchpad" --id "$WS" 2>&1 | head -1)
+RM=$(CLAUDE_CODE_SESSION_ID="$D" bash "$P/scripts/worker-remove.sh" --scratchpad "$TMP/$D/scratchpad" --id "$WS" 2>&1 | head -1)
 case $RM in REMOVED*) REMOVED=1 ;; *) fail "worker-remove.sh prints REMOVED, got $RM" ;; esac
 has_fact worker-entry '.v.worker_session == $w and .v.event == "removed"' || fail "removed event"
 

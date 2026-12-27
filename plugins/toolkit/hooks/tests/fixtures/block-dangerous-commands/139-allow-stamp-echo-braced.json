@@ -1,0 +1,9 @@
+{
+  "name": "allow echo of the braced session id in double quotes",
+  "stdin": {
+    "tool_input": {
+      "command": "echo \"${CLAUDE_CODE_SESSION_ID}\""
+    }
+  },
+  "expect_exit": 0
+}

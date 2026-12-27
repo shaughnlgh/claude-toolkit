@@ -17,6 +17,8 @@ Amends [0020](0020-lead-owns-plan-worktrees.md): it replaces the Decision bullet
 
 Amended by [0035](0035-worker-records-follow-the-lead-chain.md), which moves the lead's worker records into the state file and has the lead find its workers by its lead chain.
 
+Amended when `worker-remove.sh` began to refuse a call that carries no `CLAUDE_CODE_SESSION_ID`, so the Rationale's last clause, on a call with the variable unset, no longer holds, and the script acts only on the calling session's own scratchpad.
+
 ## Context
 
 A bare `claude stop` or `claude rm` goes to the auto mode classifier, which can deny it, and the lead can name any id in either command. A worker that owns no worktree has nothing the cleanup needs, so it can be removed at once. An older worker that owns its worktree must outlive the cleanup, because `claude rm` deletes that worktree.

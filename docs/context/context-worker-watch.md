@@ -19,7 +19,8 @@ source_refs:
 
 ## Limit encoding
 
-- `limit_of()` prints three space-separated fields for a session whose newest assistant line is a `usage_limit_reached` error: the reset epoch, the line's `uuid` or `timestamp` as its key, and its `rateLimitType`. A line with no type prints `none` as the third field.
+- `limit_of()` and `LIMIT_OBJ` live in `scripts/lib/usage-limit.sh`, which `worker-watch.sh` and the `worker-spawn.sh --wake` check source after `scripts/lib/test-clock.sh`, so both read a limit one way. The wake calls no `clock_init`, so it always reads the real clock.
+- `limit_of <sessionId> <projects root>` prints three space-separated fields for a session whose newest assistant line is a `usage_limit_reached` error: the reset epoch, the line's `uuid` or `timestamp` as its key, and its `rateLimitType`. A line with no type prints `none` as the third field.
 - `LIMIT_OBJ` turns that string into `{at, key, type}`. An empty key reads as `none`, so it never matches an empty stored reset. An empty type also reads as `none`, and the account-wide hold counts a `none` limit the same as a `five_hour` one.
 
 ## State file rows

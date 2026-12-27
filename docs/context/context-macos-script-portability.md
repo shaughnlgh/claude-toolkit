@@ -4,7 +4,7 @@ summary: Constraints that the macOS system Python and a piped stdin put on the t
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-22
 source_refs:
   - plugins/toolkit/scripts/topic-recall.py
   - plugins/toolkit/hooks/session-start.sh
@@ -31,6 +31,14 @@ The toolkit's Python scripts run under whatever `python3` the PATH resolves firs
 - A test child started with only `HOME` and `PATH` in its environment runs in the C locale, and Python turns on UTF-8 mode in the C locale. Such a test does not reproduce a stdout encoding failure, so the encoding fallback in `topic-recall.py` needs a different way to exercise it.
 - The git-ro suite (`plugins/toolkit/scripts/tests/git-ro/run-tests.sh`) hangs when stdin is a pipe that never closes, for example when the suite runs in the background. Its fixture `core.fsmonitor` driver ends in `exec cat`, and the setup's `git add -A` runs that driver, which then waits on stdin. When `verify.sh` runs in the background, redirect its stdin from `/dev/null`.
 - `verify.sh` runs a both-shells suite under each bash that differs: a `/bin/bash` 3.2 pass with every nested `bash` resolving to `/bin/bash` through its `BB_SHIM` folder, and a PATH bash pass. It drops the 3.2 pass when `/bin/bash` is not bash 3, and drops the PATH bash pass when verify.sh itself runs under `/bin/bash` 3.2, because `BASH_SHIM` sends the PATH bash to `$BASH` and that pass would repeat the first. So `/bin/bash verify.sh` and CI's `bash verify.sh` on macOS run each such suite once, under 3.2, and a run under a newer PATH bash runs both passes side by side in the suite pool.
+
+## Bash 3.2 string cost
+
+- Under `/bin/bash` 3.2, a pattern substitution over a whole string, such as `${v//[chars]/}` or `${v//?/x}`, takes time that grows with the square of the string's length. A 5 KB string took about 9 s in a UTF-8 locale and about 1.2 s under `LC_ALL=C`, and a 120 KB string took several minutes. Bash 5 does the same work in milliseconds. A hook that runs on every Bash call never runs such a substitution on the whole command text.
+- Each `${v:offset:length}` slice also costs time in proportion to the length of `v`, about 0.12 ms at 120 KB, so a loop that slices a long string once per character is quadratic too. Cut from a short moving window instead.
+- An IFS split gives the same strip in linear time: set `IFS` to the bytes to drop, turn globbing off with `set -f`, split into an array, then join with an empty `IFS`.
+- Bash uses byte `\001` internally (CTLESC), so `\001` as an IFS split byte breaks word splits under bash 3.2. Use another control byte, such as `\037`.
+- To measure a case by CPU time, `times` must run in the same subshell as the work it measures. Bash 5 prints its times with the locale's decimal separator, which can be a comma, so a parser accepts both.
 
 ## Timeouts
 

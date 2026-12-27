@@ -1,0 +1,12 @@
+{
+  "name": "deny ${...:=} on the session id inside double quotes",
+  "stdin": {
+    "tool_input": {
+      "command": "echo \"${CLAUDE_CODE_SESSION_ID:=x}\""
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

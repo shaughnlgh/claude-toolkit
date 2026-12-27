@@ -1,0 +1,9 @@
+{
+  "name": "allow bash -c that only reads the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "bash -c 'echo \"$CLAUDE_CODE_SESSION_ID\"'"
+    }
+  },
+  "expect_exit": 0
+}

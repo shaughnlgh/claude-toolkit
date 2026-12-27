@@ -1,0 +1,9 @@
+{
+  "name": "allow a file path that holds the session id name",
+  "stdin": {
+    "tool_input": {
+      "command": "cat /tmp/CLAUDE_CODE_SESSION_ID.txt"
+    }
+  },
+  "expect_exit": 0
+}

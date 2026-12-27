@@ -1,0 +1,9 @@
+{
+  "name": "allow a case statement whose last arm is a bare glob pattern beside a scripts path",
+  "stdin": {
+    "tool_input": {
+      "command": "bash \"$P/scripts/vault-fs.sh\" mv a b; case \"$s\" in completed|abandoned) ;; *) printf \"%s\\n\" \"$s\";; esac"
+    }
+  },
+  "expect_exit": 0
+}

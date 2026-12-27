@@ -1,0 +1,12 @@
+{
+  "name": "deny a session id assignment whose name is split by a line continuation",
+  "stdin": {
+    "tool_input": {
+      "command": "CLAUDE_CODE_SESSION_\\\nID=x python3 state.py"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

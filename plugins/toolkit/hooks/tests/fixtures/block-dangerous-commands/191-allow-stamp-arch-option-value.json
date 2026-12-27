@@ -1,0 +1,9 @@
+{
+  "name": "allow arch -e with another assignment after an -arch option and its value",
+  "stdin": {
+    "tool_input": {
+      "command": "arch -arch x86_64 -e 'OTHER=x' grep 'CLAUDE_CODE_SESSION_ID' /tmp/plugin/scripts/worker-remove.sh"
+    }
+  },
+  "expect_exit": 0
+}

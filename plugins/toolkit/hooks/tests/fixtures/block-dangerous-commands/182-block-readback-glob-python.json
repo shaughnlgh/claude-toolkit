@@ -1,0 +1,12 @@
+{
+  "name": "deny a piped python run of a glob that expands to read-back.py",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I /tmp/plugin/scripts/read-bac?.py --scratchpad '/tmp/sp/scratchpad' | sed s/a/b/"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "read-back.py runs only as one plain call"
+  ]
+}

@@ -26,6 +26,7 @@ case $sub in wait | name) ;; *) die "unknown subcommand: $sub. $USAGE" ;; esac
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$HERE/lib/agents-list.sh" 2>/dev/null || fail "scripts/lib/agents-list.sh not found"
 . "$HERE/lib/test-clock.sh" 2>/dev/null || fail "scripts/lib/test-clock.sh not found"
+. "$HERE/lib/usage-limit.sh" 2>/dev/null || fail "scripts/lib/usage-limit.sh not found"
 clock_init worker-watch
 . "$HERE/../hooks/lib/session-scratchpad.sh" 2>/dev/null || fail "hooks/lib/session-scratchpad.sh not found"
 
@@ -86,24 +87,6 @@ command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records
 WR="$HERE/worker-records.py"
 CURSOR="$scratchpad/worker-watch.cursor"
 PROJECTS=$(projects_root)
-# Prints '<resetsAt> <line uuid> <rateLimitType>' when a session's newest assistant line is a usage-limit error, nothing otherwise.
-# A line with no resetsAt resets five hours after its timestamp, or five hours after the transcript's mtime when the timestamp is missing or unreadable.
-limit_of() {
-  [[ $1 =~ ^[A-Za-z0-9-]{1,64}$ ]] || return 0
-  local f; for f in "$PROJECTS"/*/"$1".jsonl; do [ -f "$f" ] && break; done
-  [ -f "$f" ] || return 0
-  local t; t=$(tail -c 65536 "$f") || return 0
-  grep -q usage_limit_reached <<<"$t" || return 0
-  local mt; mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null) || mt=$(now)
-  jq -Rrn --argjson mt "$mt" '[inputs | fromjson? | objects | select(.type == "assistant")] | last
-    | select(. != null and .apiError == "usage_limit_reached")
-    | ((.quotaLimits.resetsAt // .apiErrorParams.rate_limit_info.resetsAt
-      // ((((.timestamp // "") | sub("[.][0-9]+Z$"; "Z") | fromdateiso8601?) // $mt) + 18000)) | floor | tostring)
-      + " " + ((.uuid // .timestamp // "none") | tostring | gsub("[^A-Za-z0-9-]"; ""))
-      + " " + ((.quotaLimits.rateLimitType // .apiErrorParams.rate_limit_info.rateLimitType // "none") | tostring | gsub("[^A-Za-z0-9_-]"; ""))' <<<"$t" 2>/dev/null
-}
-# Turns one '<at> <key> <type>' string into {at, key, type}; an empty key reads as none, so it never matches an empty stored reset.
-LIMIT_OBJ='split(" ") | {at: (.[0] | tonumber? // 0), key: (.[1] // "" | if . == "" then "none" else . end), type: (.[2] // "" | if . == "" then "none" else . end)}'
 
 L="$scratchpad/worker-watch.lock"
 if ! mkdir "$L" 2>/dev/null; then
@@ -190,7 +173,7 @@ bad_round() {
 while :; do
   touch "$L/pid"
   selfl=null
-  l=$(limit_of "$self_sid"); [ -z "$l" ] || selfl=$(jq -cRn "input | $LIMIT_OBJ" <<<"$l") || fail "cannot read the lead's usage limit"
+  l=$(limit_of "$self_sid" "$PROJECTS"); [ -z "$l" ] || selfl=$(jq -cRn "input | $LIMIT_OBJ" <<<"$l") || fail "cannot read the lead's usage limit"
   # While the lead's own limit holds the round reads and stores nothing, so each event fires on the first round after.
   # Before the first read selfkey is empty, which holds the same rounds, because a stored key names a limit whose reset has passed.
   [ "$selfl" = null ] || jq -en --argjson s "$selfl" --arg k "$selfkey" --argjson now "$(now)" '$s.key == $k or $s.at + 60 <= $now' >/dev/null \
@@ -216,7 +199,7 @@ while :; do
   fi
   lim=""
   for wsid in $(jq -rn --arg wr "$wr" "$CLEAN$READ"'owned[] | .sid'); do
-    l=$(limit_of "$wsid"); [ -z "$l" ] || lim+="$wsid $l"$'\n'
+    l=$(limit_of "$wsid" "$PROJECTS"); [ -z "$l" ] || lim+="$wsid $l"$'\n'
   done
   limits=$(jq -cRn '[inputs | select(length > 0) | (index(" ")) as $c
     | {(.[:$c]): (.[$c + 1:] | '"$LIMIT_OBJ"')}] | add // {}' <<<"$lim") || fail "cannot read the usage limits"

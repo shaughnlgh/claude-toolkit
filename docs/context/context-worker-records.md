@@ -35,9 +35,11 @@ Six kinds hold the records, each at version 1, with plan scope empty and repo sc
 | `worker-watch-state` | script | `lead_session`, `worker_session` | `watch-write` |
 | `lead-watch-state` | hook, script | `lead_session` | `watch-write` and the self link |
 
-A worker entry carries `name`, `type`, `plan` (a plan slug or `-`), `lead_session` (the lead that owns it now), `spawned_by` (the lead that started it), `event`, `cwd` and an optional `from_session`. The events `spawned`, `woken` and `adopted` mark a live entry, and `removed` and `superseded` end it. Every change is a new fact, never a withdraw, so the end of a worker stays readable. A reader takes each worker's latest entry and skips a person-written row whose event is not `adopted`. The plan is a value field and not the plan scope, because investigate and plan workers start with `--plan -`.
+A worker entry carries `name`, `type`, `plan` (a plan slug or `-`), `lead_session` (the lead that owns it now), `spawned_by` (the lead that started it), `event`, `cwd` and an optional `from_session`. The events `spawned`, `woken` and `adopted` mark a live entry, and `removed` and `superseded` end it. Every change is a new fact, never a withdraw, so the end of a worker stays readable, and `state.py` refuses a withdraw of any of the six worker kinds with `REFUSED_WRITER`, whatever the writer. A reader takes each worker's latest entry and skips a person-written row whose event is not `adopted`. The plan is a value field and not the plan scope, because investigate and plan workers start with `--plan -`.
 
 `message-sent` carries `lead_session`, `sent_at`, `result` (`sent` or `failed`) and `via` (`send`, `resume` or `observed`). `message-receipt` carries `received_at` and `shape` (`user-origin`, `queued-attachment` or `resume-user`). Both hold ids and times only, never message text, a first line or a file path. `worker-watch-state` holds the fields that change on a watch event: `sig`, `since`, `pushed_at`, `reset`, `unread_through` and `shape_at`. `lead-watch-state` holds `unowned`, `self_reset` and `succession_checked`.
+
+A wrong worker record is repaired by a new fact. A wrong or looping `lead-succession` link is repaired by a `state.py put --writer script` of a new link for the same session key with a fresh `previous` id, which becomes the latest link for that key, because the hook and `worker-records.py succession` write no link for a session that already has one. A mis-recorded `worker-entry` is repaired by the user's `adopt --by-user` and then `worker-remove.sh`. A wrong `message-sent` or `message-receipt` fact is repaired by a newer fact for the same key. A wrong `worker-watch-state` or `lead-watch-state` fact is repaired by the next watch write. The last resort is the user's `state.py set-aside`, with its permission prompt.
 
 ## The lead chain
 
@@ -82,7 +84,7 @@ Adopt of an existing entry reads no worker row, so a gone lead's worker whose pr
 
 ## The unrecorded worker heal
 
-`worker-spawn.sh` records a worker from one agents read. When the record fails, because the row is not listed yet, the read fails, the file is busy, the interpreter is below the floors or setup is needed, the spawn prints a `pending:` notice on stderr and exits 0, because the worker already runs. Each watch round passes its agents rows to `watch-read`, which records each live background row with a uuid `sessionId`, a `cwd` and no entry whose transcript's first user record, within its first 500 lines, opens with the worker template line and names a lead id on this chain:
+`worker-spawn.sh` records a worker from one agents read, or from up to three reads one second apart for a `--merge` spawn, whose `STARTED` line needs the worker's full session id that the record reads. When the record fails, because the row is not listed yet, the read fails, the file is busy, the interpreter is below the floors or setup is needed, the spawn prints a `pending:` notice on stderr and exits 0, because the worker already runs. Each watch round passes its agents rows to `watch-read`, which records each live background row with a uuid `sessionId`, a `cwd` and no entry whose transcript's first user record, within its first 500 lines, opens with the worker template line and names a lead id on this chain:
 
 - A row whose first user record has the same `uuid` as the first record of an owned entry is a copy that a wake started. It gets a `woken` entry with `from_session` set to the old id and a `message-sent` fact with `via` `resume`, whose `sent_at` is the first plain user record after the newest `uuid` the copy shares with the old transcript. The heal marks the old entry `superseded` only when the old session has no live agents row, so a running original keeps its live entry beside the copy.
 - Any other row needs a name that follows the worker name pattern, and gets a `spawned` entry. Its plan comes from the `Plan note:` line of its first prompt, else `-`.
@@ -133,9 +135,10 @@ Later readers of these records read these, all at version 1, and a change to any
 - The latest `worker-entry` per `worker_session`, skipping a person-written row whose event is not `adopted`.
 - The lead chain through `worker-records.py chain --lead <id> --format json`.
 - The `message-sent` and `message-receipt` pairs per worker and message id.
-- The `sig` and `since` fields of `worker-watch-state`.
+- The `sig` and `since` fields of `worker-watch-state`, and its `reset` field, which `resolve --live` hands to the `worker-spawn.sh --wake` limit check.
 - The records of `worker-records.py status --format json`, where the `pending` record counts this lead's pending rows and the `outside` record is always last.
 - `scripts/lead-next.py` and `scripts/brief-items.py` read worker facts only through `status --format json`, and take the last matching `worker` row as the newest live entry, because rows follow entry order: lead-next.py matches the short id of the line it advises on, and brief-items.py the plan, or the `--worker` short id.
+- `scripts/worktree-fact.py` loads this script and reads the lead chain through `chain_of` and every recorded worker session through `worker_ids`, withdrawn entries included, so `of` drops each worker from the chain before it reads a worktree fact.
 
 `lead-watch-state` and the cursor file belong to the watch, and no other reader reads them. A reader that needs more adds its own kinds and changes none of these.
 

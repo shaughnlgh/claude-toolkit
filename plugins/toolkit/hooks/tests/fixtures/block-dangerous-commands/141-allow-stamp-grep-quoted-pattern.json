@@ -1,0 +1,9 @@
+{
+  "name": "allow grep of a single-quoted assignment pattern",
+  "stdin": {
+    "tool_input": {
+      "command": "grep 'CLAUDE_CODE_SESSION_ID=' file"
+    }
+  },
+  "expect_exit": 0
+}

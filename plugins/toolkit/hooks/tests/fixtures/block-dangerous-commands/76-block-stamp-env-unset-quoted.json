@@ -1,0 +1,12 @@
+{
+  "name": "deny env -u of the quoted session id",
+  "stdin": {
+    "tool_input": {
+      "command": "env -u 'CLAUDE_CODE_SESSION_ID' cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

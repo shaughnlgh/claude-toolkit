@@ -1,0 +1,9 @@
+{
+  "name": "allow a for loop over files",
+  "stdin": {
+    "tool_input": {
+      "command": "for f in *.md; do echo \"$f\"; done"
+    }
+  },
+  "expect_exit": 0
+}

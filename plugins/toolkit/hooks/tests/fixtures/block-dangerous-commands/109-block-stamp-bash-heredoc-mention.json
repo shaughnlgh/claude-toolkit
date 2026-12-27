@@ -1,0 +1,12 @@
+{
+  "name": "deny a bash here-document that names the session id bare",
+  "stdin": {
+    "tool_input": {
+      "command": "bash <<EOF\necho CLAUDE_CODE_SESSION_ID\nEOF"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

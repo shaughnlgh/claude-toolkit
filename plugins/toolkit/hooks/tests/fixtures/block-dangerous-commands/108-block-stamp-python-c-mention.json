@@ -1,0 +1,12 @@
+{
+  "name": "deny python3 -c that names the session id bare",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -c 'import os; print(os.environ.get(\"CLAUDE_CODE_SESSION_ID\"))'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

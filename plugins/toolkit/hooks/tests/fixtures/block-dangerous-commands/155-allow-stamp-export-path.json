@@ -1,0 +1,9 @@
+{
+  "name": "allow export of PATH",
+  "stdin": {
+    "tool_input": {
+      "command": "export PATH=\"$HOME/bin:$PATH\""
+    }
+  },
+  "expect_exit": 0
+}

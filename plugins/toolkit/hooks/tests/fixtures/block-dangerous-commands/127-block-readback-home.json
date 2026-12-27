@@ -1,0 +1,12 @@
+{
+  "name": "deny a read-back call with HOME set before it",
+  "stdin": {
+    "tool_input": {
+      "command": "HOME=/tmp/x python3 -I /tmp/plugin/scripts/read-back.py --scratchpad '/tmp/claude-0/proj/sess/scratchpad'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "read-back.py runs only as one plain call"
+  ]
+}

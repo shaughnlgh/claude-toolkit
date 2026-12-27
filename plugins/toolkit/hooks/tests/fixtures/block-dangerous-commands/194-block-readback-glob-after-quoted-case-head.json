@@ -1,0 +1,12 @@
+{
+  "name": "deny a glob run of read-back.py piped after a single-quoted case head inside a command substitution",
+  "stdin": {
+    "tool_input": {
+      "command": "x=\"$(echo '; case x in '|scripts/read-bac?.py)\""
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "read-back.py runs only as one plain call"
+  ]
+}

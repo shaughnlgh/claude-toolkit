@@ -1191,7 +1191,7 @@ seat_start() { # <case>
     seat_clean_root "$root" || true
     exit 3
   fi
-  read -r _ id name <<<"$line"
+  read -r _ id name _ <<<"$line"
   seat_state_set "$root" id "$id"; seat_state_set "$root" name "$name"
   rows=$(seat_agents "$root" || true)
   [ -z "$rows" ] || sid=$(jq -r --arg id "$id" '.[] | objects | select(.id == $id) | .sessionId // empty' <<<"$rows")

@@ -1,0 +1,9 @@
+{
+  "name": "allow the shipped state.py put form",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I /tmp/plugin/scripts/state.py put --writer script --session '<session id>'"
+    }
+  },
+  "expect_exit": 0
+}

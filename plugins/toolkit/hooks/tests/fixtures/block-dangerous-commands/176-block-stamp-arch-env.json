@@ -1,0 +1,12 @@
+{
+  "name": "deny arch -e with a quoted session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "arch -arm64 -e 'CLAUDE_CODE_SESSION_ID=forged' bash /tmp/plugin/scripts/worker-remove.sh"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "allow a here-document body that names the session id as plain text",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<EOF > f\nThe CLAUDE_CODE_SESSION_ID variable holds the id.\nEOF"
+    }
+  },
+  "expect_exit": 0
+}

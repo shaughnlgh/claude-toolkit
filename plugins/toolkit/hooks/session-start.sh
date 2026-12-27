@@ -254,6 +254,11 @@ if [ -n "$ROOT" ]; then
   [ -n "$VAULT_OK" ] && add "Task-scoped recall at plan or execute start: python3 $(printf '%q' "${CLAUDE_PLUGIN_ROOT}/scripts/topic-recall.py") --repo $(printf '%q' "$REPO") --repo-root $(printf '%q' "$ROOT") <task words>"
 fi
 
+# True when transcript $1 holds a Bash call that runs worker-spawn.sh, as a lead runs it. A read, an edit or a search of the file does not count.
+transcript_ran_spawn() {
+  grep -qE '"command":"(([^"\\]|\\.)*(&&|;) +)?(/bin/|/usr/bin/env )?bash +('\''[^'\''"]*|\\"[^"\\]*|[^ "'\''\\]*)/scripts/worker-spawn[.]sh' "$1" 2>/dev/null
+}
+
 # Worker records: links this session to its earlier id and lists the workers this lead owns. 2 s here, with seat-check and topic recall at 3 s each, stays under the hook's 10 s.
 case "$SOURCE" in resume | compact | startup)
   if [ -n "$SESSION_ID" ] && [ -n "$TRANSCRIPT" ] && [ -z "${SCRATCHPAD_LIB_MISSING:-}" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && python_usable; then
@@ -270,7 +275,7 @@ case "$SOURCE" in resume | compact | startup)
       *) WR_LISTED="" ;;
     esac
     # A failed call says nothing about the session, so only a lead's transcript, one that ran worker-spawn.sh, gets the could-not-list line.
-    if [ -z "$WR_LISTED" ] && { transcript_is_worker "$TRANSCRIPT" || ! grep -qF worker-spawn.sh "$TRANSCRIPT" 2>/dev/null; }; then WR_LISTED=1; fi
+    if [ -z "$WR_LISTED" ] && { transcript_is_worker "$TRANSCRIPT" || ! transcript_ran_spawn "$TRANSCRIPT"; }; then WR_LISTED=1; fi
     if [ -n "$WR_LISTED" ] && [ -n "$WR_BRIEF" ] && [ "${WR_BRIEF#unlisted}" = "$WR_BRIEF" ]; then
       mkdir -p "$WR_SP" 2>/dev/null
       add "Worker sessions this lead owns: ${WR_BRIEF}. ${REARM}"
@@ -342,6 +347,11 @@ if [ "$SOURCE" = "compact" ]; then
     add "No unused compact handoff for this compaction.${I_USED} Inferred state: last skill ${I_SKILL:-none}; plan note ${I_PLAN:-none}; git ceiling ${I_CEIL}. Re-read that skill before continuing it."
   fi
   add "Standing rules after compaction: you are the conductor. Every file edit inside the project goes to a worker agent (toolkit:implementer), never to your own Edit or Write, and the conductor-guard hook refuses a direct edit. Git mutation runs only under the ceiling the plan note or the run options cache records. Validation honesty and claim provenance hold. Before continuing a flow, re-read its SKILL.md: a compacted skill body keeps only its first part."
+  # The read-back check takes a path inside single quotes, so a path that holds a single quote gets no line.
+  if [ -n "$OWN_SP" ] && [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "$TRANSCRIPT" ] && ! transcript_is_worker "$TRANSCRIPT" && transcript_ran_spawn "$TRANSCRIPT" \
+    && [[ $CLAUDE_PLUGIN_ROOT$OWN_SP != *\'* ]] && RB_DIR=$(cd -P "$(dirname "$TRANSCRIPT")" 2>/dev/null && pwd -P); then
+    add "Lead after compaction: before asking the user again for a yes, run python3 -I '${CLAUDE_PLUGIN_ROOT}/scripts/read-back.py' --scratchpad '${OWN_SP}' as one plain call. Its first line must name ${RB_DIR}/$(basename "$TRANSCRIPT") as the file it read, and only then read the user's own words it prints by the Grant rule in doctrine/orchestration.md. Ask only for what they do not plainly cover."
+  fi
   if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
     NCOMPACT=$(grep -c '"subtype":"compact_boundary"' "$TRANSCRIPT" 2>/dev/null)
     case "$NCOMPACT" in ''|*[!0-9]*) NCOMPACT=0 ;; esac

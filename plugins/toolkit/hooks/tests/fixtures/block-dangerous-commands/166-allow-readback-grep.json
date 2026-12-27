@@ -1,0 +1,9 @@
+{
+  "name": "allow grep that names read-back.py",
+  "stdin": {
+    "tool_input": {
+      "command": "grep -n read-back.py docs/scripts.md"
+    }
+  },
+  "expect_exit": 0
+}

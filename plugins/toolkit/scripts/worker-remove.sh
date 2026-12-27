@@ -21,7 +21,8 @@ done
 [ -d "$scratchpad" ] && [ "$(basename "$scratchpad")" = scratchpad ] || die "bad or missing --scratchpad: $scratchpad. $USAGE"
 self=$(basename "$(dirname "$scratchpad")")
 [[ $self =~ $UUID_RE ]] || die "bad --scratchpad: its parent folder is not the lead's full session id"
-[ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || [ "$self" = "$CLAUDE_CODE_SESSION_ID" ] || die "--scratchpad belongs to session $self, not to this session"
+[ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || die "--scratchpad belongs to session $self, and this call carries no CLAUDE_CODE_SESSION_ID, run it from that session"
+[ "$self" = "$CLAUDE_CODE_SESSION_ID" ] || die "--scratchpad belongs to session $self, not to this session"
 [[ $id =~ ^[0-9a-f]{8}$ || $id =~ $UUID_RE ]] || die "bad or missing --id: $id. $USAGE"
 command -v jq >/dev/null 2>&1 || fail "jq not found"
 command -v python3 >/dev/null 2>&1 || fail "python3 not found, so worker records are unavailable on this machine"

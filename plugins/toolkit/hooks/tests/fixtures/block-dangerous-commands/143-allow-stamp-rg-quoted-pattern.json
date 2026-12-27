@@ -1,0 +1,9 @@
+{
+  "name": "allow rg of a quoted assignment pattern",
+  "stdin": {
+    "tool_input": {
+      "command": "rg -n 'CLAUDE_CODE_SESSION_ID=' docs"
+    }
+  },
+  "expect_exit": 0
+}

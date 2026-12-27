@@ -1,0 +1,12 @@
+{
+  "name": "deny timeout env with a session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "timeout 5 env CLAUDE_CODE_SESSION_ID=x cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

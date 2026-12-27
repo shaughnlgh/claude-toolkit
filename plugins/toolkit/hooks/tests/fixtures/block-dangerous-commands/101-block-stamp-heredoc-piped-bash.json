@@ -1,0 +1,12 @@
+{
+  "name": "deny a here-document piped to bash that assigns the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "cat <<EOF | bash\nCLAUDE_CODE_SESSION_ID=x cmd\nEOF"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

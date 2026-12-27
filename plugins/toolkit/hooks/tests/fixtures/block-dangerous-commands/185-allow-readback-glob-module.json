@@ -1,0 +1,9 @@
+{
+  "name": "allow a python module run over a glob of the scripts folder",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -m py_compile /tmp/plugin/scripts/lib/*.py"
+    }
+  },
+  "expect_exit": 0
+}

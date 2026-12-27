@@ -1,0 +1,9 @@
+{
+  "name": "allow echo of a quoted assignment text",
+  "stdin": {
+    "tool_input": {
+      "command": "echo 'CLAUDE_CODE_SESSION_ID=x'"
+    }
+  },
+  "expect_exit": 0
+}

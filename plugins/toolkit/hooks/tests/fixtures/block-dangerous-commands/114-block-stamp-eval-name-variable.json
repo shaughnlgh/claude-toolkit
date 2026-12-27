@@ -1,0 +1,12 @@
+{
+  "name": "deny eval of an assignment through a variable that holds the session id name",
+  "stdin": {
+    "tool_input": {
+      "command": "n='CLAUDE_CODE_SESSION_ID'; eval \"$n=x\""
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

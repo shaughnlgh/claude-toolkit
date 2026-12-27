@@ -1,0 +1,9 @@
+{
+  "name": "allow the plain read-back call with --all --limit 20",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I /tmp/plugin/scripts/read-back.py --scratchpad '/tmp/claude-0/proj/sess/scratchpad' --all --limit 20"
+    }
+  },
+  "expect_exit": 0
+}

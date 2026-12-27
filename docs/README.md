@@ -70,6 +70,8 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0039`](decisions/0039-lower-bar-paths-and-one-test-for-untested-findings.md): Lower-bar paths and one test for untested findings.
 - [`0040`](decisions/0040-the-lead-reads-its-next-step-from-a-script.md): The lead reads its next step from a script. Amends [`0015`](decisions/0015-lead-and-worker-sessions.md) and [`0027`](decisions/0027-brief-note-is-the-leads-desk.md).
 - [`0041`](decisions/0041-watcher-scripts-take-a-test-clock.md): Watcher scripts take a test clock.
+- [`0042`](decisions/0042-the-lead-reads-back-the-users-typed-words.md): The lead reads back the user's typed words. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md).
+- [`0043`](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md): The ship spawn folder comes from the lead's worktree fact. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md) and [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
 
 ## Context notes
 

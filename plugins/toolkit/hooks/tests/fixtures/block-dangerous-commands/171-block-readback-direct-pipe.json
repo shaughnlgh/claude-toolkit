@@ -1,0 +1,12 @@
+{
+  "name": "deny a piped read-back call that runs the script file itself",
+  "stdin": {
+    "tool_input": {
+      "command": "/tmp/plugin/scripts/read-back.py --scratchpad '/tmp/sp/scratchpad' | head -3"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "read-back.py runs only as one plain call"
+  ]
+}

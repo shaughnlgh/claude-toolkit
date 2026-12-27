@@ -1,0 +1,9 @@
+{
+  "name": "allow an empty command",
+  "stdin": {
+    "tool_input": {
+      "command": ""
+    }
+  },
+  "expect_exit": 0
+}

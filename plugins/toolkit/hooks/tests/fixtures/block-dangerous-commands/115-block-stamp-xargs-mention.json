@@ -1,0 +1,12 @@
+{
+  "name": "deny a call with xargs that names the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "grep 'CLAUDE_CODE_SESSION_ID=' file | xargs echo"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

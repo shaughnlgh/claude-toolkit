@@ -1,0 +1,12 @@
+{
+  "name": "deny declare -n that points at the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "declare -n r=CLAUDE_CODE_SESSION_ID"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

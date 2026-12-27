@@ -1,0 +1,12 @@
+{
+  "name": "deny export of the session id with part of its name quoted",
+  "stdin": {
+    "tool_input": {
+      "command": "export CLAUDE_CODE_SESSION\"_ID\"=x"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

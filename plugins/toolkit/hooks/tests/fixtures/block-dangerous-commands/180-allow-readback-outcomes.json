@@ -1,0 +1,9 @@
+{
+  "name": "allow the read-back outcomes call",
+  "stdin": {
+    "tool_input": {
+      "command": "python3 -I /tmp/plugin/scripts/read-back.py --outcomes"
+    }
+  },
+  "expect_exit": 0
+}

@@ -1,0 +1,9 @@
+{
+  "name": "allow printf of the quoted session id",
+  "stdin": {
+    "tool_input": {
+      "command": "printf '%s' \"$CLAUDE_CODE_SESSION_ID\""
+    }
+  },
+  "expect_exit": 0
+}

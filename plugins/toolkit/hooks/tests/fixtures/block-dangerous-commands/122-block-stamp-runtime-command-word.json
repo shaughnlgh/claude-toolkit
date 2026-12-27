@@ -1,0 +1,12 @@
+{
+  "name": "deny a command word built at run time in a segment that names the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "$w 'CLAUDE_CODE_SESSION_ID=x' cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

@@ -9,6 +9,7 @@ TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 SPAWN="$TOOLKIT/scripts/worker-spawn.sh"
 STATE="$TOOLKIT/scripts/state.py"
 WR="$TOOLKIT/scripts/worker-records.py"
+WF="$TOOLKIT/scripts/worktree-fact.py"
 HOLD="$TOOLKIT/scripts/tests/state/hold-lock.py"
 . "$TOOLKIT/scripts/tests/lib/suite.sh"
 suite_args "$@"
@@ -51,7 +52,7 @@ export PATH="$T/bin:$PATH"
 
 ago() { local e=$(( $(date +%s) - $1 )); date -r "$e" +%Y%m%d%H%M.%S 2>/dev/null || date -d "@$e" +%Y%m%d%H%M.%S; }
 NOTE="$T/notes/plan - proj-12.md"
-printf -- '---\nstatus: approved\nceiling: mr\nnits: fix\nsession_model: opus\nsession_effort: high\n---\n\n## Objective\n' > "$NOTE"
+printf -- '---\nstatus: approved\nceiling: mr\nnits: fix\nsession_model: opus\nsession_effort: high\nrepo: proj\nbranch: proj-12-br\n---\n\n## Objective\n' > "$NOTE"
 mkdir -p "$T/bare"; BARE="$T/bare/plan - proj-12.md"
 printf -- '---\nstatus: approved\n---\n' > "$BARE"
 TASK="$T/task.txt"; printf 'Build the widget & ship it\n' > "$TASK"
@@ -74,8 +75,8 @@ no_spawn() { [ ! -e "$CASE/argv" ]; }
 # Prints the value of each fact of kind $1 written since the case started, oldest first.
 vals() { python3 -I "$STATE" get --kind "$1" --history 2>/dev/null | sed 1d | awk -F'\t' -v b="$TOP" '$1 > b { print $9 }'; }
 nent() { vals worker-entry | grep -c .; }
-# Succeeds when stdout is exactly the CWD and STARTED lines: $1 short id, $2 name, $3 cwd.
-pinned() { printf 'CWD %s\nSTARTED %s %s\n' "${3:-$T/repo}" "${1:-a1b2c3d4}" "${2:-worker-execute-proj-12}" | cmp -s - "$CASE/stdout"; }
+# Succeeds when stdout is exactly the CWD and STARTED lines: $1 short id, $2 name, $3 cwd, $4 the full id a resolved record adds.
+pinned() { printf 'CWD %s\nSTARTED %s %s%s\n' "${3:-$T/repo}" "${1:-a1b2c3d4}" "${2:-worker-execute-proj-12}" "${4:+ $4}" | cmp -s - "$CASE/stdout"; }
 # Prints one agents row: $1 sessionId, $2 id, $3 name, $4 pid.
 arow() { printf '{"id":"%s","sessionId":"%s","name":"%s","kind":"background","pid":%s,"cwd":"%s","status":"idle","state":"working"}' "$2" "$1" "${3:-worker-execute-proj-12}" "${4:-4242}" "$T/repo"; }
 # Lists the spawned row on the record's agents read, the one after the name check's read.
@@ -146,6 +147,16 @@ wprompt() { printf 'You are the worker session %s. Your lead is the session "lea
 wake() { CLAUDE_CODE_SESSION_ID=$LEAD run --wake "$1" --scratchpad "$SP" --task-file "$TASK" "${@:2}"; }
 ev() { vals worker-entry | jq -r '[.worker_session, .event, (.from_session // "-")] | join(" ")' | paste -s -d ';' -; }
 wread() { mkdir -p "$CASE/scratchpad" && python3 -I "$WR" watch-read --lead "$LEAD" --cursor "$CASE/scratchpad/worker-watch.cursor" --rows - <<< "$1" >/dev/null; }
+gq() { git -c commit.gpgsign=false -c user.name=t -c user.email=t@t.test "$@" >/dev/null 2>&1; }
+# Records the worktree fact as lead $4 (default the suite's lead) from its own scratchpad: $1 plan, $2 worktree, $3 branch.
+fact() { CLAUDE_CODE_SESSION_ID="${4:-$LEAD}" python3 -I "$WF" record --scratchpad "$T/sessions/${4:-$LEAD}/scratchpad" --plan "$1" --path "$2" --branch "$3" >/dev/null || no "fact $1 $2" "worktree-fact.py record failed"; }
+unfact() { CLAUDE_CODE_SESSION_ID="$3" python3 -I "$STATE" withdraw --writer script --plan "$1" --kind seat-worktree --repo "$2" --reason gone >/dev/null || no "unfact $1" "state.py withdraw failed"; }
+# Runs a ship spawn as lead SL (default the suite's lead) from its scratchpad with --cwd at the plan's worktree, then any extra arguments.
+ship() { local sl=${SL:-$LEAD}; CLAUDE_CODE_SESSION_ID=$sl run "${BASE[@]}" --scratchpad "$T/sessions/$sl/scratchpad" --type ship --cwd "$SWT" "$@"; }
+# The ship worker of plan proj-12 starts in the worktree that the lead's worktree fact names.
+SMAIN="$T/projects/proj"; SWT="$SMAIN/.claude/worktrees/proj-12"
+gq init -q -b main "$SMAIN" && gq -C "$SMAIN" commit -q --allow-empty --no-verify -m init && gq -C "$SMAIN" worktree add -q -b proj-12-br "$SWT" main || no "the ship worktree fixture did not build"
+fact proj-12 "$SWT" proj-12-br
 
 if suite_case main; then
 
@@ -195,17 +206,17 @@ case_; OUT="$(cd "$T" && bash "$SPAWN" "${BASE[@]}" --note "notes/plan - proj-12
 grep -qxF "Plan note: $NOTE" "$CASE/prompt" && ok "a relative --note reaches the prompt as an absolute path" || no "relative note (rc=$RC): $(grep '^Plan note' "$CASE/prompt" 2>&1) $(cat "$CASE/err")"
 QUOTED="$T/quoted/plan - proj-12.md"; mkdir -p "$T/quoted"
 printf -- '---\r\nstatus: approved\r\nceiling: "merge" \r\nsession_model: opus\r\n---\r\n' > "$QUOTED"
-case_; run "${BASE[@]}" --type ship --note "$QUOTED" --merge
+case_; run "${BASE[@]}" --note "$QUOTED"
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, session_model: opus. " "$CASE/prompt"; } \
   && ok "a quoted ceiling with trailing space in a CRLF note reads as validate-plan reads it" || no "quoted ceiling (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 THREADED="$T/threaded/plan - proj-12.md"; mkdir -p "$T/threaded"
-printf -- '---\nstatus: approved\nceiling: merge\nthread_mode: automatic\n---\n' > "$THREADED"
-case_; run "${BASE[@]}" --type ship --note "$THREADED" --merge
+printf -- '---\nstatus: approved\nceiling: merge\nthread_mode: automatic\nrepo: proj\nbranch: proj-12-br\n---\n' > "$THREADED"
+case_; listed a1b2c3d4-0000-4000-8000-0000000000a1 a1b2c3d4 worker-ship-proj-12; ship --note "$THREADED" --merge
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: merge, thread_mode: automatic. " "$CASE/prompt"; } \
   && ok "a note's thread_mode reaches the template's run options" || no "thread_mode (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 DRAFTED="$T/drafted/plan - proj-12.md"; mkdir -p "$T/drafted"
-printf -- '---\nstatus: approved\nceiling: mr\ndraft_mr: true\n---\n' > "$DRAFTED"
-case_; run "${BASE[@]}" --type ship --note "$DRAFTED"
+printf -- '---\nstatus: approved\nceiling: mr\ndraft_mr: true\nrepo: proj\nbranch: proj-12-br\n---\n' > "$DRAFTED"
+case_; ship --note "$DRAFTED"
 { [ "$RC" -eq 0 ] && grep -qF "Run options recorded for this task: ceiling: mr, draft_mr: true. " "$CASE/prompt"; } \
   && ok "a note's draft_mr reaches the template's run options" || no "draft_mr (rc=$RC): $ERR $(grep '^Run options' "$CASE/prompt" 2>&1)"
 
@@ -239,7 +250,7 @@ case_; echo 'not json' > "$CASE/agents"; run "${BASE[@]}"
 
 for ty in plan execute ship build investigate; do
   case_
-  if [ "$ty" = investigate ]; then run "${BASE[@]}" --type "$ty" --note - --plan -; want=none; else run "${BASE[@]}" --type "$ty"; want=$NOTE; fi
+  if [ "$ty" = investigate ]; then run "${BASE[@]}" --type "$ty" --note - --plan -; want=none; elif [ "$ty" = ship ]; then ship; want=$NOTE; else run "${BASE[@]}" --type "$ty"; want=$NOTE; fi
   P="$CASE/prompt"
   { [ "$RC" -eq 0 ] && grep -qF "worker-$ty-proj-12" "$P" && grep -qF '"lead-proj"' "$P" && grep -qF 3a4b5c6d-1111-4222-8333-444455556666 "$P" \
     && grep -qxF "Plan note: $want" "$P" && grep -qF 'Build the widget' "$P" && grep -qF "$TOOLKIT/scripts/" "$P" && ! grep -qF '{{' "$P"; } \
@@ -356,7 +367,7 @@ rmdir "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"
 GMAIN="$T/gitmain"; GWT="$T/gitwt"; GBARE="$T/gitbare.git"
 git init -q "$GMAIN" && git -C "$GMAIN" -c user.name=t -c user.email=t@t.test commit -q --allow-empty -m init && git -C "$GMAIN" worktree add -q -b wt "$GWT"
 mkdir -p "$GMAIN/sub/dir"; git init -q --bare "$GBARE"
-for ty in build execute ship; do
+for ty in build execute; do
   case_; vnote "$OLD"; seen_before_start; run "${VBASE[@]}" --type "$ty" --cwd "$GMAIN"
   { [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ] && [ -n "$ERR" ]; } && ok "a $ty worker in a main checkout gives INMAIN exit 15 with a stderr line" || no "$ty in main (rc=$RC): $OUT $ERR"
   { no_stub && no_spawn && [ "$(nent)" -eq 0 ] && ! grep -qF "worker-$ty-proj-12" "$VNOTE"; } && ok "a refused $ty start calls no claude, writes no worker entry and leaves no placeholder entry" || no "$ty refusal left traces: $(ls "$CASE") $(cat "$VNOTE")"
@@ -409,8 +420,8 @@ case_; run "${BASE[@]}" --type build --main --cwd "$GMAIN"
 { [ "$RC" -eq 2 ] && no_spawn; } && ok "--main with --type build exits 2 and starts nothing" || no "build --main (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --main --seat --cwd "$GMAIN"
 { [ "$RC" -eq 2 ] && no_spawn; } && ok "--main with --seat exits 2 and starts nothing" || no "--main --seat (rc=$RC): $OUT $ERR"
-case_; run "${BASE[@]}" --type ship --cwd "$GMAIN"
-{ [ "$RC" -eq 15 ] && [ "$OUT" = "INMAIN $GMAIN" ]; } && ok "--type ship in the main checkout with no --main still gives INMAIN" || no "ship without --main (rc=$RC): $OUT $ERR"
+case_; ship --cwd "$GMAIN"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "CWDDIFFERS $SWT" ] && no_spawn; } && ok "--type ship with --cwd at a main checkout and no --main gives CWDDIFFERS, because its folder comes from the worktree fact" || no "ship without --main (rc=$RC): $OUT $ERR"
 QDIR="$GMAIN/.git/toolkit-seat-queue"; mkdir -p "$QDIR"; printf 'seated\n' > "$QDIR/1700000000-seat-sid-9"
 case_; printf '[{"name":"worker-execute-proj-9","sessionId":"seat-sid-9","pid":%s,"cwd":"%s","status":"busy","kind":"background"}]' "$$" "$GMAIN" > "$CASE/agents"
 run "${BASE[@]}" --type ship --main --cwd "$GMAIN"
@@ -556,11 +567,11 @@ rm -rf "$T/sessions/old"$'\n'"e"; carry_clean
 
 # --merge is the lead's own grant: a ship worker on a ceiling-merge note starts only with it, and no other type takes it.
 MNOTE="$T/notes/plan - merge-12.md"
-printf -- '---\nstatus: approved\nceiling: merge\nsession_model: opus\nsession_effort: high\n---\n' > "$MNOTE"
+printf -- '---\nstatus: approved\nceiling: merge\nsession_model: opus\nsession_effort: high\nrepo: proj\nbranch: proj-12-br\n---\n' > "$MNOTE"
 case_; run "${BASE[@]}" --type ship --note "$MNOTE"
 { [ "$RC" -eq 2 ] && no_spawn && [ "$(nent)" -eq 0 ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
-case_; run "${BASE[@]}" --type ship --note "$MNOTE" --merge
-{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "ship with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "ship --merge (rc=$RC): $OUT $ERR"
+case_; listed a1b2c3d4-0000-4000-8000-0000000000a2 a1b2c3d4 worker-ship-proj-12; ship --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12 a1b2c3d4-0000-4000-8000-0000000000a2" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "ship with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "ship --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE" --merge
 { [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"only a ship worker merges"* ]]; } && ok "execute with --merge exits 2, starts nothing and says only a ship worker merges" || no "execute --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE"
@@ -607,7 +618,7 @@ cat > "$T/append-user" <<'APPEND'
 jq -cn --arg u "$2" --arg t "$3" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{type: "user", uuid: $u, timestamp: $ts, message: {role: "user", content: $t}}' >> "$1"
 APPEND
 case_; listed; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && pinned && ! grep -q '^pending: ' "$CASE/err"; } && ok "record: a row listed on the one read exits 0 with the two pinned lines and no notice" || no "listed (rc=$RC): $(cat "$CASE/err")"
+{ [ "$RC" -eq 0 ] && pinned "" "" "" "$WID" && ! grep -q '^pending: ' "$CASE/err"; } && ok "record: a row listed on the one read exits 0 with the two pinned lines and no notice" || no "listed (rc=$RC): $(cat "$CASE/err")"
 [ "$(vals worker-entry | jq -r '[.worker_session, .name, .type, .plan, .lead_session, .spawned_by, .event, .cwd] | join(" ")')" = "$WID worker-execute-proj-12 execute proj-12 $LEAD $LEAD spawned $T/repo" ] \
   && ok "record: the listed row writes one worker entry for the full session id, spawned by the lead" || no "listed entry: $(vals worker-entry)"
 [ "$(sed -n '/^--bg$/,$p' "$CASE/calls" | grep -c '^agents$')" -eq 1 ] && ok "record: the spawn makes one agents read after the name check and the start" || no "agents reads: $(calls | paste -s -d ' ' -)"
@@ -643,14 +654,15 @@ LL=4b4b4b4b-0000-4000-8000-000000000001 LX=4b4b4b4b-0000-4000-8000-000000000002
 case_; use_sp "$T/sessions/$LL/scratchpad"
 seed lead-succession "$LL" "{\"session\":\"$LL\",\"previous\":\"$LX\"}"; seed lead-succession "$LX" "{\"session\":\"$LX\",\"previous\":\"$LL\"}"
 listed; run "${BASE[@]}" --scratchpad "$T/sessions/$LL/scratchpad"
-{ [ "$RC" -eq 0 ] && pinned && ! grep -q '^pending: ' "$CASE/err" && [ "$(vals worker-entry | jq -r '.event + " " + .lead_session')" = "spawned $LL" ]; } \
+{ [ "$RC" -eq 0 ] && pinned "" "" "" "$WID" && ! grep -q '^pending: ' "$CASE/err" && [ "$(vals worker-entry | jq -r '.event + " " + .lead_session')" = "spawned $LL" ]; } \
   && ok "record: a lead chain that loops still records one spawned entry with no notice, because record never walks the chain" || no "loop chain (rc=$RC): $(cat "$CASE/err") $(vals worker-entry)"
 case_; run "${BASE[@]}" --scratchpad "$T/sessions/lead-sid-1/scratchpad"
 { [ "$RC" -eq 2 ] && no_stub && [ "$ERR" = "error: bad --scratchpad: its parent folder is not the lead's full session id" ]; } && ok "a scratchpad whose parent folder is no full session id exits 2 with no claude call" || no "non-uuid lead (rc=$RC): $ERR"
 MW=c1c2c3d4-0000-4000-8000-000000000003
-case_; printf 'backgrounded · c1c2c3d4 · worker-ship-proj-12\n' > "$CASE/out"; run "${BASE[@]}" --type ship --note "$MNOTE" --merge
-{ [ "$RC" -eq 0 ] && pinned c1c2c3d4 worker-ship-proj-12 && [ "$(nent)" -eq 0 ] && grep -q '^pending: c1c2c3d4 worker-ship-proj-12: UNLISTED ' "$CASE/err"; } \
-  && ok "record: a --merge spawn whose row is never listed exits 0 with the two pinned lines and the notice on stderr" || no "merge unlisted (rc=$RC): $(cat "$CASE/stdout") $(cat "$CASE/err")"
+case_; printf 'backgrounded · c1c2c3d4 · worker-ship-proj-12\n' > "$CASE/out"; ship --note "$MNOTE" --merge
+{ [ "$RC" -eq 0 ] && pinned c1c2c3d4 worker-ship-proj-12 "$SWT" && [ "$(nent)" -eq 0 ] && grep -q '^pending: c1c2c3d4 worker-ship-proj-12: UNLISTED ' "$CASE/err" \
+  && grep -qxF "notice: the worker's full session id could not be read, so this worker holds no merge grant and stops at mr" "$CASE/err" && [ "$(sed -n '/^--bg$/,$p' "$CASE/calls" | grep -c '^agents$')" -eq 3 ]; } \
+  && ok "record: a --merge spawn whose row is never listed in three reads exits 0 with STARTED <8hex> <name>, the pending notice and the no-merge-grant notice on stderr" || no "merge unlisted (rc=$RC): $(cat "$CASE/stdout") $(cat "$CASE/err")"
 urec "$WT/$MW.jsonl" f1000000-0000-4000-8000-000000000001 "$(cat "$CASE/prompt")"
 wread "[$(arow "$MW" c1c2c3d4 worker-ship-proj-12)]"
 [ "$(vals worker-entry | jq -r '[.worker_session, .event, .lead_session, .type, .plan] | join(" ")')" = "$MW spawned $LEAD ship merge-12" ] \
@@ -725,6 +737,139 @@ case_; seed_worker "$KL" "$LEAD"; CLAUDE_CODE_SESSION_ID=$KX run --wake "$KL" --
 { [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with another full session id gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead other id (rc=$RC): $FULL $(calls) $(ev)"
 case_; seed_worker "$KL" "$LEAD"; run --wake "$KL" --scratchpad "$SP" --task-file "$TASK"
 { [ "$RC" -eq 17 ] && [ "$FULL" = NOTLEAD ] && no_stub && [ "$(ev)" = "$KL spawned -" ] && [ -z "$(vals message-sent)" ]; } && ok "wake-lead: a caller with no CLAUDE_CODE_SESSION_ID gets NOTLEAD exit 17 with no claude call and nothing recorded" || no "wake-lead unset id (rc=$RC): $FULL $(calls) $(ev)"
+fi
+
+# The ship worker's folder comes only from the worktree fact of the lead's chain, or the projects root on a several-repos note.
+if suite_case ship-folder; then
+[ -n "${SR_PROJECTS:-}" ] || { . "$HERE/../lib/several-repos-fixture.sh"; mkdir -p "$T/sr"; several_repos_fixture "$T/sr" || no "the several-repos fixture did not build"; }
+NOCWD=("${BASE[@]:0:18}")
+OMAIN="$T/projects/other"; OWT="$OMAIN/.claude/worktrees/or-12"
+gq init -q -b main "$OMAIN" && gq -C "$OMAIN" commit -q --allow-empty --no-verify -m init && gq -C "$OMAIN" worktree add -q -b proj-12-br "$OWT" main || no "the other repo fixture did not build"
+SW1=f1f1f1f1-0000-4000-8000-000000000001 SW2=f2f2f2f2-0000-4000-8000-000000000001
+OL=4f4f4f4f-0000-4000-8000-000000000001 L6=46464646-0000-4000-8000-000000000001 C6=c6c6c6c6-0000-4000-8000-000000000001 L7=47474747-0000-4000-8000-000000000001 P7=b7b7b7b7-0000-4000-8000-000000000001
+case_; ship --plan nofact-12
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE nofact-12" ] && grep -qxF "nofact-12: no worktree fact from the lead chain, ready the worktree again" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a ship spawn whose plan has no worktree fact gives NOWORKTREE exit 19, says to ready the worktree again and starts nothing" || no "no fact (rc=$RC): $OUT $ERR"
+case_; seed_worker "$SW1" "$LEAD"; fact wf-12 "$SWT" proj-12-br "$SW1"; ship --plan wf-12
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE wf-12" ] && no_spawn; } && ok "ship-folder: a plan whose only fact a worker wrote gives NOWORKTREE" || no "worker fact (rc=$RC): $OUT $ERR"
+case_; use_sp "$T/sessions/$L6/scratchpad"; seed lead-succession "$L6" "{\"session\":\"$L6\",\"previous\":\"$C6\"}"; seed_worker "$C6" "$OL"; fact cw-12 "$SWT" proj-12-br "$C6"
+SL=$L6 ship --plan cw-12
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE cw-12" ] && no_spawn; } && ok "ship-folder: a plan whose only fact a chain session with a worker entry wrote gives NOWORKTREE" || no "chain worker fact (rc=$RC): $OUT $ERR"
+case_; fact or-12 "$OWT" proj-12-br; ship --plan or-12
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE or-12" ] && grep -qF "which is not the note's repo" "$CASE/err" && no_spawn; } && ok "ship-folder: a plan whose only fact names a worktree of another repo gives NOWORKTREE and names that repo" || no "other repo fact (rc=$RC): $OUT $ERR"
+case_; fact tm-12 "$SWT" proj-12-br; unfact tm-12 "$SMAIN" "$LEAD"; fact tm-12 "$OWT" proj-12-br; ship --plan tm-12
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE tm-12" ] && grep -qF "only in $OMAIN, which is not the note's repo proj" "$CASE/err" && no_spawn; } && ok "ship-folder: a withdrawn fact in the note's repo beside a fact in another repo gives NOWORKTREE that names the other repo and starts nothing" || no "two mains (rc=$RC): $OUT $ERR"
+case_; use_sp "$T/sessions/$L7/scratchpad"; seed lead-succession "$L7" "{\"session\":\"$L7\",\"previous\":\"$P7\"}"; fact wd-12 "$SWT" proj-12-br "$L7"; unfact wd-12 "$SMAIN" "$P7"
+SL=$L7 ship --plan wd-12
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a lead's fact withdrawn by another chain session still starts the worker in the lead's worktree" || no "foreign withdraw (rc=$RC): $OUT $ERR"
+OTH="$SMAIN/.claude/worktrees/oth"; gq -C "$SMAIN" worktree add -q -b oth-br "$OTH" main
+case_; fact nw-12 "$SWT" proj-12-br; seed_worker "$SW2" "$LEAD"; fact nw-12 "$OTH" oth-br "$SW2"
+CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship --plan nw-12
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a lead's fact with a newer worker-written fact starts the worker in the lead's worktree" || no "newer worker fact (rc=$RC): $OUT $ERR"
+case_; ship
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "CWD $SWT"$'\n'"STARTED a1b2c3d4 worker-ship-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a ship spawn whose --cwd is the fact's worktree starts there" || no "cwd equals fact (rc=$RC): $FULL $ERR"
+STW="$SMAIN/.claude/worktrees/st-12"; STNOTE="$T/notes/plan - st-12.md"
+printf -- '---\nstatus: approved\nceiling: mr\nrepo: proj\nbranch: st-br\n---\n' > "$STNOTE"
+gq -C "$SMAIN" branch st-br main && gq -C "$SMAIN" worktree add -q "$STW" st-br || no "the ship-time worktree did not build"
+case_; fact st-12 "$STW" st-br; ship --plan st-12 --note "$STNOTE" --cwd "$STW"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$STW" ]; } && ok "ship-folder: a worktree made on the plan's existing branch at ship time and then recorded starts the ship worker there" || no "ship-time worktree (rc=$RC): $OUT $ERR"
+case_; ship --cwd "$T/repo"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "CWDDIFFERS $SWT" ] && no_spawn; } && ok "ship-folder: a ship spawn whose --cwd differs from the fact gives CWDDIFFERS and starts nothing" || no "cwd differs (rc=$RC): $OUT $ERR"
+RMW="$SMAIN/.claude/worktrees/rm-12"; RMNOTE="$T/notes/plan - rm-12.md"
+printf -- '---\nstatus: approved\nceiling: mr\nrepo: proj\nbranch: rm-br\n---\n' > "$RMNOTE"
+gq -C "$SMAIN" worktree add -q -b rm-br "$RMW" main
+case_; fact rm-12 "$RMW" rm-br; gq -C "$SMAIN" worktree remove "$RMW"; ship --plan rm-12 --note "$RMNOTE"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "STALEWORKTREE $RMW" ] && no_spawn; } && ok "ship-folder: a ship spawn whose recorded worktree was removed gives STALEWORKTREE and starts nothing" || no "removed worktree (rc=$RC): $OUT $ERR"
+ORIG2=$PWD
+case_; cd "$T/repo" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship; cd "$ORIG2"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "CWD $SWT"$'\n'"STARTED a1b2c3d4 worker-ship-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } \
+  && ok "ship-folder: a single-repo ship spawn run from a folder outside any checkout starts in the fact's worktree" || no "outside checkout (rc=$RC): $FULL $ERR"
+SRA=(--plan "$SR_PLAN" --note "$SR_NOTE" --merge)
+case_; listed a1b2c3d4-0000-4000-8000-0000000000b1 a1b2c3d4 worker-ship-proj-12; cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "CWD $SR_PROJECTS"$'\n'"STARTED a1b2c3d4 worker-ship-proj-12 a1b2c3d4-0000-4000-8000-0000000000b1" ] && [ "$(cat "$CASE/pwd")" = "$SR_PROJECTS" ]; } \
+  && ok "ship-folder: a several-repos ship spawn from a projects root that holds two repos starts there" || no "several repos root (rc=$RC): $FULL $ERR"
+case_; cd "$SR_MAIN1" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOTROOT $SR_MAIN1" ] && no_spawn; } && ok "ship-folder: a several-repos ship spawn from inside a checkout gives NOTROOT and starts nothing" || no "several repos in a checkout (rc=$RC): $OUT $ERR"
+case_; run "${BASE[@]}" --type ship --main --plan nofact-12 --cwd "$SMAIN"
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SMAIN" ]; } && ok "ship-folder: a --main ship spawn still starts in the main checkout with no worktree fact" || no "--main no fact (rc=$RC): $OUT $ERR"
+fi
+
+# The STARTED line carries the worker's full session id when the record names it, which the merge grant reads.
+if suite_case started-id; then
+SID1=a1b2c3d4-0000-4000-8000-0000000000c1 SID2=a1b2c3d4-0000-4000-8000-0000000000c2
+MNOTE2="$T/notes/plan - merge-13.md"
+printf -- '---\nstatus: approved\nceiling: merge\nrepo: proj\nbranch: proj-12-br\n---\n' > "$MNOTE2"
+case_; listed "$SID1"; run "${BASE[@]}"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12 $SID1" ]; } && ok "started-id: STARTED carries the full id as its fourth field when the record resolves" || no "full id (rc=$RC): $OUT $ERR"
+# Runs functional-test.sh's own read of a STARTED line on the line above.
+shipped_read=$(grep -m1 -E '^ *read -r _ id name.* <<<"\$line"$' "$TOOLKIT/../../functional-test.sh")
+got=$(line=$OUT; eval "$shipped_read"; printf '%s %s' "${id-}" "${name-}")
+{ [ -n "$shipped_read" ] && [ "$got" = "a1b2c3d4 worker-execute-proj-12" ] && [ "$(cut -d' ' -f2 <<<"$OUT")" = a1b2c3d4 ]; } \
+  && ok "started-id: functional-test.sh's read of a STARTED line with the full id gives the 8-hex id and the name, and so does cut -d' ' -f2 for the id" \
+  || no "started-id: functional-test.sh's read [$shipped_read] gave [$got], cut gave [$(cut -d' ' -f2 <<<"$OUT")]"
+case_; printf '[%s]\n' "$(arow "$SID2" a1b2c3d4 worker-ship-proj-12)" > "$CASE/agents.3"; ship --note "$MNOTE2" --merge
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12 $SID2" ] && ! grep -q '^notice: ' "$CASE/err"; } \
+  && ok "started-id: a --merge spawn whose rows list the worker only on the second read still prints the full id" || no "second read (rc=$RC): $OUT $(cat "$CASE/err")"
+fi
+
+# --wake refuses a worker whose usage limit has not passed by the watch's record, one the list shows running, one it shows waiting with no passed limit, and a list it cannot read.
+if suite_case wake-live; then
+WK="$HOME/.claude/projects/work"; mkdir -p "$WK"
+# Gives worker $1 a transcript whose newest assistant line is a usage limit that resets $2 seconds from now, with key $1-lim. Sets AT.
+limited() { AT=$(( $(date +%s) + $2 )); jq -cn --arg k "$1-lim" --argjson at "$AT" '{type: "assistant", uuid: $k, apiError: "usage_limit_reached", quotaLimits: {resetsAt: $at, rateLimitType: "five_hour"}}' > "$WK/$1.jsonl"; }
+# Stores the reset key the watch stores when it raises LIMIT for worker $1.
+stored() { printf 'state\t%s\twaiting\t%s\t0\t%s-lim\t0\t0\n' "$1" "$(date +%s)" "$1" | python3 -I "$WR" watch-write --lead "${2:-$LEAD}" >/dev/null || no "stored $1" "watch-write failed"; }
+# Lists worker $1 with status $2 and state $3, or with no pid when $2 is ended.
+wrow() {
+  if [ "$2" = ended ]; then printf '[{"id":"%s","sessionId":"%s","name":"worker-plan-wk","kind":"background","pid":null,"cwd":"%s","status":"idle","state":"done"}]\n' "${1:0:8}" "$1" "$T/repo"
+  else printf '[{"id":"%s","sessionId":"%s","name":"worker-plan-wk","kind":"background","pid":4242,"cwd":"%s","status":"%s","state":"%s"}]\n' "${1:0:8}" "$1" "$T/repo" "$2" "$3"; fi > "$CASE/agents"
+}
+outw() { printf 'backgrounded · %s · worker-plan-wk\n' "${1:0:8}" > "$CASE/out"; }
+RUNNING="busy working" WAITINGROW="waiting working" IDLE="idle working"
+W1=a0a0a001-0000-4000-8000-000000000001 W2=a0a0a002-0000-4000-8000-000000000001 W3=a0a0a003-0000-4000-8000-000000000001 W4=a0a0a004-0000-4000-8000-000000000001
+W5=a0a0a005-0000-4000-8000-000000000001 W6=a0a0a006-0000-4000-8000-000000000001 W7=a0a0a007-0000-4000-8000-000000000001 W8=a0a0a008-0000-4000-8000-000000000001
+W9=a0a0a009-0000-4000-8000-000000000001 W10=a0a0a010-0000-4000-8000-000000000001 W11=a0a0a011-0000-4000-8000-000000000001 W12=a0a0a012-0000-4000-8000-000000000001
+case_; seed_worker "$W1" "$LEAD"; limited "$W1" 120; wrow "$W1" $WAITINGROW; wake "$W1"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "LIMITED ${W1:0:8} $AT" ] && no_spawn; } && ok "wake-live: a limit that resets in 120 s with no stored reset gives LIMITED on a waiting row and resumes nothing" || no "limit ahead waiting (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W2" "$LEAD"; limited "$W2" 120; wrow "$W2" $RUNNING; wake "$W2"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "LIMITED ${W2:0:8} $AT" ] && no_spawn; } && ok "wake-live: a limit that resets in 120 s with no stored reset gives LIMITED on a running row" || no "limit ahead running (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W3" "$LEAD"; limited "$W3" -120; stored "$W3"; wrow "$W3" $WAITINGROW; outw "$W3"; wake "$W3"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN ${W3:0:8} worker-plan-wk" ]; } && ok "wake-live: a limit that reset 120 s ago with the watch's stored reset wakes a waiting row" || no "passed limit waiting (rc=$RC): $FULL $ERR"
+case_; wrow "$W3" $RUNNING; wake "$W3"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "ACTIVE ${W3:0:8}" ] && no_spawn; } && ok "wake-live: a second wake right after a woken limited worker, now running on the unchanged transcript, gives ACTIVE and resumes nothing" || no "second wake (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W4" "$LEAD"; limited "$W4" -120; stored "$W4"; wrow "$W4" $RUNNING; wake "$W4"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "ACTIVE ${W4:0:8}" ] && no_spawn; } && ok "wake-live: a passed limit with the stored reset on a running row gives ACTIVE and resumes nothing" || no "passed limit running (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W5" "$LEAD"; limited "$W5" -120; wrow "$W5" $WAITINGROW; wake "$W5"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "LIMITED ${W5:0:8} $AT" ] && no_spawn; } && ok "wake-live: a limit that reset 120 s ago with no stored reset gives LIMITED" || no "passed limit unstored (rc=$RC): $FULL $ERR"
+W13=a0a0a013-0000-4000-8000-000000000001
+case_; seed_worker "$W13" "$LEAD"; limited "$W13" -30; stored "$W13"; wrow "$W13" $WAITINGROW; wake "$W13"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "LIMITED ${W13:0:8} $AT" ] && no_spawn; } && ok "wake-live: a limit that reset 30 s ago with the stored reset is still inside the 60 s grace and gives LIMITED" || no "grace (rc=$RC): $FULL $ERR"
+mkdir -p "$T/clock"; echo 100000 > "$T/clock/test-clock"
+case_; seed_worker "$W12" "$LEAD"; limited "$W12" 120; stored "$W12"; wrow "$W12" $WAITINGROW; TOOLKIT_TEST_CLOCK="$T/clock/test-clock" wake "$W12"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "LIMITED ${W12:0:8} $AT" ] && no_spawn; } && ok "wake-live: the wake reads the real clock while TOOLKIT_TEST_CLOCK names a valid clock file" || no "test clock (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W6" "$LEAD"; wrow "$W6" $RUNNING; wake "$W6"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "ACTIVE ${W6:0:8}" ] && no_spawn; } && ok "wake-live: a running row with no limit gives ACTIVE and resumes nothing" || no "running (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W7" "$LEAD"; wrow "$W7" $WAITINGROW; wake "$W7"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "WAITING ${W7:0:8}" ] && no_spawn; } && ok "wake-live: a waiting row with no limit gives WAITING and resumes nothing" || no "waiting (rc=$RC): $FULL $ERR"
+case_; seed_worker "$W8" "$LEAD"; echo 'not json' > "$CASE/agents"; wake "$W8"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "NOLIST ${W8:0:8}" ] && no_spawn && [ "$(grep -c '^agents$' "$CASE/calls")" -eq 3 ]; } && ok "wake-live: a list that is not JSON in three reads gives NOLIST and resumes nothing" || no "nolist (rc=$RC): $FULL $ERR"
+for st in idle ended unlisted; do
+  case $st in idle) w=$W9 ;; ended) w=$W10 ;; *) w=$W11 ;; esac
+  case_; seed_worker "$w" "$LEAD"; outw "$w"
+  case $st in idle) wrow "$w" $IDLE ;; ended) wrow "$w" ended ;; *) echo '[]' > "$CASE/agents" ;; esac
+  wake "$w"
+  { [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN ${w:0:8} worker-plan-wk" ]; } && ok "wake-live: an $st row with no limit wakes as before" || no "$st (rc=$RC): $FULL $ERR"
+done
+[ -n "${SR_PROJECTS:-}" ] || { . "$HERE/../lib/several-repos-fixture.sh"; mkdir -p "$T/sr"; several_repos_fixture "$T/sr" || no "the several-repos fixture did not build"; }
+L8=48484848-0000-4000-8000-000000000001; SP8="$SR_PROJECTS/.sessions/$L8/scratchpad"; mkdir -p "$SP8"; ORIG3=$PWD
+SRW1=a0a0a021-0000-4000-8000-000000000001 SRW2=a0a0a022-0000-4000-8000-000000000001 SRW3=a0a0a023-0000-4000-8000-000000000001
+wake8() { cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$L8 run --wake "$1" --scratchpad "$SP8" --task-file "$TASK"; cd "$ORIG3"; }
+case_; seed_worker "$SRW1" "$L8" "$SR_PROJECTS"; wrow "$SRW1" $RUNNING; wake8 "$SRW1"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "ACTIVE ${SRW1:0:8}" ] && no_spawn; } && ok "wake-live: several repos: a running row of a worker in a projects root that holds two repos gives ACTIVE and resumes nothing" || no "several repos running (rc=$RC): $FULL $ERR"
+case_; seed_worker "$SRW2" "$L8" "$SR_PROJECTS"; wrow "$SRW2" $WAITINGROW; wake8 "$SRW2"
+{ [ "$RC" -eq 17 ] && [ "$FULL" = "WAITING ${SRW2:0:8}" ] && no_spawn; } && ok "wake-live: several repos: a waiting row with no limit gives WAITING" || no "several repos waiting (rc=$RC): $FULL $ERR"
+case_; seed_worker "$SRW3" "$L8" "$SR_PROJECTS"; wrow "$SRW3" $IDLE; outw "$SRW3"; wake8 "$SRW3"
+{ [ "$RC" -eq 0 ] && [ "$FULL" = "WOKEN ${SRW3:0:8} worker-plan-wk" ] && [ "$(cat "$CASE/pwd")" = "$SR_PROJECTS" ]; } && ok "wake-live: several repos: an idle row wakes in the projects root" || no "several repos idle (rc=$RC): $FULL $ERR"
 fi
 
 echo

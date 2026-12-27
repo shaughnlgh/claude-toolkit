@@ -1,0 +1,12 @@
+{
+  "name": "deny a call with arithmetic that names the session id",
+  "stdin": {
+    "tool_input": {
+      "command": "x=1; (( x + 1 )); echo 'CLAUDE_CODE_SESSION_ID'"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "in a form this check cannot read"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "deny export of the session id with its name split by an escape",
+  "stdin": {
+    "tool_input": {
+      "command": "export $'CLAUDE_CODE_SESSION_I\\x44'=x"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}

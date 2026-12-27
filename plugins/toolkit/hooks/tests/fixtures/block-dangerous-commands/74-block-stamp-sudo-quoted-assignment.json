@@ -1,0 +1,12 @@
+{
+  "name": "deny sudo with a quoted session id assignment",
+  "stdin": {
+    "tool_input": {
+      "command": "sudo 'CLAUDE_CODE_SESSION_ID=x' cmd"
+    }
+  },
+  "expect_exit": 2,
+  "expect_stdout_contains": [
+    "may not set or clear CLAUDE_CODE_SESSION_ID"
+  ]
+}
