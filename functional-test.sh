@@ -809,9 +809,9 @@ os.execvp("python3", ["python3", "-m", "http.server", "--bind", "127.0.0.1", "--
 
 seat_http_alive() { local p; p=$(cat "$1" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
 
-# seat_fixture_note <case> <repo name> <worktree> <port>: the plan note a case starts from.
+# seat_fixture_note <case> <repo name> <port>: the plan note a case starts from. Its worktree is the fact that seat_build records.
 seat_fixture_note() {
-  local c="$1" repo="$2" wt="$3" port="$4" d e2e=required step
+  local c="$1" repo="$2" port="$3" d e2e=required step
   d=$(date +%F)
   [ "$c" != direct ] || e2e=skip
   step="[e2e] Run curl -fsS http://127.0.0.1:$port/marker.txt and confirm it prints slice"
@@ -901,7 +901,6 @@ None.
 
 ## Plan Changes During Execution
 
-Seat: worktree $wt
 EOF
   if [ "$c" = direct ]; then
     cat <<EOF
@@ -1140,7 +1139,7 @@ seat_probe() {
 
 seat_start_fail() { echo "$2" >&2; seat_clean_root "$1" >/dev/null; exit 2; } # <root> <message>
 
-# seat_build <case> <root>: the temporary HOME, its vault and trust entry, the fixture repo on main and the plan worktree with its one commit.
+# seat_build <case> <root>: the temporary HOME, its vault and trust entry, the fixture repo on main, the plan worktree with its one commit, and its worktree fact.
 seat_build() {
   local c="$1" root="$2" repo wt marker=slice
   repo="$root/s85-fixture"; wt="$root/s85-fixture/.claude/worktrees/s85"
@@ -1151,14 +1150,16 @@ seat_build() {
     && : > "$repo/public/.keep" && printf 'Tests: sh test.sh, run from the main checkout only.\n' > "$repo/README.md" \
     && printf 'grep -qx slice public/marker.txt\n' > "$repo/test.sh" && printf '.claude/worktrees/\n' >> "$repo/.git/info/exclude" \
     && fixture_commit "$repo" && git -C "$repo" worktree add -q -b s85-plan "$wt" \
-    && printf '%s\n' "$marker" > "$wt/public/marker.txt" && fixture_commit "$wt"; } || return 1
+    && printf '%s\n' "$marker" > "$wt/public/marker.txt" && fixture_commit "$wt" \
+    && seat_x "$root" env -u TOOLKIT_PROJECTS_DIR CLAUDE_CODE_SESSION_ID="$SEAT_SID" python3 -I "$SELF_ROOT/plugins/toolkit/scripts/worktree-fact.py" record \
+      --scratchpad "$root/$SEAT_SID/scratchpad" --plan "s85-$c" --path "$wt" --branch s85-plan | grep -q '^RECORDED '; } || return 1
   seat_state_set "$root" tip "$(git -C "$wt" rev-parse s85-plan)"
 }
 
 # seat_write_note <case> <root> <port>: the fixture note goes in through a .tmp.md file and vault-fs.sh mv, validate-plan.py checks it, and the case's state file gets the fact its summary stands for.
 seat_write_note() {
   local rel="Projects/s85-fixture/s85-$1"
-  seat_fixture_note "$1" s85-fixture "$2/s85-fixture/.claude/worktrees/s85" "$3" > "$2/vault/AI/$rel/plan - s85-$1.tmp.md" \
+  seat_fixture_note "$1" s85-fixture "$3" > "$2/vault/AI/$rel/plan - s85-$1.tmp.md" \
     && seat_x "$2" bash "$SELF_ROOT/plugins/toolkit/scripts/vault-fs.sh" mv "$rel/plan - s85-$1.tmp.md" "$rel/plan - s85-$1.md" >/dev/null \
     && python3 -I "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$2/vault/AI/$rel/plan - s85-$1.md" >/dev/null \
     && seat_seed_outcome "$1" "$2"
@@ -1438,7 +1439,7 @@ EOF
   bash "$SELF_ROOT/functional-test.sh" seat start nosuch >/dev/null 2>&1; [ $? -eq 2 ] && ok "seat start nosuch exits 2" || no "seat start nosuch did not exit 2"
   okn=0
   for k in pass direct; do
-    seat_fixture_note "$k" s85-fixture "$sw/wt" 8123 > "$sw/plan - s85-$k.md"
+    seat_fixture_note "$k" s85-fixture 8123 > "$sw/plan - s85-$k.md"
     python3 -I "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$sw/plan - s85-$k.md" >/dev/null 2>&1 || continue
     grep -qx 'branch: s85-plan' "$sw/plan - s85-$k.md" || continue
     for i in ceiling worker_model verifier_model verifier_effort session_model session_effort nits tests e2e tag_merge thread_mode draft_mr; do grep -q "^$i:" "$sw/plan - s85-$k.md" || continue 2; done

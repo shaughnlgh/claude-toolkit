@@ -19,6 +19,8 @@ Amended by [0024](0024-seat-run-before-push.md), which replaces the bullet that 
 
 Amended by [0035](0035-worker-records-follow-the-lead-chain.md), which moves the lead's worker records into the state file and has the lead find its workers by its lead chain.
 
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the lead record the worktree fact by Readying the worktree and write no `Seat: worktree` line on a single-repo note, and a plan with no worktree fact gets no ship worker.
+
 ## Context
 
 Claude Code refuses a file write in a repo's shared checkout from a background session, and from that session's subagents, unless the session sits in a linked worktree. The `direct-chain` route started its `chain` worker with `--cwd` in the main checkout, so that worker met the refusal at its first write and stopped. The same start was possible for an execute or ship worker. A repo whose rules run its build or test commands only from the main checkout cannot run them in a worktree either, so a chain worker in a worktree there stops at the `tests` step, and one in the main checkout meets the write refusal. The stack check of `e2e: required` needs the main checkout in the same way.

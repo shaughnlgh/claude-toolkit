@@ -159,6 +159,10 @@ A workflow run or pipeline that the push of a merge commit to the merge target s
 
 The script output that quotes the user's own typed turns and answered question forms from the lead's current session transcript, verbatim with their times, after a compaction. It grants nothing and no guard reads it. See [ADR 0042](decisions/0042-the-lead-reads-back-the-users-typed-words.md).
 
+### Readying
+
+The read-only checks and the add commands that make a plan's worktree ready before a session enters it, ending in the [worktree fact](#worktree-fact). See [ADR 0050](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md).
+
 ### Receipt
 
 The state file's record that a worker's model received a lead message, observed from the worker's transcript by script. See [ADR 0036](decisions/0036-receipts-are-observed-not-reported.md).
@@ -257,4 +261,4 @@ The state file fact of kind `workflow-run` that holds the run id and launched sc
 
 ### Worktree fact
 
-The `seat-worktree` fact the lead's readying check records for a plan's worktree, which the ship spawn takes its folder from. See [ADR 0043](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md).
+The `seat-worktree` fact that the session which readied a single-repo plan's worktree records, the lead on the worker path or a session that is not a worker on the run-here path. It is the one source of that worktree for the ship spawn folder, the ship opening and every re-entry. See [ADR 0050](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md).

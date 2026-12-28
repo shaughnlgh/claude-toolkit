@@ -553,7 +553,7 @@ lo_miss=""
 [ "$lo_adr" = 1 ] || lo_miss="${lo_miss} decision records named *-lead-owns-plan-worktrees.md: ${lo_adr}, wanted 1"
 for a in 0015 0009; do grep -qF 'lead-owns-plan-worktrees.md' "$ROOT"/docs/decisions/"$a"-*.md 2>/dev/null || lo_miss="${lo_miss} ${a}:'lead-owns-plan-worktrees.md'"; done
 [ -z "$lo_miss" ] && ok "one lead owns plan worktrees decision record exists and 0015 and 0009 point at it" || no "lead owns plan worktrees decision record:${lo_miss}"
-if [[ "$pa_sec" == *'git worktree add'* ]] && [[ "$pa_sec" == *'only while it sits in the main checkout'* ]] && [[ "$pa_sec" != *"--worktree '<planName>'"* ]]; then ok "plan-guide's lead makes the plan worktree with git worktree add, only while it sits in the main checkout"; else no "plan-guide After approval lost the lead-made worktree"; fi
+if [[ "$pa_sec" == *'worktree-fact.py ready --for lead'* ]] && [[ "$pa_sec" == *'only while it sits in the main checkout'* ]] && [[ "$pa_sec" != *"--worktree '<planName>'"* ]]; then ok "plan-guide's lead readies the plan worktree through worktree-fact.py ready, only while it sits in the main checkout"; else no "plan-guide After approval lost the lead-made worktree"; fi
 sf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\./p' "$P/skills/ship-flow/SKILL.md")"
 if [[ "$sf1" == *'<planName>: run the closing cleanup'* ]] && [[ "$sf1" == *'or the closing cleanup'* ]] && grep -qF 'read rule 5 first and no other rule' "$P/skills/ship-flow/SKILL.md" && grep -qF '<planName>: run the closing cleanup' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow section 1 accepts the closing cleanup ask on a completed note and section 3 reads only rule 5 for it"; else no "closing cleanup ask missing from ship-flow section 1 or section 3, or from plan-guide"; fi
 if grep -qF 'Closing step owed: <worktree> on <branch>' "$P/skills/ship-flow/SKILL.md" && grep -qF 'Closing step owed:' "$P/skills/plan-guide/SKILL.md"; then ok "ship-flow and plan-guide carry the same Closing step owed: literal"; else no "Closing step owed: literal missing from ship-flow or plan-guide"; fi
@@ -579,7 +579,7 @@ grep -qF 'a setup write that meets it goes through' "$P/doctrine/git-safety.md" 
 su_pr="$(grep -cE '^ +Own PR Merge: ' "$P/commands/setup.md")"
 su_mr="$(grep -cE '^ +Own MR Merge: ' "$P/commands/setup.md")"
 [ "$su_pr" = 1 ] && [ "$su_mr" = 1 ] && ok "setup.md holds each shipped merge entry once" || no "setup.md shipped merge entry count -> Own PR Merge: ${su_pr} Own MR Merge: ${su_mr}, wanted 1 each"
-# setup_rules_bad: setup.md, then the files whose state.py put and withdraw calls it reads. Prints one line per drift: a state.py, worker-records.py, run-options.py or run-files.py subcommand rule missing, doubled or extra, a subcommand that either script's UNCOVERED list names offered, a worktree-fact.py rule other than `of *`, an old broad rule string lost, or a put or withdraw call whose next word is not --writer or --by-user.
+# setup_rules_bad: setup.md, then the files whose state.py put and withdraw calls it reads. Prints one line per drift: a state.py, worker-records.py, run-options.py or run-files.py subcommand rule missing, doubled or extra, a subcommand that either script's UNCOVERED list names offered, a worktree-fact.py rule other than `of *` and `ready *`, an old broad rule string lost, or a put or withdraw call whose next word is not --writer or --by-user.
 setup_rules_bad() {
   local su=$1; shift
   python3 -I -c '
@@ -606,8 +606,9 @@ for script, subs in (("state.py", sys.argv[2]), ("worker-records.py", sys.argv[3
         print("setup.md offers the rule %s, which is no rule of the per-subcommand set" % h[len(pre):-1])
     if script in ("state.py", "worker-records.py") and "`" + pre + script + " *)`" not in text:
         print("setup.md no longer names the old broad rule %s *, which it detects" % script)
-if rules.count(pre + "worktree-fact.py of *)") != 1:
-    print("setup.md offers the rule worktree-fact.py of * %d times, wanted once" % rules.count(pre + "worktree-fact.py of *)"))
+for sub in ("of", "ready"):
+    if rules.count(pre + "worktree-fact.py " + sub + " *)") != 1:
+        print("setup.md offers the rule worktree-fact.py %s * %d times, wanted once" % (sub, rules.count(pre + "worktree-fact.py " + sub + " *)")))
 for m in re.finditer(r"Bash\([^)\n]*worktree-fact[.]py (record|[*])[^)\n]*\)", text):
     print("setup.md names the rule %s, which would let the worktree fact write go through with no prompt" % m.group(0))
 ' "$su" "$(python3 -I "$P/scripts/state.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/worker-records.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$P/scripts/state.py" "$P/scripts/worker-records.py" "$(python3 -I "$P/scripts/run-options.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/run-files.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" || echo "setup_rules_bad: could not read $su"
@@ -618,14 +619,16 @@ for m in re.finditer(r"Bash\([^)\n]*worktree-fact[.]py (record|[*])[^)\n]*\)", t
 }
 sr_files=(); while IFS= read -r f; do sr_files+=("$f"); done < <({ find "$P/skills" "$P/templates" "$P/doctrine" "$P/commands" "$P/agents" "$P/workflows" -type f; find "$P/scripts" "$P/hooks" -type d -name tests -prune -o -type f \( -name '*.sh' -o -name '*.py' \) -print; } | sort)
 sr_bad="$(setup_rules_bad "$P/commands/setup.md" ${sr_files[@]+"${sr_files[@]}"})"
-[ -z "$sr_bad" ] && ok "setup.md offers one rule per covered state.py, worker-records.py, run-options.py and run-files.py subcommand, put and withdraw in the --writer form, worktree-fact.py of * and no worktree-fact.py record rule, names both old broad rules, and every shipped state.py put and withdraw call puts --writer or --by-user next" || no "setup rule drift -> $(printf '%s' "$sr_bad" | tr '\n' ';' | sed "s|$P/||g")"
+[ -z "$sr_bad" ] && ok "setup.md offers one rule per covered state.py, worker-records.py, run-options.py and run-files.py subcommand, put and withdraw in the --writer form, worktree-fact.py of * and ready * and no worktree-fact.py record rule, names both old broad rules, and every shipped state.py put and withdraw call puts --writer or --by-user next" || no "setup rule drift -> $(printf '%s' "$sr_bad" | tr '\n' ';' | sed "s|$P/||g")"
 sr_dir="$(mktemp -d)"
 grep -vF 'scripts/state.py get *)' "$P/commands/setup.md" > "$sr_dir/no-get.md"
 { cat "$P/commands/setup.md"; echo '      Bash(python3 -I <home>/.claude/plugins/cache/shaughn-toolkit/toolkit/*/scripts/worktree-fact.py record *)'; } > "$sr_dir/record.md"
 echo 'Run `python3 -I <plugin-root>/scripts/state.py put --plan x --writer script --kind k`.' > "$sr_dir/call.md"
 sed 's|scripts/run-files[.]py record [*])|scripts/run-files.py *)|' "$P/commands/setup.md" > "$sr_dir/broad.md"
+grep -vF 'scripts/worktree-fact.py ready *)' "$P/commands/setup.md" > "$sr_dir/no-ready.md"
 case "$(setup_rules_bad "$sr_dir/no-get.md")" in *'state.py get'*) ok "the setup rule drift check fails when the state.py get rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no state.py get rule" ;; esac
 case "$(setup_rules_bad "$sr_dir/broad.md")" in *'run-files.py *, which is no rule of the per-subcommand set'*) ok "the setup rule drift check fails on a broad run-files.py * rule" ;; *) no "the setup rule drift check passes a broad run-files.py * rule" ;; esac
+case "$(setup_rules_bad "$sr_dir/no-ready.md")" in *'worktree-fact.py ready * 0 times'*) ok "the setup rule drift check fails when the worktree-fact.py ready rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no worktree-fact.py ready rule" ;; esac
 case "$(setup_rules_bad "$sr_dir/record.md")" in *'worktree-fact.py record'*) ok "the setup rule drift check fails on a worktree-fact.py record rule" ;; *) no "the setup rule drift check passes a worktree-fact.py record rule" ;; esac
 case "$(setup_rules_bad "$P/commands/setup.md" "$sr_dir/call.md")" in *"call.md:1: state.py put --plan"*) ok "the setup rule drift check fails on a put call whose next word is not --writer, naming its file and line" ;; *) no "the setup rule drift check passes a put call whose next word is not --writer" ;; esac
 rm -rf "$sr_dir"
@@ -724,7 +727,7 @@ for t in '`discoveryOnly: true`' '`skipDiscovery: true`' 'add `grill`' 'pass `re
 for t in '- `discoveryOnly` (optional' '- `skipDiscovery` (optional' '- `grill` (optional'; do [[ "$pb_doc" == *"$t"* ]] || tl_miss="${tl_miss} docs/workflows.md plan-builder section:'${t}'"; done
 [[ "$pb_doc" == *'resumeFromRunId'* ]] || tl_miss="${tl_miss} docs/workflows.md plan-builder section:'resumeFromRunId'"
 [ -z "$tl_miss" ] && ok "plan-builder.js, plan-flow section 4 and docs/workflows.md name the two-launch args, plan-flow names its args file and the resume run id through run-files.py, and the doc names the resume" || no "two-launch contract or plan-flow run-files.py args file or resume run id missing:${tl_miss}"
-if grep -qF 'Default branch rule' "$P/skills/execute-flow/SKILL.md" && grep -qF '| free | 0 | from approved or start-work | a default branch, or any branch other than a non-blank `<branch>` when a base branch is named | worktree |' "$P/skills/execute-flow/SKILL.md" && grep -qF 'default branch rule' "$ROOT/docs/context/context-worktree-seat.md"; then ok "execute-flow opens a worktree on a free, clean main checkout that sits on a default branch"; else no "default branch rule missing from execute-flow or context-worktree-seat.md"; fi
+if grep -qF 'if on in ("main", "master", "detached") or on in (default, base):' "$P/scripts/worktree-fact.py" && grep -qF 'return "worktree" if named else "main"' "$P/scripts/worktree-fact.py" && grep -qF 'default branch rule' "$ROOT/docs/context/context-worktree-seat.md"; then ok "worktree-fact.py's readying table holds the default branch row and the named base branch row, and context-worktree-seat.md names the default branch rule"; else no "default branch row or named base branch row missing from the worktree-fact.py readying table, or default branch rule missing from context-worktree-seat.md"; fi
 ef_md="$P/skills/execute-flow/SKILL.md"; gs_md="$P/doctrine/git-safety.md"; or_md="$P/doctrine/orchestration.md"
 so_src="$(cat "$P/scripts/ship-opening.py" "$P/scripts/lib/observe.py" 2>/dev/null)"
 if grep -qF 'Base branch: ' "$ef_md" && [[ "$so_src" == *'Base branch: '* ]] && [[ "$so_src" == *'base_branch'* ]]; then ok "execute-flow reads the Base branch: line, and the ship opening reads both the base_branch note key and the Base branch: line"; else no "Base branch: line missing from execute-flow, or base_branch or the Base branch: line missing from ship-opening.py and lib/observe.py"; fi
@@ -735,8 +738,6 @@ or_spawn="$(grep -F -- '- Spawn' "$or_md")"
 if [[ "$or_spawn" == *'Base branch:'* ]]; then ok "orchestration's Spawn bullet names the Base branch: line"; else no "orchestration's Spawn bullet lacks the Base branch: line"; fi
 gs_miss=""; for k in 'Base branch' 'Seat run module sync' 'git switch --detach' 'origin/<base>' 'merge_requests/<n>/pipelines'; do grep -qF -- "$k" "$gs_md" || gs_miss="$gs_miss $k"; done
 if [ -z "$gs_miss" ]; then ok "git-safety names the base branch, the module seat switch, and the merge request pipeline start"; else no "git-safety.md missing:$gs_miss"; fi
-ef_2a="$(sed -n '/^## 2a\. Seat$/,/^## 2b\./p' "$ef_md")"
-if [[ "$ef_2a" == *'when a base branch is named'* ]]; then ok "execute-flow section 2a conditions its table on a named base branch"; else no "execute-flow section 2a lacks the named base branch rule"; fi
 ef_11b="$(sed -n '/^## 11b\./,/^## Boundary$/p' "$ef_md")"
 if [[ "$ef_11b" == *'Seat run module restore point:'* ]] && [[ "$ef_11b" == *'(lock missing)'* ]]; then ok "execute-flow section 11b records the module restore point and the lock comparison"; else no "execute-flow section 11b lacks the module restore point or the (lock missing) case"; fi
 if grep -qF 'ready_for_review' "$P/workflows/ship-runner.js" && grep -qF 'pipeline:start' "$P/workflows/ship-runner.js" && grep -qF -- '--pipeline' "$P/scripts/watch-mr.sh" && grep -qF 'merge_requests/<n>/pipelines' "$gs_md"; then ok "the draft ready step starts and watches a merge request pipeline in ship-runner, watch-mr and git-safety"; else no "draft ready pipeline start missing from ship-runner.js, watch-mr.sh, or git-safety.md"; fi
@@ -1091,7 +1092,7 @@ both_take "state behavior suite" state 373
 both_take "note-record behavior suite" note-record 205
 both_take "run-options behavior suite" run-options 130
 both_take "run-files behavior suite" run-files 62
-both_take "worktree-fact behavior suite" worktree-fact 41
+both_take "worktree-fact behavior suite" worktree-fact 125
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
 st_types="$(sed -nE 's/^WORKER_RE = re[.]compile\(r"worker-\(([a-z|]+)\)-.*/\1/p' "$P/scripts/state.py")"
@@ -1101,7 +1102,7 @@ et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\}
 
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
-take "ship-opening behavior suite" ship-opening 373
+take "ship-opening behavior suite" ship-opening 384
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1225,15 +1226,14 @@ for p in (sf, pg):
     for m in re.finditer(r"<copy-root>/([^\s`'\"),;]+)", read(p)):
         if m.group(1).rstrip(".") not in copy:
             bad("copyroot", "%s names <copy-root>/%s" % (os.path.relpath(p, plug), m.group(1)))
-# Seat: worktree only inside the function that carries the seat-worktree marker.
+# Seat: worktree only inside several_seat_lines, the several-repos read.
 so_lines, ob_lines = read(so).split("\n"), read(ob).split("\n")
-marks = [i for i, l in enumerate(so_lines, 1) if "dual write: seat-worktree" in l]
-span = [(a, b) for _, a, b in funcs(so) if marks and a <= marks[0] <= b]
+span = [(a, b) for n, a, b in funcs(so) if n == "several_seat_lines"]
 for i, l in enumerate(so_lines, 1):
     if "Seat: worktree" in l and not (span and span[0][0] <= i <= span[0][1]):
-        bad("seat", "ship-opening.py:%d names Seat: worktree outside the seat-worktree function" % i)
+        bad("seat", "ship-opening.py:%d names Seat: worktree outside several_seat_lines" % i)
 if not span:
-    bad("seat", "ship-opening.py has no function that carries dual write: seat-worktree")
+    bad("seat", "ship-opening.py has no several_seat_lines function")
 if any("Seat: worktree" in l for l in ob_lines):
     bad("seat", "lib/observe.py names Seat: worktree")
 for nm, lines in (("ship-opening.py", so_lines), ("lib/observe.py", ob_lines)):
@@ -1272,7 +1272,7 @@ so_report section1 "execute-flow section 1 names note-record.py outcome and hold
 so_report accepted "ship-opening.py ACCEPTED equals the backticked codes after none of the accepted codes in ship-flow, and EXECUTE_OWNED names only FLOW_OUTCOMES codes"
 so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py, validate-plan.py, note-record.py and vault-fs.sh name by path sits in COPY_SET, apart from the plan-index.py and vault-index.py that only the index and topic-index arms of vault-fs.sh run"
 so_report copyroot "every <copy-root>/<path> in ship-flow and plan-guide names a COPY_SET file"
-so_report seat "ship-opening.py names Seat: worktree only in the function that carries dual write: seat-worktree, and lib/observe.py never names it"
+so_report seat "ship-opening.py names Seat: worktree only in several_seat_lines, and lib/observe.py never names it"
 so_report names "ship-opening.py and lib/observe.py name no Module checkout: line and no merge-permission-recorded kind"
 so_report proc "only lib/observe.py read names subprocess, and neither opening file names os.system, os.popen, os.exec, os.spawn or pty"
 so_mg="$(grep -lF 'ship-opening' "$P/hooks/merge-guard.sh" "$P"/hooks/lib/* 2>/dev/null)"
@@ -1487,6 +1487,38 @@ fi
 os_files=(); for f in "$P"/skills/*/SKILL.md "$P"/doctrine/*.md "$P"/templates/*.md "$P"/commands/*.md; do [ -f "$f" ] && os_files+=("$f"); done
 os_bad="$(outcome_sites_bad "$P/scripts" "${legacy_scripts[*]}" ${os_files[@]+"${os_files[@]}"})"
 [ -z "$os_bad" ] && ok "every script is marked or on the frozen legacy list, every marked script lists its outcomes, every call site holds each code once, every named script exists, and every new Python file starts with the future import" || no "script status line or call-site problem -> $(printf '%s' "$os_bad" | tr '\n' ';' | sed "s|$P/||g")"
+# worktree_calls_bad: scanned files. Prints one line per worktree-fact.py call that lacks a flag its subcommand needs, naming the file and line. A call runs from its subcommand to the next backtick or the line end.
+worktree_calls_bad() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+WANT = {"ready": ("--for ", "--note "), "record": ("--scratchpad ", "--plan ", "--path ", "--branch "), "of": ("--plan ", "--note ")}
+for f in sys.argv[1:]:
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().split("\n")
+    for i, l in enumerate(lines, 1):
+        for m in re.finditer(r"worktree-fact[.]py (ready|record|of) --[^`]*", l):
+            sub, call = m.group(1), m.group(0)
+            need = list(WANT[sub])
+            if sub == "ready" and "--for run" in call:
+                need += ["--run ", "--self "]
+            miss = [x.strip() for x in need if x not in call]
+            if sub == "of" and "--scratchpad " not in call and "--lead " not in call:
+                miss.append("--scratchpad or --lead")
+            if miss:
+                print("%s:%d: worktree-fact.py %s lacks %s" % (f, i, sub, ", ".join(miss)))
+PY
+}
+wc_dir="$(mktemp -d)"
+printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py ready --for lead`.' > "$wc_dir/ready.md"
+printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py ready --for run --note "<note>" --self <id>`.' > "$wc_dir/run.md"
+printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py record --scratchpad <s> --plan <p> --path <wt>`.' > "$wc_dir/record.md"
+case "$(worktree_calls_bad "$wc_dir/ready.md")" in *'ready.md:1: worktree-fact.py ready lacks --note'*) ok "the worktree call check fails a ready line with no --note" ;; *) no "the worktree call check passes a ready line with no --note" ;; esac
+case "$(worktree_calls_bad "$wc_dir/run.md")" in *'run.md:1: worktree-fact.py ready lacks --run'*) ok "the worktree call check fails a --for run line with no --run" ;; *) no "the worktree call check passes a --for run line with no --run" ;; esac
+case "$(worktree_calls_bad "$wc_dir/record.md")" in *'record.md:1: worktree-fact.py record lacks --branch'*) ok "the worktree call check fails a record line with no --branch" ;; *) no "the worktree call check passes a record line with no --branch" ;; esac
+rm -rf "$wc_dir"
+wc_files=(); while IFS= read -r f; do wc_files+=("$f"); done < <(find "$P/skills" "$P/doctrine" "$P/templates" "$P/commands" -type f | sort)
+wc_bad="$(worktree_calls_bad ${wc_files[@]+"${wc_files[@]}"})"
+[ -z "$wc_bad" ] && ok "every worktree-fact.py ready, record and of call line under skills, doctrine, templates and commands holds the flags its subcommand needs" || no "worktree-fact.py call line drift -> $(printf '%s' "$wc_bad" | tr '\n' ';' | sed "s|$P/||g")"
 
 echo "== run options and run files =="
 # run_option_ids_bad: run-options.py, plan-guide SKILL.md. Prints one line per id or option id drift between QUESTIONS, read as a literal, and the Question set table rows.
@@ -2033,10 +2065,10 @@ if so_has "$(grep '^- Questions\. ' "$OR")" 'ticket create' 'remember consent' '
 if so_has "$EG_DIRECT" 'Step skipped: check (e2e: skip)'; then ok "execution-guide records Step skipped: check (e2e: skip)"; else no "execution-guide lost Step skipped: check (e2e: skip)"; fi
 lm_ns=""
 for f in "$OR" "$P/skills/ship-flow/SKILL.md"; do
-  grep -qF 'no `Seat: worktree`' "$f" || lm_ns="${lm_ns} ${f##*/}:none"
-  lm_ns="${lm_ns}$(grep -F 'no `Seat: worktree`' "$f" | grep -vF 'section 2a' | cut -c1-40 | sed "s#^#${f##*/}:#")"
+  grep -qF 'no worktree fact' "$f" || lm_ns="${lm_ns} ${f##*/}:none"
+  lm_ns="${lm_ns}$(grep -F 'no worktree fact' "$f" | grep -vF 'Readying the worktree' | cut -c1-40 | sed "s#^#${f##*/}:#")"
 done
-if [ -z "$lm_ns" ]; then ok "every orchestration and ship-flow line that names a note with no Seat: worktree path also names section 2a"; else no "a line that names a note with no Seat: worktree path lacks section 2a:${lm_ns}"; fi
+if [ -z "$lm_ns" ]; then ok "every orchestration and ship-flow line that names a note with no worktree fact also names Readying the worktree"; else no "a line that names a note with no worktree fact lacks Readying the worktree:${lm_ns}"; fi
 
 wait "$POOL"; pool_rc=$?; POOL=""
 [ "$pool_rc" = 0 ] || { no "the suite pool exited $pool_rc, its last log lines:"; tail -5 "$BG/pool.log" | sed 's/^/    /'; }

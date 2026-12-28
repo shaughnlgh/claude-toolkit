@@ -7,6 +7,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 OPEN="$TOOLKIT/scripts/ship-opening.py"
 NREC="$TOOLKIT/scripts/note-record.py"
+WTF="$TOOLKIT/scripts/worktree-fact.py"
 STATE="$TOOLKIT/scripts/state.py"
 OBSERVE="$TOOLKIT/scripts/lib/observe.py"
 STUBS="$HERE/stubs"
@@ -29,12 +30,13 @@ N=0
 # LSR the bare repo the git stub serves ls-remote from, CWD where the opening runs.
 F="" M="" B="" W="" BR="" PLAN="" NOTE="" SD="" LSR="" CWD=""
 # Note fields: NS status, NR route, NB branch, NC ceiling, NX extra frontmatter lines, SESS sessions entries, SEATS body lines.
+# A single-repo note's worktree is the seat-worktree fact in SD, which seat, seatfx and noseat set.
 NS="" NR="" NB="" NC="" NX="" SESS="" SEATS=""
 
 st() { env TOOLKIT_STATE_DIR="$SD" python3 -I "$STATE" "$@"; }
 entry() { printf '  - id: %s\n    name: %s\n    summary: %s\n' "$1" "$2" "$3"; }
 defaults() {
-  NS=in-progress NR=plan NB="$BR" NC=merge NX="" SEATS="Seat: worktree $W"
+  NS=in-progress NR=plan NB="$BR" NC=merge NX="" SEATS=""
   SESS="$(entry s-one worker-execute-a 'execute-flow finished: ok')"
 }
 writenote() {
@@ -43,6 +45,28 @@ writenote() {
     [ -z "$NX" ] || printf '%s\n' "$NX"
     printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$SESS" "$PLAN" "$SEATS"
   } > "$NOTE"
+}
+# L is the fixture session that readies each worktree, with its own scratchpad.
+L="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
+mkdir -p "$T/s/$L/scratchpad"
+# seat <path> [branch]: the seat-worktree fact for PLAN, recorded through worktree-fact.py record as session L.
+seat() {
+  local out
+  out="$(env CLAUDE_CODE_SESSION_ID="$L" TOOLKIT_STATE_DIR="$SD" python3 -I "$WTF" record --scratchpad "$T/s/$L/scratchpad" --plan "$PLAN" \
+    --path "$1" --branch "${2:-$BR}" 2>&1)"
+  case "$out" in RECORDED*) ;; *) echo "FATAL: seat record of $1 printed: $out" >&2; exit 3 ;; esac
+}
+# seatfx <path>: a seat-worktree fact that record refuses, put through state.py's put in process as record does.
+seatfx() {
+  env CLAUDE_CODE_SESSION_ID="$L" TOOLKIT_STATE_DIR="$SD" python3 -I -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("st", sys.argv[1]); st = importlib.util.module_from_spec(s); s.loader.exec_module(st)
+st.put([{"plan": sys.argv[2], "repo": sys.argv[3], "kind": "seat-worktree", "value": {"worktree": sys.argv[4]}}], "script", "", st.BUSY_MS)' \
+    "$STATE" "$PLAN" "$M" "$1" || { echo "FATAL: seatfx of $1 failed" >&2; exit 3; }
+}
+# noseat: withdraws the plan's seat-worktree fact, so the note has no recorded worktree.
+noseat() {
+  env CLAUDE_CODE_SESSION_ID="$L" TOOLKIT_STATE_DIR="$SD" python3 -I "$STATE" withdraw --writer script --plan "$PLAN" --kind seat-worktree \
+    --repo "$M" --reason 'suite case' >/dev/null || { echo "FATAL: noseat failed" >&2; exit 3; }
 }
 # fo <code> [session]: the flow-outcome put that plan-guide's session rule makes.
 fo() { st put --writer script ${2:+--session "$2"} --plan "$PLAN" --kind flow-outcome --value "{\"code\":\"$1\"}" >/dev/null; }
@@ -89,6 +113,7 @@ mk() {
   defaults
   writenote
   fo execute-finished s-one
+  seat "$W"
 }
 # merged_fixture: mk, then the PR merged at MS, the head of main, with the remote branch still at the worktree head.
 merged_fixture() { mk "$@"; MS="$(git -C "$M" rev-parse main)"; pr merged "$MS"; }
@@ -178,13 +203,11 @@ ex NO_BRANCH "gate: a blank branch refuses" ship
 NB=feature/none
 writenote
 ex NO_BRANCH "gate: a branch that exists nowhere refuses with NO_BRANCH under a recorded worktree" ship
-SEATS="Seat: worktree $M/.claude/worktrees/gone"
-writenote
+seatfx "$M/.claude/worktrees/gone"
 ex NO_BRANCH "gate: a branch that exists nowhere refuses with NO_BRANCH under a gone recorded worktree" ship
-SEATS=""
-writenote
-ex NO_WORKTREE "gate: a branch that exists nowhere on a note with no Seat line refuses at the seat check first" ship
-SEATS="Seat: worktree $W"
+noseat
+ex NO_WORKTREE "gate: a branch that exists nowhere with no worktree fact refuses at the seat check first" ship
+seat "$W"
 NB='a;b'
 writenote
 ex BAD_VALUE "gate: branch a;b refuses by the ref-name pattern" ship
@@ -250,6 +273,7 @@ has "summary check: FACT_MISSING names the other machine" "$(detail)" 'another m
 has "summary check: FACT_MISSING names the skipped record" "$(detail)" 'without note-record.py record'
 check "summary check: FACT_MISSING carries no record command" "$(jf 'd.get("recordCommand")')" null
 fo execute-finished s-one
+seat "$W"
 ex OPENED "summary check: after the fact is recorded, FACT_MISSING gives way to OPENED" ship
 mk
 SD="$F/state-new" NX="updated: 2026-01-01"
@@ -257,6 +281,7 @@ SESS="$(entry s-old lead-a 'plan approved by the lead')"
 writenote
 check "summary check: note-record.py records the run start on the released-shape note" "$(nrec 'execute-flow run started' | cut -d' ' -f1-2)" "RECORDED execute-started"
 check "summary check: note-record.py records the run finish on the released-shape note" "$(nrec 'execute-flow finished: done' | cut -d' ' -f1-2)" "RECORDED execute-finished"
+seat "$W"
 ex OPENED "summary check: a note approved on the released version and recorded through note-record.py opens" ship
 mk
 fo execute-started s-one
@@ -334,38 +359,33 @@ mk
 ex OPENED "worktree: a recorded worktree git shows on the plan branch goes on" ship
 check "worktree: the root is the recorded worktree" "$(rec root)" "$W"
 check "worktree: the record's worktree is the recorded worktree" "$(rec worktree)" "$W"
-SEATS="Seat: worktree $W, holder worker-execute-z (running) kept the main checkout"
-writenote
-ex OPENED "worktree: the holder form of the line goes on" ship
-check "worktree: the holder form roots at its path" "$(rec root)" "$W"
-SEATS=""
-writenote
-ex SEAT_DIFFERS "worktree: a worktree on the branch with no Seat line refuses" ship
+noseat
+ex SEAT_DIFFERS "worktree: a worktree on the branch with no worktree fact refuses" ship
 mk
 git -C "$M" worktree add -q -b other "$M/.claude/worktrees/other" main
-SEATS="Seat: worktree $M/.claude/worktrees/other"
-writenote
-ex SEAT_DIFFERS "worktree: a line naming a worktree on another branch refuses" ship
+seat "$M/.claude/worktrees/other" other
+ex SEAT_DIFFERS "worktree: a fact naming a worktree on another branch refuses" ship
 has "worktree: SEAT_DIFFERS names the recorded root" "$(detail)" "$M/.claude/worktrees/other"
 has "worktree: SEAT_DIFFERS names where git shows the branch" "$(detail)" "$W"
+seat "$W"
+ex OPENED "worktree: a newer fact for the same plan and repo wins" ship
+check "worktree: that run roots at the newer fact's path" "$(rec root)" "$W"
 mkdir -p "$M/.claude/worktrees/plain"
-SEATS="Seat: worktree $M/.claude/worktrees/plain"
-writenote
-ex SEAT_DIFFERS "worktree: a line naming a directory that is no listed worktree refuses" ship
-SEATS="Seat: worktree $F/elsewhere"
-writenote
-ex BAD_VALUE "worktree: a line path outside .claude/worktrees refuses" ship
+seatfx "$M/.claude/worktrees/plain"
+ex SEAT_DIFFERS "worktree: a fact naming a directory that is no listed worktree refuses" ship
+seatfx "$F/elsewhere"
+ex BAD_VALUE "worktree: a fact path outside .claude/worktrees refuses" ship
 has "worktree: the seat path refusal names the path" "$(detail)" "$F/elsewhere"
 mk
 git -C "$M" worktree remove --force "$W"
 CWD="$M"
 ex NO_WORKTREE "worktree: a gone recorded worktree with the branch checked out nowhere refuses" ship
-has "worktree: NO_WORKTREE names the line state" "$(detail)" 'the recorded worktree is gone'
+has "worktree: NO_WORKTREE names the fact state" "$(detail)" 'the recorded worktree is gone'
+check "worktree: a fact whose folder is gone roots at the main checkout" "$(rec root)" "$M"
 has "worktree: NO_WORKTREE names the git state" "$(detail)" 'nowhere'
-has "worktree: NO_WORKTREE says to make a worktree by section 2a" "$(detail)" 'section 2a'
+has "worktree: NO_WORKTREE says to make a worktree by Readying the worktree" "$(detail)" 'Readying the worktree'
 git -C "$M" worktree add -q "$F/outside" "$BR"
-SEATS=""
-writenote
+noseat
 ex SEAT_DIFFERS "worktree: a worktree git shows on the branch outside .claude/worktrees refuses" ship
 has "worktree: that refusal names the path" "$(detail)" "$F/outside"
 mk
@@ -373,26 +393,32 @@ rm -rf "$M/.claude/worktrees/$PLAN"
 CWD="$M"
 ex NO_WORKTREE "worktree: a prunable entry counts as no worktree" ship
 mk
+env CLAUDE_CODE_SESSION_ID=66666666-6666-4666-8666-666666666666 TOOLKIT_STATE_DIR="$SD" python3 -I "$STATE" withdraw --writer script --plan "$PLAN" \
+  --kind seat-worktree --repo "$M" --reason 'suite case' >/dev/null
+ex OPENED "worktree: a withdrawal from a session that did not write the fact leaves it standing" ship
+mk
 main_on_branch
-SEATS=""
-writenote
-ex NO_WORKTREE "worktree: the main checkout on the branch with no Seat line refuses a ship" ship
+noseat
+ex NO_WORKTREE "worktree: the main checkout on the branch with no worktree fact refuses a ship" ship
 SEATS="Seat: worktree $W"
 writenote
+ex NO_WORKTREE "worktree: a single-repo note with a Seat line and no worktree fact refuses a ship" ship
+has "worktree: that refusal names the missing worktree fact" "$(detail)" 'no worktree fact is recorded'
+SEATS=""
+writenote
+seatfx "$W"
 ex OPENED "worktree: the main checkout on the branch with a gone recorded worktree goes on" ship
 check "worktree: that run roots at the main checkout" "$(rec root)" "$M"
 check "worktree: that record carries no worktree" "$(rec worktree)" ""
 MS="$(git -C "$M" rev-parse main)"
 pr merged "$MS"
 pms "$M" app "$MS" red
-SEATS=""
-writenote
-ex NO_WORKTREE "worktree: the main checkout with no Seat line refuses a release-only ask" ship
-ex OPENED "worktree: the closing cleanup with no Seat line goes on from main" cleanup
+noseat
+ex NO_WORKTREE "worktree: the main checkout with no worktree fact refuses a release-only ask" ship
+ex OPENED "worktree: the closing cleanup with no worktree fact goes on from main" cleanup
 check "worktree: that cleanup roots at the main checkout" "$(rec root)" "$M"
-SEATS="Seat: worktree $W"
-writenote
-ex OPENED "worktree: a release-only ask whose line names a gone directory goes on" ship
+seatfx "$W"
+ex OPENED "worktree: a release-only ask whose fact names a gone directory goes on" ship
 check "worktree: that release-only run roots at the main checkout" "$(rec root)/$(rec startAt)" "$M/release"
 mk
 git -C "$W" switch -q --detach
@@ -400,11 +426,11 @@ ex NO_WORKTREE "worktree: a recorded worktree on a detached HEAD refuses a ship"
 MS="$(git -C "$M" rev-parse main)"
 pr merged "$MS"
 ex OPENED "worktree: a single-repo closing cleanup goes on from a detached recorded worktree" cleanup
-check "worktree: that cleanup roots at the line's path" "$(rec root)" "$W"
-check "worktree: that cleanup's worktree is the line's path" "$(rec worktree)" "$W"
+check "worktree: that cleanup roots at the fact's path" "$(rec root)" "$W"
+check "worktree: that cleanup's worktree is the fact's path" "$(rec worktree)" "$W"
 pms "$M" app "$MS" red
 ex OPENED "worktree: a release-only ask goes on from a detached recorded worktree" ship
-check "worktree: that release-only run roots at the line's path" "$(rec root)/$(rec startAt)" "$W/release"
+check "worktree: that release-only run roots at the fact's path" "$(rec root)/$(rec startAt)" "$W/release"
 
 # start:
 mk
@@ -749,7 +775,7 @@ writenote
 ex REFUSED_BRANCH "handoff: the branch equal to baseBranch refuses" ship
 mk
 NB=main
-SEATS="Seat: worktree $M/.claude/worktrees/gone"
+seatfx "$M/.claude/worktrees/gone"
 writenote
 CWD="$M"
 ex REFUSED_BRANCH "handoff: the branch main refuses" ship
@@ -762,13 +788,11 @@ mk
 before="$(snap)"
 ex OPENED "read-only: an opening run before the hash check" ship
 check "read-only: git dirs, the note and git status are identical after an OPENED run" "$(snap)" "$before"
-SEATS=""
-writenote
+noseat
 before="$(snap)"
 ex SEAT_DIFFERS "read-only: a refusing run before the hash check" ship
 check "read-only: git dirs, the note and git status are identical after a refusal" "$(snap)" "$before"
-SEATS="Seat: worktree $W"
-writenote
+seat "$W"
 op ship
 plain="$OUT"
 N=$((N + 1))
@@ -862,6 +886,14 @@ check "several repos: each block reads its own Base branch line" "$(jf '[r["base
 check "several repos: each block has its own startAt" "$(jf '[r["startAt"] for r in d["records"]]')" '["mr", "push"]'
 check "several repos: repoRoot is the projects root" "$(jf 'd["repoRoot"]')" "$SR_PROJECTS"
 check "several repos: several is true" "$(jf 'd["several"]')" true
+lacks "several repos: per-repo lines open the note with no NO_WORKTREE" "$OUT" NO_WORKTREE
+check "several repos: that run's state folder holds no seat-worktree fact" \
+  "$(st get --plan "$SR_PLAN" --kind seat-worktree --format json | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["records"]))')" 0
+SR_SEATS="$(printf 'Seat: worktree %s, holder worker-execute-z (running) kept the main checkout\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
+srnote
+ex OPENED "several repos: the holder form of a per-repo line goes on" ship
+check "several repos: the holder form roots at its path" "$(rec root 0)" "$SR_WT1"
+SR_SEATS="$(printf 'Seat: worktree %s\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
 SR_SUMMARY='ship-flow stopped: at commit (shop)'
 srnote
 fo ship-stopped-at-commit s-one
@@ -904,6 +936,13 @@ pms "$SR_MAIN2" "$SR_REPO2" "$MS2" red
 ex OPENED "several repos: a completed note with one repo merged and one at release opens" ship
 check "several repos: that ask holds the merged repo and the release" "$(rec result 0)/$(rec startAt 1)" merged/release
 SR_STATUS=""
+srx
+git -C "$SR_MAIN2" worktree remove --force "$SR_WT2" && git -C "$SR_MAIN2" switch -q "$SR_BRANCH2" || { echo "FATAL: several-repos switch failed" >&2; exit 3; }
+SR_SEATS="Seat: worktree $SR_WT1"
+srnote
+ex NO_WORKTREE "several repos: a repo with no per-repo line and its branch in the main checkout refuses" ship
+has "several repos: that NO_WORKTREE names the missing Seat line" "$(detail)" 'the note records no Seat line for this repo'
+has "several repos: that NO_WORKTREE routes to section 2b" "$(detail)" 'section 2b'
 srx
 printf 'Base branch: main\n' > "$SR_MAIN2/CLAUDE.md"
 op ship
@@ -1050,6 +1089,7 @@ SD="$F/never-made"
 ex FACT_MISSING "fresh machine: a state folder that does not exist gives FACT_MISSING" ship
 if [ -e "$SD" ]; then no "fresh machine: the opening creates no state folder"; else ok "fresh machine: the opening creates no state folder"; fi
 fo execute-finished s-one
+seat "$W"
 ex OPENED "fresh machine: after the record of the matching code the opening opens" ship
 
 # copy:
@@ -1121,21 +1161,18 @@ print(rows == list(m.FLOW_OUTCOMES) and len(rows) > 0)' "$CST" "$C2/skills/plan-
 # held:
 mk
 HELD='- Finding held: src/a.py: Null widget [important, score 0.7, final 0.7, bar 0.6] (step back)'
-SEATS="Seat: worktree $W
-$HELD"
+SEATS="$HELD"
 writenote
 ex HELD_OPEN "held: a note with an open held finding refuses with HELD_OPEN" ship
 has "held: the HELD_OPEN detail names the held key" "$(detail)" "1 held findings are open on the note: src/a.py: Null widget"
-SEATS="Seat: worktree $W
-$HELD
+SEATS="$HELD
 - Finding for the PR: src/a.py: Null widget [important, score 0.7, ruled by lead abcd1234 on wf_run1]"
 writenote
 ex OPENED "held: a note whose held finding is settled for the PR opens" ship
 
 # carried validation:
-# cv <lines> [ask]: rewrites the single-repo note with the seat line and the given lines, then runs the opening.
-cv() { SEATS="Seat: worktree $W
-$1"; writenote; op "${2:-ship}"; }
+# cv <lines> [ask]: rewrites the single-repo note with the given lines, then runs the opening.
+cv() { SEATS="$1"; writenote; op "${2:-ship}"; }
 cc() { jf "(d['records'][${2:-0}]['carriedCheck'] or {}).get('$1')"; }
 FPR='- Finding for the PR: src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null'
 FXA='- Carried fix: aaaaaaa for src/a.py: Null widget'

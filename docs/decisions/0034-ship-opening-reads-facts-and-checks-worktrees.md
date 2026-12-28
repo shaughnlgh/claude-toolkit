@@ -17,6 +17,8 @@ Amended by [0043](0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.
 
 Amended by [0045](0045-flows-route-on-the-flow-outcome-fact.md): the opening routes on the flow-outcome fact and reads the last summary only to stop with SUMMARY_DIFFERS.
 
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the ship opening read the seat-worktree fact on a single-repo note in place of the last Seat: worktree line.
+
 ## Context
 
 The ship flow opened with sections 1 to 3 of its skill: a model read the note's summary and lines, and a verifier agent ran the git and host reads and derived where the ship resumes. That opening was the longest stretch of the skill, cost an agent on every ask, and rested on a model reading note sentences correctly. The state file ([0031](0031-run-state-in-one-local-state-file.md), [0033](0033-run-facts-append-only-with-checked-kinds.md)) can now hold the run facts the opening decides on, while the note sentences that other readers use stay until those readers move.

@@ -66,6 +66,48 @@ note "$NOTE" "repo: shop
 branch: $BR
 "
 
+# Ready fixture: plain sessions A and B, the seat check's own id S, a vault config under $HOME/.claude that sets both keys,
+# and agents files for a free seat and the seat check's exit 2.
+A=22222222-2222-4222-8222-222222222222
+B=44444444-4444-4444-8444-444444444444
+S=55555555-5555-4555-8555-555555555555
+VAULT="$T/vault"
+mkdir -p "$VAULT/p" "$HOME/.claude"
+printf '{"vault_path": "%s", "root_folder": "p"}\n' "$VAULT" > "$HOME/.claude/toolkit-vault.json"
+printf '[]\n' > "$T/agents-free"; printf 'not json\n' > "$T/agents-error"
+# plain: repo shop in the case folder with no origin. Sets MR, the plan name RP and its worktree path WTR.
+plain() {
+  MR="$C/p/shop" RP="rp-$N"; WTR="$MR/.claude/worktrees/$RP"
+  repo "$MR" || { echo "FATAL: ready fixture repo failed" >&2; exit 3; }
+}
+# orepo: plain, plus a bare origin with main pushed and origin/HEAD set.
+orepo() {
+  plain && g init -q --bare -b main "$C/origin.git" && g -C "$MR" remote add origin "$C/origin.git" && g -C "$MR" push -q origin main \
+    && g -C "$MR" remote set-head origin --auto || { echo "FATAL: ready fixture origin failed" >&2; exit 3; }
+}
+# rnote <frontmatter lines> [<plan>]: the case's plan note in the vault for repo shop, its plan key RP unless given. Sets RN.
+rnote() {
+  mkdir -p "$VAULT/p/c$N"; RN="$VAULT/p/c$N/plan - $RP.md"
+  printf -- '---\ntype: plan\nplan: %s\nstatus: in-progress\nrepo: shop\n%s---\n# Plan: %s\n' "${2:-$RP}" "$1" "$RP" > "$RN"
+}
+# rd <args>: ready on RN with --cwd AT, else MR, and the agents file AG, else an empty list.
+rd() { run env TOOLKIT_AGENTS_FILE="${AG:-$T/agents-free}" python3 -I "$WF" ready --note "$RN" --cwd "${AT:-$MR}" "$@"; }
+# held: an agents file in which this suite's own live process holds MR.
+held() { printf '[{"pid": %s, "sessionId": "%s", "cwd": "%s", "name": "worker-other", "status": "busy", "kind": "bg"}]\n' "$$" "$O" "$MR" > "$C/agents"; }
+# r <command>: the run: record that runs the command in MR.
+r() { printf "run: cd '%s' && %s" "$MR" "$1"; }
+runall() { sed -n 's/^run: //p' <<<"$OUT" | bash >/dev/null 2>&1; }
+# ready_ok <name> <code> [<line>...]: the code and its exit match and each line is printed whole.
+ready_ok() {
+  local n=$1 c=$2 l miss=""; shift 2
+  for l in "$@"; do grep -qxF -- "$l" <<<"$OUT" || miss="$miss [$l]"; done
+  if [ "${STATUS%% *}" = "$c" ] && want_code "$c" && [ -z "$miss" ]; then ok "$n"; else no "$n" "missing$miss in: $OUT (exit $CODE)"; fi
+}
+# no_lines <name> <code>: the code and its exit match and no run: or install: line is printed.
+no_lines() {
+  if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && ! grep -qE '^(run|install): ' <<<"$OUT"; then ok "$1"; else no "$1" "$OUT (exit $CODE)"; fi
+}
+
 if suite_case record; then
 
 case_; rec "$L" "$WT"
@@ -89,6 +131,10 @@ case_; run env CLAUDE_CODE_SESSION_ID="$L" python3 -I "$WF" record --scratchpad 
 refused "record: an argument that holds a toolkit script path is refused" USAGE
 case_; run env CLAUDE_CODE_SESSION_ID="$O" python3 -I "$WF" record --scratchpad "$(pad "$L")" --plan "$P" --path "$WT" --branch "$BR"
 refused "record: a session other than the scratchpad's lead is refused" NOTLEAD
+case_; wentry "$W" "$L"; rec "$W" "$WT"; refused "record: a session with a worker entry is refused and writes nothing" WORKER_SESSION
+case_; printf '%s\n' '{"type":"user","message":{"role":"user","content":"You are the worker session worker-ship-p1."}}' > "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
+rec "$L0" "$WT"; rm -f "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
+refused "record: a session whose transcript reads as a worker's is refused" WORKER_SESSION
 
 fi
 
@@ -108,7 +154,8 @@ note "$C/note.md" "repo: shop
 branch: $BR
 "
 of_ "$C/note.md"; line_ok "of: a fact recorded after the lead withdrew the old one gives the new worktree" "WORKTREE $M2/.claude/worktrees/b"
-case_; rec "$L" "$WT"; wentry "$W" "$L"; rec "$W" "$M/.claude/worktrees/other" other-branch
+case_; rec "$L" "$WT"; rec "$W" "$M/.claude/worktrees/other" other-branch
+code_ok "of: the later worker's fact is recorded before its worker entry exists" RECORDED; wentry "$W" "$L"
 of_ "$NOTE"; line_ok "of: a newer fact a worker session wrote is ignored" "WORKTREE $WT"
 case_; rec "$L" "$WT"; wentry "$W" "$L"; withdraw "$W" "$M"
 of_ "$NOTE"; line_ok "of: a worker session's withdrawal of the lead's fact is ignored" "WORKTREE $WT"
@@ -138,12 +185,14 @@ of_ "$NOTE"; line_ok "of: an earlier chain session's withdrawal of the lead's fa
 case_; MX="$C/projects/other"; repo "$MX" && wt "$MX" x "$BR"; rec "$L" "$MX/.claude/worktrees/x"
 of_ "$NOTE"; code_ok "of: a fact in another repo that alone holds the plan's branch gives no fact" NO_FACT
 case "$STATUS" in *"only in $MX, which is not the note's repo shop"*) ok "of: the no-fact line names the checkout that holds the only fact and the note's repo" ;; *) no "of no-fact repo" "$STATUS" ;; esac
-case_; succ "$L" "$W"; wentry "$W" "$O"; rec "$W" "$WT"
+case_; succ "$L" "$W"; rec "$W" "$WT"; code_ok "of: the chain worker's fact is recorded before its worker entry exists" RECORDED; wentry "$W" "$O"
 of_ "$NOTE"; code_ok "of: a fact from a chain session that has a worker entry gives no fact" NO_FACT
-case_; succ "$L" "$L0"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"You are the worker session worker-ship-p1."}}' > "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
-rec "$L0" "$WT"; of_ "$NOTE"; rm -f "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
+case_; succ "$L" "$L0"; rec "$L0" "$WT"; code_ok "of: the chain session's fact is recorded before its worker transcript exists" RECORDED
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"You are the worker session worker-ship-p1."}}' > "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
+of_ "$NOTE"; rm -f "$TOOLKIT_PROJECTS_DIR/-work/$L0.jsonl"
 code_ok "of: a fact from a chain session whose transcript reads as a worker's gives no fact" NO_FACT
-case_; wentry "$W" "$L"; rec "$W" "$WT"; of_ "$NOTE"; code_ok "of: only worker-written facts give no fact" NO_FACT
+case_; rec "$W" "$WT"; code_ok "of: the worker's fact is recorded before its worker entry exists" RECORDED; wentry "$W" "$L"
+of_ "$NOTE"; code_ok "of: only worker-written facts give no fact" NO_FACT
 case_; rec "$O" "$WT"; of_ "$NOTE"; code_ok "of: only another lead's fact gives no fact" NO_FACT
 case_; rec "$L" "$WT"; withdraw "$L" "$M"; of_ "$NOTE"; code_ok "of: a fact the lead withdrew gives no fact" NO_FACT
 case_; of_ "$NOTE"
@@ -155,6 +204,210 @@ branch: $BR
 of_ "$C/note.md"; code_ok "of: a removed worktree folder is stale" STALE
 case_; run env CLAUDE_CODE_SESSION_ID="$O" python3 -I "$WF" of --scratchpad "$(pad "$L")" --plan "$P" --note "$NOTE"
 code_ok "of: a session other than the scratchpad's lead is refused" NOTLEAD
+case_; rec "$L" "$WT"; run env CLAUDE_CODE_SESSION_ID="$O" python3 -I "$WF" of --lead "$L" --plan "$P" --note "$NOTE"
+line_ok "of: --lead from another session reads the lead chain's fact" "WORKTREE $WT"
+case_; M2="$C/projects/shop"; repo "$M2" && wt "$M2" "$P" "worktree-$P"; rec "$L" "$M2/.claude/worktrees/$P" "worktree-$P"
+note "$C/note.md" "repo: shop
+"
+of_ "$C/note.md"; line_ok "of: a blank note branch reads a fact on worktree-<plan>" "WORKTREE $M2/.claude/worktrees/$P"
+case_; M2="$C/projects/shop"; repo "$M2" && wt "$M2" a "$BR"; rec "$L" "$M2/.claude/worktrees/a"
+g -C "$M2/.claude/worktrees/a" switch -q --detach; g -C "$M2" switch -q "$BR"
+note "$C/note.md" "repo: shop
+branch: $BR
+"
+of_ "$C/note.md"; code_ok "of: a worktree a seat run detached is stale without --detached" STALE
+of_ "$C/note.md" --detached; line_ok "of: --detached reads a worktree a seat run detached while the main checkout holds the branch" "WORKTREE $M2/.claude/worktrees/a"
+g -C "$M2" switch -q main; of_ "$C/note.md" --detached
+line_ok "of: --detached reads a detached worktree while the branch sits in no worktree" "WORKTREE $M2/.claude/worktrees/a"
+case_; M2="$C/projects/shop"; repo "$M2" && wt "$M2" a "$BR"; g -C "$M2/.claude/worktrees/a" switch -q --detach; g -C "$M2" switch -q "$BR"
+run env CLAUDE_CODE_SESSION_ID="$L" python3 -I "$WF" record --scratchpad "$(pad "$L")" --plan "$P" --path "$M2/.claude/worktrees/a" --branch "$BR" --detached
+line_ok "record: --detached records a detached worktree while the main checkout holds the branch" "RECORDED $M2/.claude/worktrees/a"
+
+fi
+
+if suite_case ready; then
+
+case_; orepo; g -C "$MR" push -q origin main:refs/heads/feat/r; rnote "branch: feat/r
+"; rd --for lead
+ready_ok "ready: a branch on origin with no folder gives ADD with the fetch and the add of that branch" ADD "branch: feat/r" \
+  "$(r "git fetch origin 'feat/r'")" "$(r "git worktree add '$WTR' 'feat/r'")"
+case_; orepo; rnote ""; rd --for lead
+ready_ok "ready: no branch gives ADD that cuts worktree-<plan> from the default branch" ADD "branch: worktree-$RP" \
+  "$(r "git fetch origin 'main'")" "$(r "git worktree add --no-track -b 'worktree-$RP' '$WTR' 'origin/main'")"
+if grep -q '^warning: cut from origin/main' <<<"$OUT"; then ok "ready: a cut from the default branch prints a warning record"; else no "ready warning" "$OUT"; fi
+case_; orepo; rnote "base_branch: main
+"; rd --for lead
+if [ "${STATUS%% *}" = ADD ] && ! grep -q '^warning: ' <<<"$OUT"; then ok "ready: a named base branch prints no warning record"; else no "ready named base" "$OUT"; fi
+case_; orepo; wt "$MR" "$RP" feat/r; rnote "branch: feat/r
+"; rd --for lead; ready_ok "ready: a folder on the plan's branch gives REUSE" REUSE "branch: feat/r"
+case_; orepo; rnote ""; rd --for lead; runall; rd --for lead
+ready_ok "ready: a blank branch gives REUSE on worktree-<plan> after its run: lines ran" REUSE "branch: worktree-$RP"
+case_; orepo; wt "$MR" "$RP" other-b; rnote "branch: feat/r
+"; rd --for lead; code_ok "ready: a folder on another branch is not owned" NOT_OWNED
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; rnote "branch: feat/r
+"; rd --for lead; code_ok "ready: a detached folder is not owned" NOT_OWNED
+case_; orepo; wt "$MR" "$RP" "worktree-$RP"; rnote ""; mkdir -p "$VAULT/p/c$N-dup"; cp "$RN" "$VAULT/p/c$N-dup/"
+rd --for lead; code_ok "ready: two plan notes in the vault for a blank branch give MANY_PLANS" MANY_PLANS
+case_; orepo; wt "$MR" "$RP" "worktree-$RP"; rnote ""; mkdir -p "$C/home/.claude"; printf '{bad\n' > "$C/home/.claude/toolkit-vault.json"
+HOME="$C/home" rd --for lead; code_ok "ready: a blank branch with a malformed vault config and no --vault-root gives NO_VAULT" NO_VAULT
+case_; orepo; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+"; rd --for lead
+ready_ok "ready: the plan branch in the main checkout gives BRANCH_IN_MAIN with its switch line" BRANCH_IN_MAIN "$(r "git switch 'main'")"
+case_; orepo; g -C "$MR" remote set-head origin -d; rnote ""; rd --for lead
+ready_ok "ready: a failed symbolic-ref with no named base gives SET_HEAD with its set-head line" SET_HEAD "$(r "git remote set-head origin --auto")"
+case_; plain; g -C "$MR" switch -q -c topic; rnote ""; rd --for lead
+no_lines "ready: no origin with the main checkout on another branch gives NO_START" NO_START
+case_; orepo; wt "$MR" x xb; rnote ""; AT="$MR/.claude/worktrees/x" rd --for lead
+line_ok "ready: a linked-worktree cwd gives IN_WORKTREE naming the main checkout" "IN_WORKTREE $MR"
+case_; orepo; rnote "branch: feat..r
+"; rd --for lead; no_lines "ready: a bad ref gives BAD_REF" BAD_REF
+case_; orepo; rnote "branch: it's
+"; rd --for lead; no_lines "ready: a branch holding a single quote gives BAD_REF and prints no run: line" BAD_REF
+case_; orepo; g -C "$MR" push -q origin main:refs/heads/feat/r; printf 'Worktree install: make deps <worktree>\n' > "$MR/CLAUDE.md"
+: > "$MR/package-lock.json"; rnote "branch: feat/r
+"; rd --for lead; ready_ok "ready: a Worktree install: line wins over the lockfile defaults" ADD "install: make deps .claude/worktrees/$RP"
+case_; orepo; rnote ""; rd --for lead; ready_ok "ready: no lockfile gives install none" ADD "install: none"
+
+case_; orepo; g -C "$MR" remote set-url origin "$C/missing"; rnote "branch: feat/r
+"; rd --for lead; no_lines "ready: an origin URL at a missing path gives READ_FAILED" READ_FAILED
+case_; orepo; RN="$C/missing.md"; rd --for lead; no_lines "ready: a note path that does not exist gives USAGE" USAGE
+
+case_; orepo; rnote "" "../x"; rd --for lead; no_lines "ready: a note plan of ../x gives REFUSED_PATH" REFUSED_PATH
+case_; orepo; rnote "" 'a$(id)'; rd --for lead; no_lines "ready: a note plan holding \$( gives REFUSED_PATH" REFUSED_PATH
+case_; orepo; rnote "" "a b"; rd --for lead; no_lines "ready: a note plan holding a space gives REFUSED_PATH" REFUSED_PATH
+case_; orepo; rnote ""; rd --for lead --path "$C/elsewhere"; no_lines "ready: a --path outside the main checkout's .claude/worktrees gives REFUSED_PATH" REFUSED_PATH
+
+case_; orepo; wt "$MR" "$RP" feat/r; : > "$MR/package-lock.json"; rnote "branch: feat/r
+"
+cd "$WTR" && run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for run --run fresh --self "$S" --cwd "$MR" --path "$WTR" --note "$RN"
+cd "$T" || exit 3
+ready_ok "ready: a re-entry from inside the owned worktree gives REUSE and the install record" REUSE "install: npm ci" "branch: feat/r"
+
+case_; orepo; rnote "branch: feat/r
+"; rd --for run --run fresh --self "$S"
+ready_ok "ready run: free, clean, from approved, on the default branch gives ADD that cuts the note's branch" ADD "seat: free" "dirty: 0" "branch: feat/r" \
+  "$(r "git worktree add --no-track -b 'feat/r' '$WTR' 'origin/main'")"
+case_; orepo; g -C "$MR" push -q origin main:refs/heads/develop; g -C "$MR" switch -q -c topic; rnote "base_branch: develop
+"; rd --for run --run fresh --self "$S"
+ready_ok "ready run: a named base on a free, clean main checkout on a branch other than the note's gives ADD" ADD \
+  "$(r "git worktree add --no-track -b 'worktree-$RP' '$WTR' 'origin/develop'")"
+case_; orepo; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+"; rd --for run --run fresh --self "$S"; line_ok "ready run: free, clean, from approved, on the plan branch gives MAIN" "MAIN $MR"
+case_; orepo; g -C "$MR" switch -q -c topic; rnote ""; rd --for run --run fresh --self "$S"
+line_ok "ready run: free, clean, from approved, on another branch with a blank branch and no named base gives MAIN" "MAIN $MR"
+case_; orepo; g -C "$MR" switch -q -c topic; rnote "branch: feat/r
+"; rd --for run --run fresh --self "$S"
+ready_ok "ready run: free, clean, from approved, on another branch with a plan branch that exists nowhere gives ADD that cuts that branch" ADD \
+  "branch: feat/r" "$(r "git worktree add --no-track -b 'feat/r' '$WTR' 'origin/main'")"
+case_; orepo; rnote "branch: feat/r
+"; rd --for run --run rerun --self "$S"; line_ok "ready run: free, clean, rerun gives MAIN" "MAIN $MR"
+case_; orepo; rnote "branch: feat/r
+"; AG="$T/agents-error" rd --for run --run fresh --self "$S"
+ready_ok "ready run: a seat check exit 2 gives MAIN with the dirty count unknown" MAIN "seat: error" "dirty: unknown"
+if grep -q '^error: ' <<<"$OUT"; then ok "ready run: a failed seat check prints its cause as an error record"; else no "ready seat error cause" "$OUT"; fi
+case_; orepo; g -C "$MR" switch -q -c topic; : > "$MR/d.txt"; rnote ""; rd --for run --run fresh --self "$S"
+ready_ok "ready run: free, dirty, from approved gives ADD" ADD "seat: free" "dirty: 1"
+case_; orepo; : > "$MR/d.txt"; rnote "branch: feat/r
+"; rd --for run --run rerun --self "$S"; line_ok "ready run: free, dirty, rerun gives MAIN" "MAIN $MR"
+case_; orepo; held; rnote "branch: feat/r
+"; AG="$C/agents" rd --for run --run rerun --self "$S"; ready_ok "ready run: held, clean gives ADD" ADD "seat: held" "dirty: 0"
+case_; orepo; held; g -C "$MR" switch -q -c topic; : > "$MR/d.txt"; rnote ""; AG="$C/agents" rd --for run --run fresh --self "$S"
+ready_ok "ready run: held, dirty, from approved gives ADD" ADD "seat: held" "dirty: 1"
+case_; orepo; held; : > "$MR/d.txt"; rnote "branch: feat/r
+"; AG="$C/agents" rd --for run --run rerun --self "$S"; no_lines "ready run: held, dirty, rerun gives HELD_DIRTY" HELD_DIRTY
+
+case_; orepo; g -C "$MR" push -q origin main:refs/heads/develop; g -C "$MR" remote set-head origin develop; g -C "$MR" switch -q -c develop; rnote ""
+rd --for run --run fresh --self "$S"
+ready_ok "ready run: free, clean, from approved, on an origin/HEAD branch other than main gives ADD" ADD "default: develop"
+case_; orepo; g -C "$MR" switch -q --detach; rnote ""; rd --for run --run fresh --self "$S"
+code_ok "ready run: free, clean, from approved, on a detached main checkout gives ADD" ADD
+case_; orepo; : > "$MR/d.txt"; printf '[{"pid": %s, "sessionId": "%s", "cwd": "%s", "name": "worker-self", "status": "busy", "kind": "bg"}]\n' "$$" "$S" "$MR" > "$C/agents"
+rnote "branch: feat/r
+"; AG="$C/agents" rd --for run --run rerun --self "$S"
+ready_ok "ready run: --self keeps the caller out of the holders, so its own dirty rerun gives MAIN" MAIN "seat: free" "dirty: 1"
+case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; rd --for lead
+if [ "${STATUS%% *}" = ADD ] && grep -qxF -- "$(r "git worktree add '$WTR' 'feat/r'")" <<<"$OUT" && ! grep -q 'git fetch' <<<"$OUT"; then
+  ok "ready: a local branch that origin lacks gives ADD of that branch with no fetch line"
+else no "ready local branch" "$OUT"; fi
+case_; orepo; rnote "base_branch: it's
+"; rd --for lead; no_lines "ready: a note base branch holding a single quote gives BAD_REF and prints no run: line" BAD_REF
+case_; orepo; printf "Base branch: it's\n" > "$MR/CLAUDE.md"; rnote ""; rd --for lead
+no_lines "ready: a CLAUDE.md base branch holding a single quote gives BAD_REF and prints no run: line" BAD_REF
+case_; RP="rp-$N"; MR="$C/it's/shop"; repo "$MR"; rnote ""; rd --for lead
+no_lines "ready: a main checkout path holding a single quote gives USAGE and prints no run: line" USAGE
+case_; orepo; repo "$C/p/other"; rnote ""; AT="$C/p/other" rd --for lead; no_lines "ready: a checkout that is not the note's repo gives WRONG_REPO" WRONG_REPO
+case_; orepo; rnote ""; AT="$C" rd --for lead; no_lines "ready: a folder that is no checkout gives WRONG_REPO" WRONG_REPO
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$C/outside" main; rnote "branch: feat/r
+"; rd --for lead
+if [ "${STATUS%% *}" = BRANCH_ELSEWHERE ] && want_code BRANCH_ELSEWHERE && grep -qxF "worktree: $C/outside" <<<"$OUT" && ! grep -q '^run: ' <<<"$OUT"; then
+  ok "ready: the plan branch in a linked worktree outside .claude/worktrees gives BRANCH_ELSEWHERE with that worktree as a record and no run: line"
+else no "ready branch elsewhere" "$OUT (exit $CODE)"; fi
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$MR/.claude/worktrees/scratch-wt" main; rnote "branch: feat/r
+"; rd --for lead
+line_ok "ready: the plan branch in a linked worktree under .claude/worktrees with another folder name gives REUSE of that worktree" "REUSE $MR/.claude/worktrees/scratch-wt"
+case_; orepo; held; g -C "$MR" worktree add -q -b feat/r "$MR/.claude/worktrees/scratch-wt" main; rnote "branch: feat/r
+"; AG="$C/agents" rd --for run --run rerun --self "$S"
+ready_ok "ready run: a held rerun finds the adopted worktree under another folder name as REUSE" REUSE "REUSE $MR/.claude/worktrees/scratch-wt" "branch: feat/r"
+case_; plain; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+"; rd --for lead
+ready_ok "ready: with no origin the plan branch in the main checkout gives BRANCH_IN_MAIN with a switch to the local main" BRANCH_IN_MAIN "$(r "git switch 'main'")"
+case_; plain; g -C "$MR" switch -q -c feat/r; g -C "$MR" branch -m main trunk; rnote "branch: feat/r
+"; rd --for lead; no_lines "ready: the plan branch in the main checkout with no base, main or master gives BRANCH_IN_MAIN and no run: line" BRANCH_IN_MAIN
+case_; orepo; g -C "$MR" push -q origin main:refs/heads/develop; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+base_branch: develop
+"; rd --for lead
+ready_ok "ready: the plan branch in the main checkout with a named base gives BRANCH_IN_MAIN with a switch to that base" BRANCH_IN_MAIN "$(r "git switch 'develop'")"
+case_; orepo; repo "$C/p/other" && wt "$C/p/other" x xb; rnote ""; AT="$C/p/other/.claude/worktrees/x" rd --for lead
+no_lines "ready: a linked worktree of a checkout that is not the note's repo gives WRONG_REPO" WRONG_REPO
+case_; orepo; wt "$MR" x "worktree-$RP"; rnote ""; rd --for lead --path "$MR/.claude/worktrees/x"
+code_ok "ready: a blank branch with a folder not named for the plan is not owned" NOT_OWNED
+case_; orepo; wt "$MR" "$RP" "worktree-$RP"; rnote ""; mv "$RN" "$C/"; RN="$C/plan - $RP.md"; rd --for lead
+code_ok "ready: a blank branch whose plan note is not in the vault is not owned" NOT_OWNED
+case_; orepo; wt "$MR" "$RP" "worktree-$RP"; rnote ""; mkdir -p "$VAULT/p/c$N-locked"; chmod 000 "$VAULT/p/c$N-locked"; rd --for lead; chmod 755 "$VAULT/p/c$N-locked"
+no_lines "ready: a vault folder that cannot be read gives NO_VAULT" NO_VAULT
+case_; orepo; rnote ""; rd --for lead --format json
+if [ "$CODE" = 0 ] && grep -qF "{\"name\":\"branch\",\"value\":\"worktree-$RP\"}" <<<"$OUT"; then ok "ready: --format json carries the records"; else no "ready json records" "$OUT"; fi
+case_; orepo; rnote ""; rd --for lead --self "$S"; no_lines "ready: --self with --for lead is a usage error" USAGE
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; rnote "branch: feat/r
+"; rd --for lead --detached; ready_ok "ready: --detached takes a detached plan folder while the branch sits in no worktree" REUSE "branch: feat/r"
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+"; rd --for run --run rerun --self "$S" --detached
+ready_ok "ready: --detached takes a detached plan folder while the main checkout sits on the branch" REUSE "branch: feat/r"
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; wt "$MR" y feat/r; rnote "branch: feat/r
+"; rd --for lead --detached; code_ok "ready: --detached refuses a detached plan folder while another worktree holds the branch" NOT_OWNED
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; wt "$MR" x1 feat/r; g -C "$MR" worktree add -q --force "$MR/.claude/worktrees/x2" feat/r
+rnote "branch: feat/r
+"; rd --for lead --detached
+case "$STATUS" in "NOT_OWNED $WTR holds no branch, and "*"more than one worktree"*) want_code NOT_OWNED && ok "ready: --detached on a branch git shows in two worktrees gives NOT_OWNED that names the cause" || no "ready detached many" "$STATUS (exit $CODE)" ;;
+  *) no "ready detached many" "$STATUS (exit $CODE)" ;; esac
+# A git shim that fails the second worktree list call, the branch read inside the --detached check, and runs the real git otherwise.
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; rnote "branch: feat/r
+"; REALGIT="$(command -v git)"; mkdir -p "$C/bin"
+cat > "$C/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" worktree list "*) echo x >> '$C/lists'
+  [ "\$(wc -l < '$C/lists')" -eq 2 ] && { echo "fatal: cannot list worktrees" >&2; exit 128; } ;; esac
+exec '$REALGIT' "\$@"
+EOF
+chmod +x "$C/bin/git"; PATH="$C/bin:$PATH" rd --for lead --detached
+case "$STATUS" in "READ_FAILED git worktree list failed in "*) no_lines "ready: --detached gives READ_FAILED when the worktree list read for the branch fails" READ_FAILED ;;
+  *) no "ready: --detached gives READ_FAILED when the worktree list read for the branch fails" "$STATUS (exit $CODE)" ;; esac
+
+case_; mkdir -p "$TOOLKIT_STATE_DIR"; orepo; rnote ""; rd --for run --run fresh --self "$S"
+if [ "${STATUS%% *}" = ADD ] && [ -z "$(ls -A "$TOOLKIT_STATE_DIR")" ]; then ok "ready: a ready run leaves an empty state folder empty"; else no "ready state" "$STATUS: $(ls -A "$TOOLKIT_STATE_DIR")"; fi
+
+fi
+
+if suite_case run-here; then
+
+case_; rec "$A" "$WT"; run env CLAUDE_CODE_SESSION_ID="$B" python3 -I "$WF" of --scratchpad "$(pad "$B")" --plan "$P" --note "$NOTE"
+code_ok "run-here: a fact plain session A recorded reads as no fact from plain session B" NO_FACT
+run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for run --run rerun --self "$B" --cwd "$M" --note "$NOTE"
+ready_ok "run-here: B readies again and finds the folder as REUSE with its branch" REUSE "branch: $BR"
+rec "$B" "$WT" "$(sed -n 's/^branch: //p' <<<"$OUT")"; line_ok "run-here: B records the reused folder with that branch" "RECORDED $WT"
+run env CLAUDE_CODE_SESSION_ID="$B" python3 -I "$WF" of --scratchpad "$(pad "$B")" --plan "$P" --note "$NOTE"
+line_ok "run-here: B then reads its own fact" "WORKTREE $WT"
 
 fi
 
@@ -168,6 +421,12 @@ run env CLAUDE_CODE_SESSION_ID="$L" python3 -I "$WF" of --scratchpad "$(pad "$L"
 code_ok "several-repos: of from a root that misses one repo is the wrong place" WRONG_PLACE
 run env CLAUDE_CODE_SESSION_ID="$L" python3 -I "$WF" of --scratchpad "$(pad "$L")" --plan "$SR_PLAN" --note "$SR_NOTE" --cwd "$SR_MAIN1"
 code_ok "several-repos: of with --cwd inside a checkout is the wrong place" WRONG_PLACE
+run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for lead --note "$SR_NOTE" --cwd "$SR_MAIN1"
+no_lines "several-repos: ready on a several-repos note gives SEVERAL" SEVERAL
+run python3 -I "$WF" of --lead "$L" --plan "$SR_PLAN" --note "$SR_NOTE" --cwd "$SR_PROJECTS"
+line_ok "several-repos: of --lead with the lead's id gives the root" "ROOT $SR_PROJECTS"
+wentry "$W" "$L"; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$WF" record --scratchpad "$(pad "$W")" --plan "$SR_PLAN" --path "$SR_WT1" --branch "$SR_BRANCH1"
+refused "several-repos: record from a session with a worker entry on repo 1's worktree is refused and writes nothing" WORKER_SESSION
 
 fi
 
