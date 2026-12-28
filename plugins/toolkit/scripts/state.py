@@ -152,7 +152,7 @@ T = {"type": "timestamp", "optional": True}
 
 
 # The one checked list of fact kinds: name -> writers, plan, repo, key, timed, version, session, requires, forms. A recorded permission is never a grant.
-# label and history serve only the note-record.py status block, which prints no flow-outcome or merge-permission-recorded label.
+# label and history serve only the note-record.py status block, which prints no flow-outcome, merge-permission-recorded or workflow-run label.
 KINDS: dict = {
     "reviewed-by-user": {"label": "Commits the user reviewed", "history": "union", "writers": ["person"], "plan": "required", "repo": "optional", "key": [], "timed": False, "version": 1,
                          "forms": {1: {"shas": {"type": "sha40 list"}}}},
@@ -210,6 +210,12 @@ KINDS: dict = {
     # repo holds the main checkout of the worktree's repo, so the latest view keeps one fact per plan and main checkout.
     "seat-worktree": {"label": "Plan worktree", "writers": ["script"], "plan": "required", "repo": "required", "key": [], "timed": False, "version": 1,
                       "session": "env", "forms": {1: {"worktree": {"type": "text"}}}},
+    # The latest workflow run of one family for a plan. Only run-files.py record writes it, and a fresh launch withdraws it first.
+    "workflow-run": {"writers": ["script"], "plan": "required", "repo": "empty", "key": ["family"], "timed": False, "version": 1,
+                     "session": "env", "label": "Workflow run",
+                     "forms": {1: {"family": {"type": "one of", "values": ["execute", "seat", "plan-flow"]},
+                                   "run_id": {"type": "token"}, "script": {"type": "text"},
+                                   "note_sha": {"type": "token", "optional": True}, "script_sha": {"type": "token", "optional": True}}}},
 }
 
 
@@ -618,8 +624,9 @@ def check_fact(kind, plan, repo, value):
     return spec
 
 
-# Kinds that only an in-process caller writes, with that caller. A command-line put of one is refused, so no allow rule writes it.
-RECORD_ONLY = {"seat-worktree": "worktree-fact.py record"}
+# A RECORD_ONLY kind has one in-process writer and refuses a command-line put. Only a kind a guard reads also needs that writer to prompt.
+RECORD_ONLY = {"seat-worktree": ("worktree-fact.py record", "which asks the user"),
+               "workflow-run": ("run-files.py record", "which a flow runs at each workflow launch")}
 
 
 def put(facts, writer, session, busy_ms, cli=False):
@@ -638,7 +645,7 @@ def put(facts, writer, session, busy_ms, cli=False):
             raise Refused("REFUSED_VALUE", "%s expects --session with the writing session's full id" % fact["kind"])
         check_session(fact_session)
         if cli and fact["kind"] in RECORD_ONLY:
-            raise Refused("REFUSED_WRITER", "%s is written only by %s, which asks the user" % (fact["kind"], RECORD_ONLY[fact["kind"]]))
+            raise Refused("REFUSED_WRITER", "%s is written only by %s, %s" % ((fact["kind"],) + RECORD_ONLY[fact["kind"]]))
         rows.append((fact["plan"], repo, fact["value"]["run_id"] if spec.get("timed") else "", fact["kind"], spec["version"],
                      make_key(spec, fact["value"]), json.dumps(fact["value"], separators=(",", ":")), writer, fact_session, 0))
     return insert(rows, busy_ms)

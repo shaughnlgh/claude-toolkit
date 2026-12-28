@@ -74,6 +74,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0043`](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md): The ship spawn folder comes from the lead's worktree fact. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md) and [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
 - [`0044`](decisions/0044-the-plan-note-shows-a-status-block-printed-from-the-state-file.md): The plan note shows a status block printed from the state file.
 - [`0045`](decisions/0045-flows-route-on-the-flow-outcome-fact.md): Flows route on the flow-outcome fact. Amends [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
+- [`0046`](decisions/0046-workflow-run-ids-are-state-facts.md): Workflow run ids are state facts.
 
 ## Context notes
 

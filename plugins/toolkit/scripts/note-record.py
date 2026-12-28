@@ -26,7 +26,6 @@ SUBCOMMANDS = {"record": ("RECORDED", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUS
                "outcome": ("OUTCOME", "START_WORK", "NONE", "SUMMARY_DIFFERS", "NOTE_UNREADABLE", "REFUSED_VALUE", "STATE_UNREADABLE")}
 EVERY = ("USAGE", "ENV", "ENV_OLD")
 SAFE_TEXT_RE = re.compile(r"[^\"'\\\x00-\x1f\x7f]+\Z")  # no double quote, single quote, backslash or control character
-RUNID_FILES = {"execute": "execute-flow-%s.runid", "seat": "seat-run-%s.runid"}
 START_WORK = "start-work:"
 OUTCOME_WORDS = {"execute-started": "An execute run started", "execute-finished-seat-fix": "The execute flow finished a seat fix",
     "execute-finished": "The execute run finished", "execute-blocked": "The execute run is blocked",
@@ -37,8 +36,8 @@ OUTCOME_WORDS = {"execute-started": "An execute run started", "execute-finished-
     "ship-finished-cleanup": "The ship flow finished the closing cleanup", "ship-finished": "The ship flow finished"}
 NO_OUTCOME_WORDS = "No flow outcome is recorded for this plan on this machine."
 BLOCK_LINE_STARTS = ("- ", "  - ") + tuple(OUTCOME_WORDS.values()) + (NO_OUTCOME_WORDS,)
-# A printed permission line could read as a grant to a person or a model.
-LEFT_OUT = ("flow-outcome", "merge-permission-recorded")
+# A printed permission line could read as a grant to a person or a model, and a workflow run's script path can hold a session uuid.
+LEFT_OUT = ("flow-outcome", "merge-permission-recorded", "workflow-run")
 AFTER_PUT = "the flow-outcome fact is written and the note is not, run the same call again"
 HEADING_RE = re.compile(r"##\s")
 ST = VP = UUID_ANY = MARKER = None
@@ -379,13 +378,22 @@ def read_lines(path, scratchpad, plan) -> list:
     return lines
 
 
-def run_id(scratchpad, code, plan) -> str:
-    form = RUNID_FILES.get(code.split("-")[0])
-    path = os.path.join(scratchpad, form % plan) if scratchpad and form else ""
-    if not path or not os.path.isfile(path):
+def run_id(code, plan) -> str:
+    """The family's latest workflow run id, unless a finished outcome of that family was recorded after the run's fact."""
+    family = code.split("-")[0]
+    if family not in ("execute", "seat"):
         return ""
-    with open(path, encoding="utf-8") as f:
-        return f.readline().strip()
+    finished = tuple(c for c in OUTCOME_WORDS if c.startswith(family + "-finished"))
+    try:
+        runs, _ = ST.get({"plan": plan, "kind": "workflow-run", "key": [family]}, False)
+        outs, _ = ST.get({"plan": plan, "kind": "flow-outcome"}, True)
+    except STATE_ERRORS as e:
+        raise Stop("STATE_UNREADABLE", "%s: %s" % (type(e).__name__, getattr(e, "detail", "") or e))
+    run = (runs[-1], parsed(runs[-1]["value"])) if runs else (None, None)
+    done = [r["id"] for r in outs if (parsed(r["value"]) or {}).get("code") in finished]
+    if run[1] is None or (done and run[0]["id"] < done[-1]):
+        return ""
+    return str(run[1].get("run_id") or "")
 
 
 def put(sid, plan, value):
@@ -421,7 +429,7 @@ def cmd_record(args):
     today = datetime.date.today().isoformat()
     fm_lines = set_updated(set_entry(note["fm_lines"], sid, args.name, args.summary, today), today)
     value = {"code": code}
-    rid = run_id(args.scratchpad, code, args.plan)
+    rid = run_id(code, args.plan)
     if rid:
         value["run_id"] = rid
     latest, history = facts(args.plan)
