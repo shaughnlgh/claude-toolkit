@@ -158,6 +158,8 @@ both_add state "$ROOT" "$P/scripts/tests/state/run-tests.sh"
 both_add note-record "$ROOT" "$P/scripts/tests/note-record/run-tests.sh"
 both_add run-options "$ROOT" "$P/scripts/tests/run-options/run-tests.sh"
 both_add run-files "$ROOT" "$P/scripts/tests/run-files/run-tests.sh"
+both_add plan-naming "$ROOT" "$P/scripts/tests/plan-naming/run-tests.sh"
+both_add plan-note "$ROOT" "$P/scripts/tests/plan-note/run-tests.sh"
 both_add worktree-fact "$ROOT" "$P/scripts/tests/worktree-fact/run-tests.sh"
 both_add read-back "$ROOT" "$P/scripts/tests/read-back/run-tests.sh"
 both_add worker-remove "$ROOT" "$P/scripts/tests/worker-remove/run-tests.sh"
@@ -182,7 +184,7 @@ if [ -x /bin/bash ]; then
            scripts/tests/worker-records/real-use.sh scripts/tests/lib/suite.sh scripts/tests/state/run-tests.sh scripts/tests/worker-records/run-tests.sh \
            scripts/tests/worker-spawn/run-tests.sh scripts/tests/worker-watch/run-tests.sh scripts/tests/worker-remove/run-tests.sh \
            scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh scripts/tests/worktree-fact/run-tests.sh scripts/tests/read-back/run-tests.sh \
-           scripts/tests/run-options/run-tests.sh scripts/tests/run-files/run-tests.sh \
+           scripts/tests/run-options/run-tests.sh scripts/tests/run-files/run-tests.sh scripts/tests/plan-naming/run-tests.sh scripts/tests/plan-note/run-tests.sh \
            scripts/lib/test-clock.sh scripts/watch-mr.sh scripts/seat-queue.sh scripts/tests/test-clock/run-tests.sh scripts/tests/watch-mr/run-tests.sh scripts/tests/seat-queue/run-tests.sh \
            hooks/tests/run-all.sh hooks/tests/merge-guard-check.sh hooks/tests/message-sent-check.sh hooks/tests/session-start-workers-check.sh \
            hooks/lib/session-stamp.sh hooks/tests/session-stamp-size-check.sh; do
@@ -294,6 +296,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          skills/ship-flow/SKILL.md \
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
          scripts/ship-opening.py scripts/lib/observe.py scripts/run-options.py scripts/run-files.py \
+         scripts/plan-naming.py scripts/plan-note.py scripts/tests/plan-naming/run-tests.sh scripts/tests/plan-note/run-tests.sh \
          scripts/lead-next.py scripts/brief-items.py scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
          scripts/worker-spawn.sh scripts/worker-watch.sh scripts/worker-remove.sh scripts/worker-records.py scripts/lib/agents-list.sh scripts/lib/test-clock.sh hooks/worker-spawn-mode.sh hooks/message-sent.sh hooks/lib/merge-grant.sh \
          templates/worker-plan.md templates/worker-execute.md templates/worker-ship.md templates/worker-investigate.md templates/worker-build.md; do
@@ -455,7 +458,7 @@ sweep_missing=""; for f in workflows/execute-runner.js workflows/ship-runner.js 
 if [ -z "$sweep_missing" ]; then ok "the execute runner, the ship runner, red-team and review-threads carry the class sweep sentence"; else no "the class sweep sentence is missing from$sweep_missing"; fi
 if grep -qF 'a.noCiConfig' "$P/workflows/ship-runner.js" && grep -qF '`noCiConfig`: the section 3' "$P/skills/ship-flow/SKILL.md"; then ok "ship-runner takes and ship-flow passes noCiConfig"; else no "noCiConfig missing from ship-runner.js or the ship-flow args"; fi
 if grep -qF 'toolkit-review-bots.json' "$P/commands/setup.md" && grep -qF 'toolkit-review-bots.json' "$P/skills/ship-flow/SKILL.md"; then ok "setup writes and ship-flow reads the review bot logins file"; else no "review bot logins file missing from setup or ship-flow"; fi
-if grep -qE '^### Ticket$' "$P/skills/plan-guide/SKILL.md" && grep -qF 'On the plan-guide route the set also carries the ticket question' "$P/skills/crawl/SKILL.md" && grep -qF '`ticket`' <<<"$(sed -n '/^## 4\./,/^## Boundary$/p' "$P/skills/crawl/SKILL.md")" && grep -qF 'ticket_work:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'ticket_work:' "$P/skills/testing-gate/SKILL.md" && grep -qF 'ticket_work:' "$P/doctrine/git-safety.md" && grep -qF 'after the type prefix' "$P/skills/plan-flow/SKILL.md" && grep -qF 'ask the ticket question in its own AskUserQuestion call' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")" && grep -qF 'run the create procedure in that subsection before deriving `planName`' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")"; then ok "plan-guide defines the ticket question and its work-scoped cache lines, crawl asks it and writes it to the scaffold, testing-gate and git-safety honor the cache lines, and plan-flow asks it in section 4 and puts the ticket in the branch"; else no "ticket question, crawl ask or scaffold ticket write, ticket_work line, plan-flow section 4 ask or branch ticket insertion missing"; fi
+if grep -qE '^### Ticket$' "$P/skills/plan-guide/SKILL.md" && grep -qF 'On the plan-guide route the set also carries the ticket question' "$P/skills/crawl/SKILL.md" && grep -qF '`ticket`' <<<"$(sed -n '/^## 4\./,/^## Boundary$/p' "$P/skills/crawl/SKILL.md")" && grep -qF 'ticket_work:' "$P/skills/plan-guide/SKILL.md" && grep -qF 'ticket_work:' "$P/skills/testing-gate/SKILL.md" && grep -qF 'ticket_work:' "$P/doctrine/git-safety.md" && grep -qF 'after the type prefix' "$P/skills/plan-guide/SKILL.md" && grep -qF 'plan-naming.py branch' "$P/skills/plan-flow/SKILL.md" && grep -qF 'ask the ticket question in its own AskUserQuestion call' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")" && grep -qF 'run the create procedure in that subsection before deriving `planName`' <<<"$(sed -n '/^## 4\. /,/^## 5\. /p' "$P/skills/plan-flow/SKILL.md")"; then ok "plan-guide defines the ticket question and its work-scoped cache lines, crawl asks it and writes it to the scaffold, testing-gate and git-safety honor the cache lines, plan-flow asks it in section 4, plan-guide puts the ticket in the branch after the type prefix, and plan-flow derives the branch through plan-naming.py branch"; else no "ticket question, crawl ask or scaffold ticket write, ticket_work line, plan-flow section 4 ask, plan-guide branch ticket insertion or plan-flow plan-naming.py branch call missing"; fi
 if grep -qF 'flows never ask the ticket question' "$P/doctrine/git-safety.md" && grep -qF 'flows never ask the ticket question' "$P/skills/plan-guide/SKILL.md" && grep -qF 'never asks the ticket question' "$P/skills/incident-investigate/SKILL.md" && grep -qF 'When the brief names no ticket, ask the ticket question' "$P/skills/expedition/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/plan-guide/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/crawl/SKILL.md" && grep -qF 'parent names no branch' "$P/skills/wayfinder/SKILL.md"; then ok "the execute and ship flows, incident-investigate and wayfinder parents never ask the ticket question, and expedition asks it at ingestion"; else no "ticket question scope missing from git-safety, plan-guide, crawl, wayfinder, incident-investigate or expedition"; fi
 if grep -qiF 'wherever HEAD is' "$P/doctrine/git-safety.md" && grep -qF 'after the ticket question' "$P/CLAUDE.md"; then ok "git-safety settles the ticket before it creates any branch for work with no recorded ticket, wherever HEAD is, and the doctrine index says so"; else no "ticket rule for every branch creation missing from git-safety.md or the doctrine index"; fi
 if grep -qF 'toolkit-trackers.json' "$P/skills/plan-guide/SKILL.md" && grep -qF 'toolkit-trackers.json' "$ROOT/docs/prerequisites.md" && grep -qF 'JIRA_CONFIG_FILE' "$P/skills/plan-guide/SKILL.md"; then ok "plan-guide reads the tracker override file and the jira-cli config signal, and the prerequisites doc names the override file"; else no "tracker override file or jira-cli config signal missing from plan-guide or docs/prerequisites.md"; fi
@@ -490,6 +493,19 @@ pf1="$(sed -n '/^## 1\. Trigger$/,/^## 2\. Run options$/p' "$P/skills/plan-flow/
 pf3a="$(sed -n '/^## 3a\. Route$/,/^## 4\. Launch$/p' "$P/skills/plan-flow/SKILL.md")"
 pf4="$(sed -n '/^## 4\. Launch$/,/^## 5\. Write the plan note$/p' "$P/skills/plan-flow/SKILL.md")"
 if lead_scoped "$c4" 'run the plan flow here' && grep -qE 'NOBG|not a lead' <<<"$(grep -F 'offer takes the two-option form' "$P/skills/crawl/SKILL.md")" && [[ "$c4" == *'Never ask it through AskUserQuestion'* ]] && [[ "$c4" == *'/rename lead-<name>'* ]] && [[ "$c4" == *'prints a name that does not start `lead-`'* ]] && [[ "$c4" == *'Start worker-plan-<key> to plan it?'* ]] && [[ "$c4" != *'/rename parent-'* ]] && [[ "$pf1" == *'plan flow offer'* ]] && [[ "$pf1" == *'brief - <plan>.md'* ]] && [[ "$pf3a" == *'plan flow offer'* ]] && [[ "$pf4" == *'plan flow offer'* ]] && [[ "$pf4" == *'on any by-name run'* ]] && [[ "$c4" == *'without the bracketed short id'* ]] && lead_scoped "$(cat "$P/doctrine/workflow-routing.md")" 'run the plan flow'; then ok "crawl offers the plan flow in plain text with the optional lead rename line and the plan worker form, plan-flow and workflow-routing take the typed reply as the ask, and plan-flow passes the crawl sections as knownEvidence"; else no "crawl plan flow offer, its plain-text rule, its lead rename line, its plan worker form, or its carve-out or knownEvidence hand-off in plan-flow or workflow-routing missing, or a parent rename line remains"; fi
+if awk 'index($0, "Ticket answer: <value>") && index($0, "plan-naming.py ticket") { f = 1 } END { exit !f }' <<<"$pf4" && awk 'index($0, "Ticket answer: <value>") && index($0, "task file") { f = 1 } END { exit !f }' "$P/skills/plan-guide/SKILL.md"; then ok "plan-flow section 4 checks a ticket answer given before the note existed through plan-naming.py ticket, and plan-guide has the lead write it as a Ticket answer line in the task file"; else no "Ticket answer: <value> line missing from plan-flow section 4 beside plan-naming.py ticket, or from plan-guide beside task file"; fi
+pt_tail="$(python3 -I -c '
+import ast, sys
+for n in ast.parse(open(sys.argv[1], encoding="utf-8").read()).body:
+    if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "GRILL_TAIL" for t in n.targets):
+        print("\n".join(ast.literal_eval(n.value)))
+' "$P/scripts/plan-note.py" 2>/dev/null)"
+pt_old=""
+[ -n "$pt_tail" ] || pt_old="${pt_old} plan-note.py holds no GRILL_TAIL"
+[ -z "$pt_tail" ] || ! grep -rqF -- "$pt_tail" "$P/skills" || pt_old="${pt_old} a GRILL_TAIL line under skills"
+grep -rqF '| `objective` | Objective |' "$P/skills" && pt_old="${pt_old} an objective to Objective mapping row under skills"
+grep -qF 'creditmemo' "$P/skills/plan-guide/SKILL.md" && pt_old="${pt_old} the creditmemo plan name example in plan-guide"
+[ -z "$pt_old" ] && ok "no skill holds a plan-note.py GRILL_TAIL line or the result key to heading mapping row, and plan-guide no longer holds the old creditmemo plan name example" || no "moved planning text left:${pt_old}"
 if grep -qF 'does not name the execute flow on this plan note never fires this skill' "$P/skills/execute-flow/SKILL.md" && grep -qF 'does not name the ship flow on this plan note never fires this skill' "$P/skills/ship-flow/SKILL.md" && grep -qF 'It starts nothing and changes nothing, tells its user and that lead what arrived' "$P/skills/execute-flow/SKILL.md" && grep -qF 'It starts nothing and changes nothing, tells its user and the lead its first prompt names what arrived' "$P/skills/ship-flow/SKILL.md" && [ "$(grep -lF 'and goes on with its own job. The lead decides the next phase from the worker' "$P/skills/execute-flow/SKILL.md" "$P/skills/ship-flow/SKILL.md" | grep -c .)" -eq 2 ]; then ok "execute-flow and ship-flow each refuse to fire in a worker session whose first prompt does not name that flow, start nothing, tell what arrived and go on with the worker's own job"; else no "execute-flow or ship-flow lost the refusal for a worker session whose first prompt does not name that flow, or its start-nothing, tell-what-arrived and go-on wording"; fi
 if grep -qF "then start a ship worker in the plan's worktree for the ship flow" "$P/skills/execute-flow/SKILL.md"; then ok "execute-flow section 10's next step after an unblocked run starts a ship worker in the plan's worktree"; else no "execute-flow section 10 lost the next step that starts a ship worker in the plan's worktree"; fi
 if grep -qF 'the lead removes the execute worker as orchestration Stop and removal defines and starts the ship worker that line names' "$P/skills/plan-guide/SKILL.md" && grep -qF 'with `worker-spawn.sh --type ship --cwd' "$P/skills/plan-guide/SKILL.md"; then ok "plan-guide Reports removes the execute worker and starts worker-ship"; else no "plan-guide Reports lost the rule that removes the execute worker and starts worker-ship"; fi
@@ -579,7 +595,7 @@ grep -qF 'a setup write that meets it goes through' "$P/doctrine/git-safety.md" 
 su_pr="$(grep -cE '^ +Own PR Merge: ' "$P/commands/setup.md")"
 su_mr="$(grep -cE '^ +Own MR Merge: ' "$P/commands/setup.md")"
 [ "$su_pr" = 1 ] && [ "$su_mr" = 1 ] && ok "setup.md holds each shipped merge entry once" || no "setup.md shipped merge entry count -> Own PR Merge: ${su_pr} Own MR Merge: ${su_mr}, wanted 1 each"
-# setup_rules_bad: setup.md, then the files whose state.py put and withdraw calls it reads. Prints one line per drift: a state.py, worker-records.py, run-options.py or run-files.py subcommand rule missing, doubled or extra, a subcommand that either script's UNCOVERED list names offered, a worktree-fact.py rule other than `of *` and `ready *`, an old broad rule string lost, or a put or withdraw call whose next word is not --writer or --by-user.
+# setup_rules_bad: setup.md, then the files whose state.py put and withdraw calls it reads. Prints one line per drift: a state.py, worker-records.py, run-options.py, run-files.py, plan-naming.py or plan-note.py subcommand rule missing, doubled or extra, a subcommand that either script's UNCOVERED list names offered, a worktree-fact.py rule other than `of *` and `ready *`, an old broad rule string lost, or a put or withdraw call whose next word is not --writer or --by-user.
 setup_rules_bad() {
   local su=$1; shift
   python3 -I -c '
@@ -593,7 +609,7 @@ skip = set(uncovered(sys.argv[4])) | set(uncovered(sys.argv[5]))
 text = open(sys.argv[1], encoding="utf-8").read()
 pre = "Bash(python3 -I <home>/.claude/plugins/cache/shaughn-toolkit/toolkit/*/scripts/"
 rules = [l.strip() for l in text.split("\n") if l.startswith(" ") and l.strip().startswith(pre)]
-for script, subs in (("state.py", sys.argv[2]), ("worker-records.py", sys.argv[3]), ("run-options.py", sys.argv[6]), ("run-files.py", sys.argv[7])):
+for script, subs in (("state.py", sys.argv[2]), ("worker-records.py", sys.argv[3]), ("run-options.py", sys.argv[6]), ("run-files.py", sys.argv[7]), ("plan-naming.py", sys.argv[8]), ("plan-note.py", sys.argv[9])):
     if not subs.split():
         print("%s --outcomes listed no subcommand" % script)
     want = [pre + script + " " + s + (" --writer *)" if s in ("put", "withdraw") else " *)") for s in subs.split() if s not in skip]
@@ -611,7 +627,7 @@ for sub in ("of", "ready"):
         print("setup.md offers the rule worktree-fact.py %s * %d times, wanted once" % (sub, rules.count(pre + "worktree-fact.py " + sub + " *)")))
 for m in re.finditer(r"Bash\([^)\n]*worktree-fact[.]py (record|[*])[^)\n]*\)", text):
     print("setup.md names the rule %s, which would let the worktree fact write go through with no prompt" % m.group(0))
-' "$su" "$(python3 -I "$P/scripts/state.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/worker-records.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$P/scripts/state.py" "$P/scripts/worker-records.py" "$(python3 -I "$P/scripts/run-options.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/run-files.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" || echo "setup_rules_bad: could not read $su"
+' "$su" "$(python3 -I "$P/scripts/state.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/worker-records.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$P/scripts/state.py" "$P/scripts/worker-records.py" "$(python3 -I "$P/scripts/run-options.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/run-files.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/plan-naming.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" "$(python3 -I "$P/scripts/plan-note.py" --outcomes | cut -d' ' -f1 | uniq | tr '\n' ' ')" || echo "setup_rules_bad: could not read $su"
   [ $# -eq 0 ] || grep -HnE 'state[.]py +(put|withdraw) +[^ ]+' "$@" | while IFS= read -r l; do
     w="$(printf '%s\n' "$l" | grep -oE 'state[.]py +(put|withdraw) +[^ ]+' | grep -vE ' (--writer|--by-user)$' | head -1)"
     [ -z "$w" ] || printf '%s: %s\n' "${l%%:*}:$(printf '%s' "${l#*:}" | cut -d: -f1)" "$w"
@@ -619,16 +635,18 @@ for m in re.finditer(r"Bash\([^)\n]*worktree-fact[.]py (record|[*])[^)\n]*\)", t
 }
 sr_files=(); while IFS= read -r f; do sr_files+=("$f"); done < <({ find "$P/skills" "$P/templates" "$P/doctrine" "$P/commands" "$P/agents" "$P/workflows" -type f; find "$P/scripts" "$P/hooks" -type d -name tests -prune -o -type f \( -name '*.sh' -o -name '*.py' \) -print; } | sort)
 sr_bad="$(setup_rules_bad "$P/commands/setup.md" ${sr_files[@]+"${sr_files[@]}"})"
-[ -z "$sr_bad" ] && ok "setup.md offers one rule per covered state.py, worker-records.py, run-options.py and run-files.py subcommand, put and withdraw in the --writer form, worktree-fact.py of * and ready * and no worktree-fact.py record rule, names both old broad rules, and every shipped state.py put and withdraw call puts --writer or --by-user next" || no "setup rule drift -> $(printf '%s' "$sr_bad" | tr '\n' ';' | sed "s|$P/||g")"
+[ -z "$sr_bad" ] && ok "setup.md offers one rule per covered state.py, worker-records.py, run-options.py, run-files.py, plan-naming.py and plan-note.py subcommand, put and withdraw in the --writer form, worktree-fact.py of * and ready * and no worktree-fact.py record rule, names both old broad rules, and every shipped state.py put and withdraw call puts --writer or --by-user next" || no "setup rule drift -> $(printf '%s' "$sr_bad" | tr '\n' ';' | sed "s|$P/||g")"
 sr_dir="$(mktemp -d)"
 grep -vF 'scripts/state.py get *)' "$P/commands/setup.md" > "$sr_dir/no-get.md"
 { cat "$P/commands/setup.md"; echo '      Bash(python3 -I <home>/.claude/plugins/cache/shaughn-toolkit/toolkit/*/scripts/worktree-fact.py record *)'; } > "$sr_dir/record.md"
 echo 'Run `python3 -I <plugin-root>/scripts/state.py put --plan x --writer script --kind k`.' > "$sr_dir/call.md"
 sed 's|scripts/run-files[.]py record [*])|scripts/run-files.py *)|' "$P/commands/setup.md" > "$sr_dir/broad.md"
 grep -vF 'scripts/worktree-fact.py ready *)' "$P/commands/setup.md" > "$sr_dir/no-ready.md"
+grep -vF 'scripts/plan-note.py fill *)' "$P/commands/setup.md" > "$sr_dir/no-fill.md"
 case "$(setup_rules_bad "$sr_dir/no-get.md")" in *'state.py get'*) ok "the setup rule drift check fails when the state.py get rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no state.py get rule" ;; esac
 case "$(setup_rules_bad "$sr_dir/broad.md")" in *'run-files.py *, which is no rule of the per-subcommand set'*) ok "the setup rule drift check fails on a broad run-files.py * rule" ;; *) no "the setup rule drift check passes a broad run-files.py * rule" ;; esac
 case "$(setup_rules_bad "$sr_dir/no-ready.md")" in *'worktree-fact.py ready * 0 times'*) ok "the setup rule drift check fails when the worktree-fact.py ready rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no worktree-fact.py ready rule" ;; esac
+case "$(setup_rules_bad "$sr_dir/no-fill.md")" in *'plan-note.py fill * 0 times'*) ok "the setup rule drift check fails when the plan-note.py fill rule is gone" ;; *) no "the setup rule drift check passes a setup.md with no plan-note.py fill rule" ;; esac
 case "$(setup_rules_bad "$sr_dir/record.md")" in *'worktree-fact.py record'*) ok "the setup rule drift check fails on a worktree-fact.py record rule" ;; *) no "the setup rule drift check passes a worktree-fact.py record rule" ;; esac
 case "$(setup_rules_bad "$P/commands/setup.md" "$sr_dir/call.md")" in *"call.md:1: state.py put --plan"*) ok "the setup rule drift check fails on a put call whose next word is not --writer, naming its file and line" ;; *) no "the setup rule drift check passes a put call whose next word is not --writer" ;; esac
 rm -rf "$sr_dir"
@@ -929,7 +947,7 @@ echo "== vault-fs containment =="
 take "vault-fs behavior suite" vault-fs 70
 
 echo "== run-checkpoint journal read =="
-take "run-checkpoint behavior suite" run-checkpoint 74
+take "run-checkpoint behavior suite" run-checkpoint 78
 
 echo "== slice-capture =="
 take "slice-capture behavior suite" slice-capture 30
@@ -1041,7 +1059,7 @@ if lead_scoped $'Intro line.\n    - `run it here`: runs it.\nOther line.' 'run i
 if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n  that is not a lead.\n---\nBody.' 'run it here'; then ok "lead_scoped passes a frontmatter description whose marker sits on the continuation line"; else no "lead_scoped fails a frontmatter description whose marker sits on the continuation line"; fi
 both_take "worker-watch behavior suite" worker-watch 121
 both_take "worker-remove behavior suite" worker-remove 56
-both_take "worker-records behavior suite" worker-records 399
+both_take "worker-records behavior suite" worker-records 401
 both_take "run-rulings behavior suite" run-rulings 58
 both_take "lead-next behavior suite" lead-next 294
 both_take "brief-items behavior suite" brief-items 63
@@ -1089,9 +1107,11 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
 both_take "state behavior suite" state 373
-both_take "note-record behavior suite" note-record 205
-both_take "run-options behavior suite" run-options 130
-both_take "run-files behavior suite" run-files 62
+both_take "note-record behavior suite" note-record 211
+both_take "run-options behavior suite" run-options 137
+both_take "run-files behavior suite" run-files 67
+both_take "plan-naming behavior suite" plan-naming 73
+both_take "plan-note behavior suite" plan-note 268
 both_take "worktree-fact behavior suite" worktree-fact 125
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
@@ -1642,6 +1662,8 @@ sed 's/"approveIf", //' "$P/scripts/run-files.py" > "$rc_dir/run-files.py"
 case "$(args_keys_bad "$P/workflows/plan-builder.js" "$rc_dir/run-files.py")" in *'args key drift: approveIf'*) ok "self-check: the args key check fails on an ARGS_OPTIONAL with approveIf removed" ;; *) no "self-check: the args key check passes an ARGS_OPTIONAL with approveIf removed" ;; esac
 grep -vF '<plugin-root>/scripts/run-rulings.py' "$P/commands/setup.md" > "$rc_dir/setup.md"
 case "$(usage_lines_bad "$rc_dir/setup.md")" in *'no usage line: run-rulings.py'*) ok "self-check: the usage line check fails on a setup.md with no run-rulings.py usage line" ;; *) no "self-check: the usage line check passes a setup.md with no run-rulings.py usage line" ;; esac
+grep -vF -e '<plugin-root>/scripts/plan-naming.py' -e '<plugin-root>/scripts/plan-note.py' "$P/commands/setup.md" > "$rc_dir/setup-plan.md"
+case "$(usage_lines_bad "$rc_dir/setup-plan.md")" in *'no usage line: plan-naming.py'*'no usage line: plan-note.py'*) ok "self-check: the usage line check fails on a setup.md with no plan-naming.py or plan-note.py usage line" ;; *) no "self-check: the usage line check passes a setup.md with no plan-naming.py or plan-note.py usage line" ;; esac
 printf '%s%s\n' 'execute-flow-<planName>' '.runid' > "$rc_dir/name.md"
 case "$(run_file_names_bad "$rc_dir/name.md")" in *'run file name:'*) ok "self-check: the run file name check fails on a file that names the old execute run id file" ;; *) no "self-check: the run file name check passes a file that names the old execute run id file" ;; esac
 printf '%s%s\n' 'seat-run-$P' '.return' > "$rc_dir/template.md"
@@ -1650,6 +1672,96 @@ case "$(run_file_names_bad "$rc_dir/template.md")" in *'run file name:'*) ok "se
 x="$(cache_writers_bad "$rc_dir/cache.md")"
 case "$x" in *'hand cache write:'*'cache.md:1'*'hand cache write:'*'cache.md:2'*) [[ "$x" != *'cache.md:3'* ]] && ok "self-check: the hand cache write check fails on the two old writer clauses and passes the pre-compact handoff line" || no "self-check: the hand cache write check fails the pre-compact handoff line" ;; *) no "self-check: the hand cache write check passes an old writer clause (got: ${x:0:60})" ;; esac
 rm -rf "$rc_dir"
+
+echo "== planning scripts =="
+# sections_table_bad: plan-note.py, plan-builder.js, validate-plan.py. Prints one line per drift between plan-note.py SECTIONS and plan-builder.js SECTIONS, or per heading that is neither in REQUIRED_HEADINGS nor Plain Language Summary.
+sections_table_bad() {
+  python3 -I -c '
+import ast, re, sys
+def const(path, name):
+    for n in ast.parse(open(path, encoding="utf-8").read()).body:
+        if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == name for t in n.targets):
+            return ast.literal_eval(n.value)
+    return None
+py = const(sys.argv[1], "SECTIONS")
+req = const(sys.argv[3], "REQUIRED_HEADINGS")
+m = re.search(r"^const SECTIONS = \[(.*?)^\]", open(sys.argv[2], encoding="utf-8").read(), re.S | re.M)
+if not py or not req or not m:
+    print("sections table drift: no SECTIONS in %s or %s, or no REQUIRED_HEADINGS in %s" % (sys.argv[1], sys.argv[2], sys.argv[3]))
+    sys.exit(0)
+js = re.findall(r"\[\x27([A-Za-z]+)\x27, \x27([A-Za-z ]+)\x27\]", m.group(1))
+if [tuple(p) for p in py] != js:
+    print("sections table drift: plan-note.py SECTIONS %s differs from plan-builder.js SECTIONS %s" % (list(py), js))
+for k, h in py:
+    if h not in req and h != "Plain Language Summary":
+        print("sections table drift: the heading %s is not in REQUIRED_HEADINGS" % h)
+' "$1" "$2" "$3" || echo "sections table drift: could not read $1, $2 or $3"
+}
+# ticket_option_ids_bad: plan-naming.py, plan-guide SKILL.md. Prints one line per option id that OPTIONS holds and the Ticket Options table lacks, or the other way.
+ticket_option_ids_bad() {
+  python3 -I -c '
+import ast, re, sys
+opts = None
+for n in ast.parse(open(sys.argv[1], encoding="utf-8").read()).body:
+    if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "OPTIONS" for t in n.targets):
+        opts = ast.literal_eval(n.value)
+if not isinstance(opts, dict) or not opts:
+    print("ticket option id drift: %s holds no OPTIONS dict" % sys.argv[1])
+    sys.exit(0)
+m = re.search(r"^### Ticket\n.*?^Options:[^\n]*\n\n(.*?)(?:\n\n|\Z)", open(sys.argv[2], encoding="utf-8").read(), re.S | re.M)
+rows = set(re.findall(r"^\| `([a-z]+)` \|", m.group(1), re.M)) if m else set()
+ids = {i for v in opts.values() for i in v}
+for i in sorted(ids - rows):
+    print("ticket option id drift: OPTIONS holds %s, which the Ticket Options table lacks" % i)
+for i in sorted(rows - ids):
+    print("ticket option id drift: the Ticket Options table holds %s, which OPTIONS lacks" % i)
+if not rows:
+    print("ticket option id drift: %s holds no Ticket Options table" % sys.argv[2])
+' "$1" "$2" || echo "ticket option id drift: could not read $1 or $2"
+}
+# projects_root_bad: state.py, session-scratchpad.sh, then the scripts that read the projects root. Prints one line per drift from the one Python resolver and its shell twin.
+projects_root_bad() {
+  local st=$1 sh=$2; shift 2
+  python3 -I -c '
+import ast, re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+defs = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "projects_dir"]
+if len(defs) != 1:
+    print("projects root drift: %s holds %d def projects_dir, wanted one" % (sys.argv[1], len(defs)))
+else:
+    body = ast.get_source_segment(src, defs[0])
+    a, b = body.find("TOOLKIT_PROJECTS_DIR"), body.find("config_dir()")
+    if a < 0 or b < a:
+        print("projects root drift: state.py projects_dir does not read TOOLKIT_PROJECTS_DIR then config_dir()")
+sh = [l for l in open(sys.argv[2], encoding="utf-8").read().split("\n") if l.startswith("projects_root()")]
+if len(sh) != 1 or "TOOLKIT_PROJECTS_DIR" not in sh[0] or "CLAUDE_CONFIG_DIR" not in sh[0]:
+    print("projects root drift: %s projects_root() does not name TOOLKIT_PROJECTS_DIR and CLAUDE_CONFIG_DIR" % sys.argv[2])
+for p in sys.argv[3:]:
+    t = open(p, encoding="utf-8").read()
+    if not re.search(r"\bprojects_dir\(\)", t):
+        print("projects root drift: %s calls no projects_dir()" % p)
+    if re.search(r"^\s*def projects_dir\b", t, re.M):
+        print("projects root drift: %s holds its own def projects_dir" % p)
+    for i, l in enumerate(t.split("\n"), 1):
+        if ".claude/projects" in l and not l.lstrip().startswith("#"):
+            print("projects root drift: %s:%d names .claude/projects outside a comment line" % (p, i))
+' "$st" "$sh" "$@" || echo "projects root drift: could not read $st, $sh or $*"
+}
+x="$(sections_table_bad "$P/scripts/plan-note.py" "$P/workflows/plan-builder.js" "$P/scripts/validate-plan.py")"
+[ -z "$x" ] && ok "plan-note.py SECTIONS equals plan-builder.js SECTIONS, and every heading is in validate-plan.py REQUIRED_HEADINGS or is Plain Language Summary" || no "sections tables differ -> $(printf '%s' "$x" | tr '\n' ';')"
+x="$(ticket_option_ids_bad "$P/scripts/plan-naming.py" "$P/skills/plan-guide/SKILL.md")"
+[ -z "$x" ] && ok "plan-naming.py OPTIONS holds the option ids of plan-guide's Ticket Options table" || no "ticket option ids differ -> $(printf '%s' "$x" | tr '\n' ';')"
+pr_scripts=("$P/scripts/worker-records.py" "$P/scripts/run-checkpoint.py" "$P/scripts/plan-note.py")
+x="$(projects_root_bad "$P/scripts/state.py" "$P/hooks/lib/session-scratchpad.sh" "${pr_scripts[@]}")"
+[ -z "$x" ] && ok "state.py holds the one projects_dir, which reads TOOLKIT_PROJECTS_DIR then config_dir(), session-scratchpad.sh projects_root() names both variables, and worker-records.py, run-checkpoint.py and plan-note.py call projects_dir() and name .claude/projects only in comments" || no "projects root drift -> $(printf '%s' "$x" | tr '\n' ';' | sed "s|$P/||g")"
+pn_dir="$(mktemp -d)"
+sed "s/(\"rollbackNotes\", \"Rollback Notes\"), //" "$P/scripts/plan-note.py" > "$pn_dir/plan-note.py"
+case "$(sections_table_bad "$pn_dir/plan-note.py" "$P/workflows/plan-builder.js" "$P/scripts/validate-plan.py")" in *'sections table drift:'*) ok "self-check: the sections table check fails on a plan-note.py SECTIONS with Rollback Notes removed" ;; *) no "self-check: the sections table check passes a plan-note.py SECTIONS with Rollback Notes removed" ;; esac
+grep -vF '| `existing` | Use an existing ticket |' "$P/skills/plan-guide/SKILL.md" > "$pn_dir/plan-guide.md"
+case "$(ticket_option_ids_bad "$P/scripts/plan-naming.py" "$pn_dir/plan-guide.md")" in *'OPTIONS holds existing'*) ok "self-check: the ticket option id check fails on a Ticket Options table with existing removed" ;; *) no "self-check: the ticket option id check passes a Ticket Options table with existing removed" ;; esac
+printf '%s\n' 'ROOT = os.path.expanduser("~/.claude/projects")' >> "$pn_dir/plan-note.py"
+case "$(projects_root_bad "$P/scripts/state.py" "$P/hooks/lib/session-scratchpad.sh" "$pn_dir/plan-note.py")" in *'plan-note.py:'*'names .claude/projects outside a comment line'*) ok "self-check: the projects root check fails on a script that names .claude/projects on a code line" ;; *) no "self-check: the projects root check passes a script that names .claude/projects on a code line" ;; esac
+rm -rf "$pn_dir"
 
 echo "== merge permission is never read as a grant =="
 # Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.

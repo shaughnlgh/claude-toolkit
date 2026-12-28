@@ -407,6 +407,22 @@ check "blank: PLAN_CACHE leaves the cache byte for byte" "$(sha "$CACHE")" "$bef
 mk; printf 'keep\n' > "$T/target$N"; ln -s "$T/target$N" "$CACHE.tmp"; ro blank --scratchpad "$PAD" --set tests=manual
 code_ok "blank: with a link at the cache's temp name it prints WRITTEN" WRITTEN
 check "blank: the link's target keeps its text and the cache is a regular file" "$(cat "$T/target$N") $([ -L "$CACHE" ] && echo link || echo file)" "keep file"
+SIDE() { ro blank --scratchpad "$PAD" --set "ticket=$1" --set "ticket_work=$2"; }
+side_() { if [ -e "$PAD/side-fix-ticket" ]; then cat "$PAD/side-fix-ticket"; else echo "no side-fix file"; fi; }
+mk; printf 'plan: %s\nceiling: mr\n' "$P" > "$CACHE"; before="$(sha "$CACHE")"; SIDE CR-12 fix-thing
+line_ok "side fix: ticket lines on a plan cache print SIDE_FIX with the side-fix-ticket path" "SIDE_FIX $PAD/side-fix-ticket"
+check "side fix: the side-fix-ticket file holds the ticket and ticket_work lines" "$(side_)" "ticket: CR-12
+ticket_work: fix-thing"
+check "side fix: SIDE_FIX leaves the plan cache byte for byte" "$(sha "$CACHE")" "$before"
+mk; printf 'plan:\n' > "$CACHE"; SIDE CR-12 fix-thing
+check "side fix: ticket lines on a blank-plan cache go to the cache and write no side-fix-ticket file" "${STATUS%% *} $(cache_ | paste -s -d '|' -) $(side_)" "WRITTEN plan:|ticket: CR-12|ticket_work: fix-thing no side-fix file"
+mk; printf 'plan: %s\n' "$P" > "$CACHE"; SIDE CR-12 fix-thing; SIDE none other-fix
+check "side fix: a rerun replaces both side-fix-ticket lines" "$(side_)" "ticket: none
+ticket_work: other-fix"
+mk; printf 'plan: %s\n' "$P" > "$CACHE"; ro blank --scratchpad "$PAD" --set ticket=CR-12 --set ticket_work=fix-thing --set tests=manual
+check "side fix: a set that names more than the ticket lines on a plan cache stays PLAN_CACHE and writes no side-fix-ticket file" "${STATUS%% *} $(side_)" "PLAN_CACHE no side-fix file"
+mk; printf 'ceiling: mr\n' > "$CACHE"; SIDE CR-12 fix-thing
+check "side fix: ticket lines on a cache whose first line is no plan line stay PLAN_CACHE and write no side-fix-ticket file" "${STATUS%% *} $(side_)" "PLAN_CACHE no side-fix file"
 
 fi
 

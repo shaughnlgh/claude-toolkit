@@ -281,6 +281,10 @@ def config_dir() -> Path:
     return Path(os.path.abspath(os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")))
 
 
+def projects_dir() -> str:
+    return os.environ.get("TOOLKIT_PROJECTS_DIR") or str(config_dir() / "projects")
+
+
 def state_dir() -> Path:
     if os.environ.get("TOOLKIT_STATE_DIR"):
         return Path(os.path.abspath(os.path.expanduser(os.environ["TOOLKIT_STATE_DIR"])))
@@ -289,6 +293,9 @@ def state_dir() -> Path:
 
 def state_path() -> Path:
     return state_dir() / STATE_FILE
+
+
+PLAN_FOLDER = "Projects"  # the plan folders sit under <notes root>/Projects
 
 
 def vault_config() -> dict | None:

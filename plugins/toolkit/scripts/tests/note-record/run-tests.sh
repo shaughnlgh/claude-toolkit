@@ -497,6 +497,42 @@ check "form: --outcomes lists each observed subcommand and code pair" "$missing"
 
 fi
 
+# Create mode cases
+
+if suite_case create; then
+
+# wn_create <rel>: write_note in create mode on <rel> under the root folder, printing WROTE or the refusal code and detail.
+wn_create() {
+  run python3 -I - "$NR" "$STATE" "$VP" "$1" <<'PY'
+import importlib.util, sys
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1])
+nr.ST, nr.VP = load("st", sys.argv[2]), load("vp", sys.argv[3])
+try:
+    nr.write_note({"rel": sys.argv[4], "sha": None}, "created text\n")
+    print("WROTE")
+except nr.Stop as e:
+    print("%s %s" % (e.code, e.detail))
+PY
+}
+
+N=$((N + 1)); mkdir -p "$ROOT/c$N"; NEW="$ROOT/c$N/plan - new-plan.md"
+wn_create "c$N/plan - new-plan.md"
+check "create: create mode on an absent path writes the file" "$STATUS $(cat "$NEW")" "WROTE created text"
+check "create: create mode leaves no tmp file" "$(ls "$ROOT/c$N" | grep -c 'tmp')" 0
+before="$(sha "$NEW")"
+wn_create "c$N/plan - new-plan.md"
+starts "create: create mode on an existing file prints NOTE_EXISTS" "$STATUS" "NOTE_EXISTS a note already sits at this path, nothing was written"
+check "create: the refused create leaves the existing file byte-identical" "$(sha "$NEW")" "$before"
+N=$((N + 1)); mkdir -p "$ROOT/c$N"; NEW="$ROOT/c$N/plan - new-plan.md"
+printf '%s\n' 'printf "made by hand\n" > "$NEW_NOTE"' > "$T/make.sh"
+NEW_NOTE="$NEW" TOOLKIT_NOTE_RECORD_TEST_BETWEEN="bash $T/make.sh" wn_create "c$N/plan - new-plan.md"
+starts "create: a file made between the check and the move prints NOTE_EXISTS" "$STATUS" "NOTE_EXISTS "
+check "create: the file made between the check and the move keeps its text and no tmp file stays" "$(cat "$NEW") $(ls "$ROOT/c$N" | grep -c 'tmp')" "made by hand 0"
+
+fi
+
 # Review cases
 
 if suite_case review; then

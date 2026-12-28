@@ -426,17 +426,13 @@ def row_state(r) -> str:
     return "idle"
 
 
-def projects_dir() -> str:
-    return os.environ.get("TOOLKIT_PROJECTS_DIR") or str(ST.config_dir() / "projects")
-
-
 _TRANSCRIPTS = {}
 
 
 def transcript_of(sid):
     if sid not in _TRANSCRIPTS:
         best, best_m = None, -1
-        for p in glob.glob(os.path.join(glob.escape(projects_dir()), "*", glob.escape(sid) + ".jsonl")):
+        for p in glob.glob(os.path.join(glob.escape(ST.projects_dir()), "*", glob.escape(sid) + ".jsonl")):
             try:
                 m = os.stat(p).st_mtime_ns
             except OSError:

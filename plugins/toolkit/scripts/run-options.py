@@ -12,12 +12,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
-OUTCOMES = {"OWED": 0, "NOTHING_OWED": 0, "WRITTEN": 0, "USAGE": 2, "ENV": 3, "NOTE_UNREADABLE": 10, "REFUSED_VALUE": 11,
+OUTCOMES = {"OWED": 0, "NOTHING_OWED": 0, "WRITTEN": 0, "SIDE_FIX": 0, "USAGE": 2, "ENV": 3, "NOTE_UNREADABLE": 10, "REFUSED_VALUE": 11,
             "REFUSED_SCRATCHPAD": 12, "NOT_OWED": 13, "STILL_OWED": 14, "PLAN_CACHE": 15, "NOTE_CHANGED": 16, "ENV_OLD": 18}
 EVERY = ("ENV_OLD", "USAGE", "ENV")
 SUBCOMMANDS = {"owed": ("OWED", "NOTHING_OWED", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_SCRATCHPAD"),
                "write": ("WRITTEN", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "NOT_OWED", "STILL_OWED", "NOTE_CHANGED"),
-               "blank": ("WRITTEN", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "PLAN_CACHE")}
+               "blank": ("WRITTEN", "SIDE_FIX", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "PLAN_CACHE")}
 KEYS = ("ceiling", "worker_model", "verifier_model", "verifier_effort", "session_model", "session_effort",
         "nits", "tests", "e2e", "tag_merge", "thread_mode", "draft_mr")
 BLANK_OK = ("worker_model", "verifier_model", "verifier_effort")
@@ -47,6 +47,7 @@ CALL_TWO = ("verifier", "session", "threads", "thread-mode", "draft-mr")
 CACHE_LINE_RE = re.compile(r"([a-z0-9_]+):(.*)\Z")
 TICKET_RE = re.compile(r"(?:[A-Za-z][A-Za-z0-9]*-[0-9]+|issue-[0-9]+|none)\Z")
 TICKET_WORK_RE = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
+SIDE_FIX_FILE = "side-fix-ticket"
 ST = VP = NR = None
 
 
@@ -353,8 +354,8 @@ def cmd_write(args):
     return "WRITTEN", "%d note keys, cache %s: %s" % (n, path, names), lines
 
 
-def write_cache(pad, lines) -> str:
-    path = os.path.join(pad, cache_name())
+def write_cache(pad, lines, name=None) -> str:
+    path = os.path.join(pad, name or cache_name())
     tmp = path + ".tmp"
     try:
         if os.path.lexists(tmp):
@@ -397,6 +398,8 @@ def cmd_blank(args):
     elif lines[-1] == "":
         lines = lines[:-1]
     if lines[0].rstrip() != "plan:":
+        if sorted(given) == ["ticket", "ticket_work"] and re.match(r"plan: *\S", lines[0]):
+            return "SIDE_FIX", write_cache(pad, ["ticket: %s" % given["ticket"], "ticket_work: %s" % given["ticket_work"]], SIDE_FIX_FILE), []
         raise Stop("PLAN_CACHE", "%s opens with %s, so it stays as it is" % (path, lines[0] or "an empty line"))
     out = list(lines)
     for key in BLANK_FORM_KEYS:
