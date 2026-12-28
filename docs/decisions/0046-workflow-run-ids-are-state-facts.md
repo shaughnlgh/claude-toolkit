@@ -21,9 +21,9 @@ The execute flow, the seat run and the plan flow each wrote their workflow run i
 
 The run id and script path of a plan's execute, seat and plan flow workflow runs live as a `workflow-run` fact that one script writes, and no scratchpad run id file holds them.
 
-- The fact is plan-scoped, keyed by `family`, which is `execute`, `seat` or `plan-flow`, with `run_id`, `script` and an optional `note_sha`, and carries the writing session from the environment.
+- The fact is plan-scoped, keyed by `family`, which is `execute`, `seat` or `plan-flow`, with `run_id`, `script`, an optional `note_sha` and an optional `script_sha`, and carries the writing session from the environment.
 - `run-files.py record` is its one writer, and `state.py put` refuses the kind from the command line. `run-files.py clear` withdraws it before a fresh launch. Flows read it through `run-files.py show`, and `note-record.py record` reads it in process to attach a run id, so a change to how `show` picks a fact must also change `note-record.py`.
-- `script` holds the launch's absolute script path, or the workflow name, such as `toolkit:execute-runner`, for a name launch.
+- `script` holds the family's runner as the workflow name, such as `toolkit:execute-runner`, the word `replay` for an execute continuation, or an absolute path to the runner file in the plugin root's or the repo's workflows folder or, as a byte copy of the plugin-root runner, in the caller's scratchpad, with its sha256 in `script_sha`. `run-files.py record` refuses any other script, and `show` prints `STALE_SCRIPT` with no script when the stored one no longer passes that rule or its file changed.
 - `run-files.py` also names and checks the plan flow's args file and the seat run's return file, which stay scratchpad files that the model writes.
 
 ## Rationale

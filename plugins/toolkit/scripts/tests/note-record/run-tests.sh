@@ -339,7 +339,7 @@ PY3
 check "same second: the seeded finished outcome and the later run fact carry one equal at" "$got" "1 2"
 rec 'execute-flow run started'
 check "same second: the started outcome takes the run fact written after the finished outcome in the same second" "$(fact_value)" '{"code":"execute-started","run_id":"run-2"}'
-mk; mkdir -p "$T/$UA/scratchpad"; : > "$T/$UA/scratchpad/execute-runner.js"; wr execute run-7 "$UA" "$T/$UA/scratchpad/execute-runner.js"
+mk; mkdir -p "$T/$UA/scratchpad"; cp "$TOOLKIT/workflows/execute-runner.js" "$T/$UA/scratchpad/execute-runner.js"; wr execute run-7 "$UA" "$T/$UA/scratchpad/execute-runner.js"
 print_
 code_ok "run status: a workflow-run fact with a scratchpad script path prints PRINTED" PRINTED
 lacks "run status: the block holds no Workflow run line" "$(blk)" "Workflow run"

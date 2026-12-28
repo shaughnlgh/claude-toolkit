@@ -245,7 +245,7 @@ A background session a lead spawns with `claude --bg` on the user's typed yes, n
 
 ### Workflow run fact
 
-The state file fact of kind `workflow-run` that holds the run id and script path of a plan's latest workflow run of one family, written only by `run-files.py`. See [ADR 0046](decisions/0046-workflow-run-ids-are-state-facts.md).
+The state file fact of kind `workflow-run` that holds the run id and launched script of a plan's latest workflow run of one family, written only by `run-files.py`. See [ADR 0046](decisions/0046-workflow-run-ids-are-state-facts.md).
 
 ### Worktree fact
 

@@ -1084,7 +1084,7 @@ echo "== state file =="
 both_take "state behavior suite" state 373
 both_take "note-record behavior suite" note-record 205
 both_take "run-options behavior suite" run-options 130
-both_take "run-files behavior suite" run-files 42
+both_take "run-files behavior suite" run-files 62
 both_take "worktree-fact behavior suite" worktree-fact 41
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"

@@ -215,7 +215,7 @@ KINDS: dict = {
                      "session": "env", "label": "Workflow run",
                      "forms": {1: {"family": {"type": "one of", "values": ["execute", "seat", "plan-flow"]},
                                    "run_id": {"type": "token"}, "script": {"type": "text"},
-                                   "note_sha": {"type": "token", "optional": True}}}},
+                                   "note_sha": {"type": "token", "optional": True}, "script_sha": {"type": "token", "optional": True}}}},
 }
 
 

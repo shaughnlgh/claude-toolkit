@@ -980,7 +980,7 @@ Invoke:
 ```bash
 python3 -I "$PLUGIN_ROOT/scripts/run-files.py" path --family <plan-flow|seat> --plan <planName> --scratchpad <dir> --file <args|return>
 python3 -I "$PLUGIN_ROOT/scripts/run-files.py" check --family <plan-flow|seat> --plan <planName> --scratchpad <dir> --file <args|return>
-python3 -I "$PLUGIN_ROOT/scripts/run-files.py" record --family <execute|seat|plan-flow> --plan <planName> --scratchpad <dir> --run-id <runId> --script <absolute path or toolkit:<name>> [--note-sha <sha256>]
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" record --family <execute|seat|plan-flow> --plan <planName> --scratchpad <dir> --run-id <runId> --script <toolkit:<runner stem>|replay|absolute runner path> [--note-sha <sha256>]
 python3 -I "$PLUGIN_ROOT/scripts/run-files.py" clear --family <execute|seat|plan-flow> --plan <planName> --scratchpad <dir>
 python3 -I "$PLUGIN_ROOT/scripts/run-files.py" show --family <execute|seat|plan-flow> --plan <planName> [--format json]
 python3 -I "$PLUGIN_ROOT/scripts/run-files.py" --outcomes [<subcommand>]
@@ -990,9 +990,9 @@ python3 -I "$PLUGIN_ROOT/scripts/run-files.py" --outcomes [<subcommand>]
 
 - `path` prints the canonical path of a file in the scratchpad: the `args` file of family `plan-flow` or the `return` file of family `seat`. Any other pair prints `REFUSED_VALUE`. The flow writes the content with the Write tool.
 - `check` reads that file and prints its sha256. An args file must hold one JSON object with every key of `ARGS_REQUIRED` and no key outside `ARGS_REQUIRED` and `ARGS_OPTIONAL`, with each required key a non-empty string and `models` a non-empty object. The two lists hold the keys of `plan-builder.js`'s args message, which `verify.sh` holds equal. A return file must hold one line that is an absolute path to an existing directory.
-- `record` puts one `workflow-run` fact keyed by the family, with the run id, the script and the optional note sha256, and the session from `CLAUDE_CODE_SESSION_ID`. The script takes two shapes: the absolute path of an existing file, for a `scriptPath` launch, or a `toolkit:<name>` workflow name, for a name launch. A name with any character outside lowercase letters and hyphens, such as a path segment, prints `REFUSED_VALUE`.
+- `record` puts one `workflow-run` fact keyed by the family, with the run id, the script and the optional note sha256, and the session from `CLAUDE_CODE_SESSION_ID`. The family's runner is `execute-runner.js` for `execute` and `seat` and `plan-builder.js` for `plan-flow`. The script must be one of three forms. The first is the name form `toolkit:<stem>`, where `<stem>` is the runner name without `.js`. The second is the word `replay`, for an `execute` continuation only. The third is an absolute path on one line, in normal form with no `.` or `..` segment, to a regular file named for the runner, whose real folder is the `workflows` folder of the plugin root the script sits in, the `plugins/toolkit/workflows` folder of the checkout that holds the working directory, or the caller's own scratchpad. A scratchpad copy must hold the bytes of the plugin-root runner. For the third form the fact also stores the file's sha256 as `script_sha`. Any other script prints `REFUSED_SCRIPT` and writes nothing, and a script with a line break prints `REFUSED_VALUE`.
 - `clear` withdraws the family's latest fact before a fresh launch, so a later resume can only pick up the newest run. With no fact it prints `NO_RUN`.
-- `show` prints the family's latest fact: the run id, the session that recorded it, the note sha256 or `-`, and the script, last because a path can hold spaces. `--format json` prints one object with a `records` list that also holds the state row `id` and `at`. A flow passes `resumeFromRunId` only for a run whose session is its own, and launches `{name: ...}` for a recorded workflow name.
+- `show` prints the family's latest fact: the run id, the session that recorded it, the note sha256 or `-`, and the script, last because a path can hold spaces. Before it prints the script, it checks the script against the same three forms from its own working directory, with the scratchpad of the session that recorded the fact, and checks that a file still holds the stored `script_sha`. When either check fails, it prints `STALE_SCRIPT` with the run id, the session and the note sha256 and no script. `--format json` prints one object with a `records` list that also holds the state row `id` and `at`, and carries no `script` key on `STALE_SCRIPT`. A flow passes `resumeFromRunId` only for a run whose session is its own, and launches `{name: ...}` for a recorded workflow name.
 - `--outcomes` prints one `<subcommand> <CODE> <exit>` line per code each subcommand can print.
 
 Output: one status line, an outcome code then detail, or one JSON object with `--format json` on `show`.
@@ -1009,7 +1009,7 @@ Status lines and exit codes:
 | `NO_RUN <detail>` | 0 | `show` or `clear`: the plan has no run of that family on this machine |
 | `USAGE <detail>` | 2 | a bad subcommand, option or value, or a flag given twice |
 | `ENV <detail>` | 3 | a file beside the script could not load, or a file system error in `path` or `check` |
-| `REFUSED_VALUE <detail>` | 10 | a family outside its list, a plan that fails the plan name rule, a file the family has none of, a run id that is no token, a note sha that is not 64 lowercase hex characters, or a script of neither shape |
+| `REFUSED_VALUE <detail>` | 10 | a family outside its list, a plan that fails the plan name rule, a file the family has none of, a run id that is no token, a note sha that is not 64 lowercase hex characters, or a script with a line break |
 | `REFUSED_SCRATCHPAD <detail>` | 11 | `--scratchpad` is not a `scratchpad` folder inside a folder named for the calling session, as given or once its links are resolved |
 | `BAD_FILE <detail>` | 12 | `check`: the file does not hold what its kind needs, and the detail names the first fault |
 | `NO_FILE <path>` | 13 | `check`: the file does not exist |
@@ -1017,6 +1017,8 @@ Status lines and exit codes:
 | `STATE_UNREADABLE <detail>` | 15 | a state read or write failed for a reason other than a refusal |
 | `STATE_REFUSED <detail>` | 16 | `state.py` refused the write, and the detail carries its code |
 | `ENV_OLD <detail>` | 18 | Python below 3.9 or SQLite below 3.35.0, as `state.py` reports it |
+| `REFUSED_SCRIPT <detail>` | 19 | `record`: the script is none of the three forms for the family, and nothing was written |
+| `STALE_SCRIPT <runId> <session or -> <note sha256 or -> <reason>` | 20 | `show`: the recorded script no longer passes the three forms, or its file changed since the record, so the flow works out the launch afresh |
 
 Guardrails:
 
@@ -1024,7 +1026,7 @@ Guardrails:
 - No guard, grant or permission reads the kind. `verify.sh` keeps `run-files.py` and `workflow-run` out of the merge guard, the grant library and the session scratchpad library, so a prompt-free `record` grants nothing.
 - The red-team slice marker and gitlab-mr-review's run file have no plan, so they stay files that their skills name.
 
-Tests: `bash plugins/toolkit/scripts/tests/run-files/run-tests.sh` (42 behavior cases that run the script for real against a temporary state folder, a temporary HOME and scratchpads named for two session ids, among them a name launch, a refused path-shaped name, real plan flow args files, a fresh session that reads another session's run, and a record and show from the projects root of the several-repos fixture. `verify.sh` also runs it under both bashes).
+Tests: `bash plugins/toolkit/scripts/tests/run-files/run-tests.sh` (62 behavior cases that run the script for real against a temporary state folder, a temporary HOME and scratchpads named for two session ids, among them each accepted script form, a runner outside the three folders, a scratchpad copy changed after its record, real plan flow args files, a fresh session that reads another session's run, and a record and show from the projects root of the several-repos fixture, which takes no repo runner. `verify.sh` also runs it under both bashes).
 
 ## worktree-fact.py
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Behavior suite for run-files.py. Every case runs the script for real against a temp state folder, a temp HOME and temp scratchpads
-# at <tmp>/<session id>/scratchpad, with CLAUDE_CODE_SESSION_ID set per call.
+# at <tmp>/<session id>/scratchpad, with CLAUDE_CODE_SESSION_ID set per call. Cases that need no repo runner run from $T, which is no checkout.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -20,9 +20,9 @@ mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR"
 A=aaaaaaaa-1111-4111-8111-111111111111
 B=bbbbbbbb-2222-4222-8222-222222222222
 P=fixture-plan
-SCRIPT="$T/runner.js"
-: > "$SCRIPT"
+SCRIPT="$TOOLKIT/workflows/execute-runner.js"
 SID="$A"
+cd "$T" || exit 3
 
 N=0
 # Starts a case: its own state folder and folder C.
@@ -120,15 +120,65 @@ line_ok "record: a name launch stores the workflow name as the script" "RUN r1 $
 case_; rec plan-flow r1 toolkit:plan-builder
 code_ok "record: a plan flow name launch is recorded" RECORDED
 case_; rec execute r1 'toolkit:../x'
-refused "record: a workflow name with a path segment is refused" REFUSED_VALUE
-case_; rec execute r1 toolkit:Execute
-refused "record: a workflow name with a capital letter is refused" REFUSED_VALUE
+refused "record: a workflow name must be the family's runner name" REFUSED_SCRIPT
+case_; rec execute r1 toolkit:Execute-runner
+refused "record: a workflow name must match the runner name's case" REFUSED_SCRIPT
 case_; rec execute 'r 1'
 refused "record: a run id with a space is refused" REFUSED_VALUE
 case_; rec execute r1 "$T/missing.js"
-refused "record: a script path that does not exist is refused" REFUSED_VALUE
-case_; rec execute r1 runner.js
-refused "record: a relative script path is refused" REFUSED_VALUE
+refused "record: a script path must name an existing file" REFUSED_SCRIPT
+case_; rec execute r1 execute-runner.js
+refused "record: a script path must be absolute" REFUSED_SCRIPT
+case_; rec execute r1 "$(printf 'toolkit:execute-runner\nx')"
+refused "record: a script value must be one line" REFUSED_VALUE
+case_; : > "$C/runner.js"; rec execute r1 "$C/runner.js"
+refused "record: a script file must be the family's runner" REFUSED_SCRIPT
+case_; mkdir -p "$C/elsewhere"; cp "$SCRIPT" "$C/elsewhere/execute-runner.js"; rec execute r1 "$C/elsewhere/execute-runner.js"
+refused "record: a runner file must sit in the plugin root, the repo or the caller's scratchpad" REFUSED_SCRIPT
+case_; cp "$SCRIPT" "$C/execute-runner.js"; ln -sf "$C/execute-runner.js" "$(pad "$A")/execute-runner.js"; rec execute r1 "$(pad "$A")/execute-runner.js"
+refused "record: a scratchpad runner must sit in the scratchpad once its links are resolved" REFUSED_SCRIPT
+rm -f "$(pad "$A")/execute-runner.js"
+case_; { cat "$SCRIPT"; printf ' '; } > "$(pad "$A")/execute-runner.js"; rec execute r1 "$(pad "$A")/execute-runner.js"
+refused "record: a scratchpad runner must hold the plugin-root runner's bytes" REFUSED_SCRIPT
+rm -f "$(pad "$A")/execute-runner.js"
+case_; LS="$C/repo$(printf '\342\200\250')x"; mkdir -p "$LS/plugins/toolkit/workflows"; git init -q "$LS"; cp "$SCRIPT" "$LS/plugins/toolkit/workflows/execute-runner.js"
+cd "$LS" || exit 3; rec execute r1 "$LS/plugins/toolkit/workflows/execute-runner.js"; cd "$T" || exit 3
+refused "record: a script path must be one line" REFUSED_SCRIPT
+case_; rec execute r1 "$TOOLKIT/scripts/../workflows/execute-runner.js"
+refused "record: a script path must be in normal form with no . or .. segment" REFUSED_SCRIPT
+case_; rec seat s1 replay
+refused "record: replay is accepted for the execute family only" REFUSED_SCRIPT
+case_; rec execute r1 toolkit:plan-builder
+refused "record: an execute run must name the execute runner, not the plan builder" REFUSED_SCRIPT
+case_; rec execute r1 "$TOOLKIT/workflows/plan-builder.js"
+refused "record: an execute run must launch the execute runner file, not the plan builder file" REFUSED_SCRIPT
+case_; rec plan-flow r1 "$TOOLKIT/workflows/plan-builder.js"; show plan-flow
+line_ok "record: a plan flow run accepts the plugin-root plan builder" "RUN r1 $A - $TOOLKIT/workflows/plan-builder.js"
+case_; rec execute r1; show execute
+line_ok "record: the plugin-root runner is accepted and shown" "RUN r1 $A - $SCRIPT"
+case_; mkdir -p "$C/repo/plugins/toolkit/workflows" "$C/repo/sub"; git init -q "$C/repo"; : > "$C/repo/plugins/toolkit/workflows/execute-runner.js"
+cd "$C/repo/sub" || exit 3; rec execute r1 "$C/repo/plugins/toolkit/workflows/execute-runner.js"; show execute; cd "$T" || exit 3
+line_ok "record: the repo's own runner is accepted and shown from inside that repo" "RUN r1 $A - $C/repo/plugins/toolkit/workflows/execute-runner.js"
+case_; mkdir -p "$C/repo/plugins/toolkit" "$C/other"; git init -q "$C/repo"; ln -s "$C/other" "$C/repo/plugins/toolkit/workflows"; : > "$C/other/execute-runner.js"
+cd "$C/repo" || exit 3; rec execute r1 "$C/repo/plugins/toolkit/workflows/execute-runner.js"; cd "$T" || exit 3
+refused "record: a repo runner must sit in the repo's own workflows folder, not one it links to" REFUSED_SCRIPT
+case_; cp "$SCRIPT" "$(pad "$A")/execute-runner.js"; rec execute r1 "$(pad "$A")/execute-runner.js"; show execute
+line_ok "record: a byte-identical runner copy in the caller's scratchpad is accepted and shown" "RUN r1 $A - $(pad "$A")/execute-runner.js"
+rm -f "$(pad "$A")/execute-runner.js"
+case_; rec execute r1 replay; show execute
+line_ok "record: replay is accepted for execute and shown as it is" "RUN r1 $A - replay"
+case_; cp "$SCRIPT" "$(pad "$A")/execute-runner.js"; rec execute r1 "$(pad "$A")/execute-runner.js"; printf ' ' >> "$(pad "$A")/execute-runner.js"; show execute
+if [[ "$STATUS" == "STALE_SCRIPT r1 $A - "* ]] && want_code STALE_SCRIPT && [[ "$STATUS" != *"$(pad "$A")"* ]]; then
+  ok "show: a scratchpad runner changed after record is stale and its path is not printed"
+else no "show: a scratchpad runner changed after record" "$STATUS (exit $CODE)"; fi
+rf show --family execute --plan "$P" --format json
+check_json="$(python3 -I -c 'import json, sys
+o = json.loads(sys.argv[1]); r = o["records"][0]
+print(o["outcome"], r["run_id"], r["session"], "script" in r)' "$OUT")"
+if [ "$check_json" = "STALE_SCRIPT r1 $A False" ]; then ok "show: --format json for a stale script carries the run id and no script"; else no "show: --format json for a stale script" "$check_json | $OUT"; fi
+rm -f "$(pad "$A")/execute-runner.js"
+case_; cp "$SCRIPT" "$(pad "$A")/execute-runner.js"; rec execute r1 "$(pad "$A")/execute-runner.js"; rm -f "$(pad "$A")/execute-runner.js"; show execute
+code_ok "show: a runner removed after record is stale" STALE_SCRIPT
 case_; rec execute r1 "$SCRIPT" --note-sha "$(printf '%063d' 0)"
 refused "record: a note sha of 63 characters is refused" REFUSED_VALUE
 NSHA="$(printf '%064d' 0 | tr 0 a)"
@@ -177,6 +227,9 @@ OUTF="$(facts)"
 if [ "$STATUS" = "RUN r1 $A - $SCRIPT" ] && grep -qF '"repo":""' <<<"$OUTF"; then
   ok "several-repos: record and show from a projects root that is no checkout store the fact with an empty repo"
 else no "several-repos: record and show from a projects root" "$STATUS | $OUTF"; fi
+case_; mkdir -p "$SR_PROJECTS/$SR_REPO1/plugins/toolkit/workflows"; cp "$SCRIPT" "$SR_PROJECTS/$SR_REPO1/plugins/toolkit/workflows/execute-runner.js"
+cd "$SR_PROJECTS" || exit 3; rec execute r1 "$SR_PROJECTS/$SR_REPO1/plugins/toolkit/workflows/execute-runner.js"; cd "$T" || exit 3
+refused "several-repos: a projects root above two repos takes no repo runner from either repo" REFUSED_SCRIPT
 P=fixture-plan
 
 fi
@@ -185,7 +238,8 @@ if suite_case outcomes; then
 
 OUTC="$(python3 -I "$RF" --outcomes)"
 if grep -qx 'path REFUSED_SCRATCHPAD 11' <<<"$OUTC" && grep -qx 'check NO_FILE 13' <<<"$OUTC" && grep -qx 'record BUSY 14' <<<"$OUTC" \
-  && grep -qx 'clear CLEARED 0' <<<"$OUTC" && grep -qx 'show RUN 0' <<<"$OUTC" && ! grep -qx 'show REFUSED_SCRATCHPAD 11' <<<"$OUTC"; then
+  && grep -qx 'clear CLEARED 0' <<<"$OUTC" && grep -qx 'show RUN 0' <<<"$OUTC" && ! grep -qx 'show REFUSED_SCRATCHPAD 11' <<<"$OUTC" \
+  && grep -qx 'record REFUSED_SCRIPT 19' <<<"$OUTC" && grep -qx 'show STALE_SCRIPT 20' <<<"$OUTC"; then
   ok "outcomes: --outcomes lists each subcommand's own codes"
 else no "outcomes: --outcomes lists each subcommand's own codes" "$OUTC"; fi
 run python3 -I "$RF" --outcomes nope

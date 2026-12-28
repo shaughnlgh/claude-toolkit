@@ -16,23 +16,25 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
 OUTCOMES = {"PATH": 0, "CHECKED": 0, "RECORDED": 0, "CLEARED": 0, "RUN": 0, "NO_RUN": 0, "USAGE": 2, "ENV": 3,
             "REFUSED_VALUE": 10, "REFUSED_SCRATCHPAD": 11, "BAD_FILE": 12, "NO_FILE": 13, "BUSY": 14,
-            "STATE_UNREADABLE": 15, "STATE_REFUSED": 16, "ENV_OLD": 18}
+            "STATE_UNREADABLE": 15, "STATE_REFUSED": 16, "ENV_OLD": 18, "REFUSED_SCRIPT": 19, "STALE_SCRIPT": 20}
 EVERY = ("ENV_OLD", "USAGE", "ENV")
 SUBCOMMANDS = {"path": ("PATH", "REFUSED_VALUE", "REFUSED_SCRATCHPAD"),
                "check": ("CHECKED", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "BAD_FILE", "NO_FILE"),
-               "record": ("RECORDED", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "BUSY", "STATE_UNREADABLE", "STATE_REFUSED"),
+               "record": ("RECORDED", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "REFUSED_SCRIPT", "BUSY", "STATE_UNREADABLE", "STATE_REFUSED"),
                "clear": ("CLEARED", "NO_RUN", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "BUSY", "STATE_UNREADABLE", "STATE_REFUSED"),
-               "show": ("RUN", "NO_RUN", "REFUSED_VALUE", "STATE_UNREADABLE")}
+               "show": ("RUN", "NO_RUN", "REFUSED_VALUE", "STALE_SCRIPT", "STATE_UNREADABLE")}
 FAMILIES = ("execute", "seat", "plan-flow")
 FILES = {("plan-flow", "args"): "plan-flow-%s.args.json", ("seat", "return"): "seat-run-%s.return"}
 # plan-builder.js's args message holds the same keys, and verify.sh holds the two equal.
 ARGS_REQUIRED = ("brief", "repoRoot", "repoName", "planName", "recallHits", "models")
 ARGS_OPTIONAL = ("knownEvidence", "approveIf", "maxRounds", "discoveryOnly", "skipDiscovery", "grill")
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
-# A name launch records the workflow name in place of a file path.
-SCRIPT_NAME_RE = re.compile(r"toolkit:[a-z][a-z-]*\Z")
+RUNNERS = {"execute": "execute-runner.js", "seat": "execute-runner.js", "plan-flow": "plan-builder.js"}
+# A continuation launch of the execute runner's replay copy records this word in place of a file path.
+REPLAY = "replay"
 KIND = "workflow-run"
 CLEAR_REASON = "a fresh launch replaces it"
+STALE_REASON = "the recorded script no longer passes the runner rule or changed since its record"
 ST = WF = None
 
 
@@ -182,17 +184,73 @@ def cmd_check(args):
     return "CHECKED", hashlib.sha256(data).hexdigest()
 
 
-def script_value(s) -> str:
-    one = isinstance(s, str) and "\n" not in s and "\r" not in s
-    if one and (SCRIPT_NAME_RE.match(s) or (os.path.isabs(s) and os.path.isfile(s))):
-        return s
-    raise Stop("REFUSED_VALUE", "--script must be an absolute path to an existing file or a toolkit:<name> workflow name")
+def sha256_of(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def repo_workflows():
+    """Returns <top>/plugins/toolkit/workflows of the first folder up from the real working directory that holds .git, else None."""
+    d = os.path.realpath(os.getcwd())
+    while True:
+        if os.path.lexists(os.path.join(d, ".git")):
+            return os.path.join(d, "plugins", "toolkit", "workflows")
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def runner_file(family, s, in_pad) -> bool:
+    """True when s is an absolute path to the family's runner in the plugin root, the repo or a scratchpad in_pad accepts."""
+    name = RUNNERS[family]
+    if not (os.path.isabs(s) and os.path.basename(s) == name and os.path.isfile(s)):
+        return False
+    real = os.path.realpath(s)
+    if os.path.basename(real) != name:
+        return False
+    where = os.path.dirname(real)
+    plugin = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(HERE)), "workflows"))
+    if where in (plugin, repo_workflows()):
+        return True
+    own = sha256_of(real)
+    return in_pad(where) and own is not None and own == sha256_of(os.path.join(plugin, name))
+
+
+def script_ok(family, s, in_pad) -> bool:
+    if not isinstance(s, str) or s.splitlines() != [s] or (os.path.isabs(s) and os.path.normpath(s) != s):
+        return False
+    if s == "toolkit:" + RUNNERS[family][:-len(".js")]:
+        return True
+    if s == REPLAY:
+        return family == "execute"
+    return runner_file(family, s, in_pad)
+
+
+def script_value(family, s, pad) -> dict:
+    if "\n" in s or "\r" in s:
+        raise Stop("REFUSED_VALUE", "--script must be one line")
+    real_pad = os.path.realpath(pad)
+    if not script_ok(family, s, lambda where: where == real_pad):
+        raise Stop("REFUSED_SCRIPT", "--script must be toolkit:%s, %s for execute, or an absolute path to %s in the plugin root's "
+                   "workflows folder, the repo's plugins/toolkit/workflows folder, or the caller's scratchpad as a copy of the plugin-root runner"
+                   % (RUNNERS[family][:-len(".js")], REPLAY, RUNNERS[family]))
+    if not os.path.isabs(s):
+        return {"script": s}
+    sha = sha256_of(s)
+    if sha is None:
+        raise Stop("REFUSED_SCRIPT", "--script names a runner file that cannot be read")
+    return {"script": s, "script_sha": sha}
 
 
 def cmd_record(args):
     if not ST.type_ok("token", args.run_id):
         raise Stop("REFUSED_VALUE", "--run-id %s is not a token" % args.run_id)
-    value = {"family": args.family, "run_id": args.run_id, "script": script_value(args.script)}
+    value = {"family": args.family, "run_id": args.run_id}
+    value.update(script_value(args.family, args.script, own_scratchpad(args.scratchpad)))
     if args.note_sha is not None:
         if not SHA256_RE.match(args.note_sha):
             raise Stop("REFUSED_VALUE", "--note-sha must be 64 lowercase hex characters")
@@ -222,9 +280,24 @@ def cmd_show(args):
     if not found:
         return "NO_RUN", "%s has no %s run on this machine" % (args.plan, args.family), []
     rec, v = found[-1]
-    out = {"run_id": v["run_id"], "session": rec["session"] or "-", "note_sha": v.get("note_sha") or "-", "script": v["script"],
-           "id": rec["id"], "at": rec["at"]}
-    return "RUN", "%s %s %s %s" % (out["run_id"], out["session"], out["note_sha"], out["script"]), [out]
+    out = {"run_id": v["run_id"], "session": rec["session"] or "-", "note_sha": v.get("note_sha") or "-", "id": rec["id"], "at": rec["at"]}
+    head = "%s %s %s" % (out["run_id"], out["session"], out["note_sha"])
+    if not still_good(args.family, v, out["session"]):
+        return "STALE_SCRIPT", "%s %s" % (head, STALE_REASON), [out]
+    out["script"] = v["script"]
+    return "RUN", "%s %s" % (head, out["script"]), [out]
+
+
+def still_good(family, v, session) -> bool:
+    """True when the stored script passes the runner rule from here, and a file still holds the sha256 its record stored."""
+    s = v.get("script")
+
+    def pad_ok(where):
+        return bool(ST.UUID_RE.match(session)) and os.path.basename(where) == "scratchpad" and os.path.basename(os.path.dirname(where)) == session
+
+    if not (isinstance(s, str) and script_ok(family, s, pad_ok)):
+        return False
+    return not os.path.isabs(s) or (v.get("script_sha") is not None and sha256_of(s) == v.get("script_sha"))
 
 
 def state_code(command, e) -> tuple:
