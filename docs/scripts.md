@@ -35,6 +35,8 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, a content hash per path, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
 | `state.py` | Writes and reads the run facts of the one local state file per Claude config folder, lists the fact kinds, reports the file's path and layout version, proves the Python and SQLite floors, and runs the backup, prune, upgrade, downgrade and set-aside the user asks for | Stdlib only. Writes only `toolkit/state.db` and its `-wal` and `-shm` files and the `toolkit/state.lock` file in the Claude config dir, the kept pre-upgrade snapshot and set-aside copy beside it, and a backup copy in the folder the user names. Refuses a state folder inside the vault, a value that does not match its kind, a writer the kind does not allow, a write to a newer layout and a backup target inside the state folder. Never updates or deletes a fact except in the prune of a closed plan. No subcommand answers whether anything is allowed |
 | `note-record.py` | Records a flow outcome on a plan note: puts the `flow-outcome` fact and writes the session entry summary, the `updated` stamp, the Run status block and the step's lines in one note write. Also prints the Run status block alone, and reads where a plan's run stands for execute-flow section 1 | Stdlib only, runs no git. Writes only the note named `plan - <plan>.md` under the vault root folder, through `vault-fs.sh mv`, and only the `flow-outcome` kind, through a `state.py put` child process. Refuses a summary with no flow outcome prefix or with a quote, backslash or control character, and a note that changed between its read and its write |
+| `run-options.py` | Works out which run option questions a plan owes from the plan note and the session cache, and writes the answers it is given to the session cache `<scratchpad>/flow-run-options` and to the run option keys the plan note lacks | Stdlib only, runs no git and never answers a question. Writes only the cache in the scratchpad folder named for the caller's session, through a temporary file and a rename, and only the run option keys the plan note lacks, through `note-record.py`'s note write and `vault-fs.sh mv`. Refuses a scratchpad folder not named for the caller's session, as given or once its links are resolved, a key outside the twelve run option keys, a change to a key the note or this plan's cache holds, a value outside the plan-guide vocabulary, and a blank form write over a cache that names a plan |
+| `run-files.py` | Names and checks the plan flow's args file and the seat run's return file, and records, clears and shows each execute, seat and plan flow workflow run as a `workflow-run` fact in the state file | Stdlib only, runs no git, and reads the args and return files but never writes them. Writes only `workflow-run` facts, in process through `state.py`, and only from `record` and `clear`. Refuses a scratchpad folder not named for the caller's session, as given or once its links are resolved, a family or file outside its lists, a run id that is no token, and a script that is neither an existing absolute file nor a `toolkit:<name>` workflow name. No guard reads the kind |
 | `worktree-fact.py` | Records the lead's worktree fact for a plan's worktree after read-only git checks, and prints the folder a ship worker starts in | Stdlib only. Runs only in the lead's own session, runs only read-only git, writes only a `seat-worktree` fact through `state.py` and only from `record`, which no setup rule covers, and records nothing when a check fails |
 | `read-back.py` | Prints the user's own typed turns and answered question forms from the calling session's own transcript after a compaction, and marks slash commands, `!` inputs, session prompts and turns whose pasted text cannot be set apart as items that never count | Stdlib only, writes nothing, reads only the calling session's own transcript under the Claude config dir's projects folder, runs only as one plain call, which `block-dangerous-commands.sh` enforces, and grants nothing |
 | `ship-opening.py` | The ship flow's opening: reads where a ship resumes for every repo of a plan note and prints one status line with one record per repo in ship order | Stdlib only, changes no git state, no host state and no note. Runs git, `gh`, `glab` and `state.py get` only through the read lists in `lib/observe.py`, checks every value from the note, the remote or a `CLAUDE.md` line before a command names it, and strips any user or token part of a URL before anything prints |
@@ -853,7 +855,7 @@ Guardrails:
 - A copy that finds a newer layout reads it and refuses to write. A failed upgrade leaves the file at its old layout.
 - `TOOLKIT_STATE_DIR` overrides the state folder for tests only.
 
-Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (372 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper, a helper that holds a state connection open across a set-aside or moves the state file aside while a read waits on the lock, and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (374 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper, a helper that holds a state connection open across a set-aside or moves the state file aside while a read waits on the lock, and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
 
 ## note-record.py
 
@@ -870,7 +872,7 @@ python3 -I "$PLUGIN_ROOT/scripts/note-record.py" --outcomes [<subcommand>]
 
 The note. The notes root is the realpath of the vault config's `vault_path` joined with its `root_folder`, from the config file that `hooks/lib/vault-config.sh` finds through `state.py`'s `vault_config()`. This is the root `vault-fs.sh` resolves relative paths against. The note's realpath must be a file named `plan - <planName>.md` under that root, and its `plan` key must equal `--plan`. A missing config or one without both keys prints `ENV`.
 
-- `record` takes the session from `--session` or `CLAUDE_CODE_SESSION_ID`, refuses a `--session` that differs from that variable, and maps the summary to a flow outcome code by `FLOW_OUTCOMES` in `state.py`, longest prefix first. It refuses a summary or name that is empty or holds a double quote, a single quote, a backslash or a control character, and a summary with no flow outcome prefix. `--lines-file` names a regular UTF-8 file of Plan Changes During Execution lines, with no heading, fence, `---` line or status block marker, and it must be the file `record-lines-<planName>.md` in the `--scratchpad` folder, so the script reads no other file into the note. On an `execute-` code it reads the run id from the first line of `<scratchpad>/execute-flow-<planName>.runid`, and on a `seat-` code from `<scratchpad>/seat-run-<planName>.runid`, when that file exists. It checks the note and the block it is about to print, with the new outcome, against every refusal of the note write first, then puts the fact through a `state.py put --writer script` child process, so the put keeps every gate of the command line. It then sets the summary of the `sessions` entry whose `id` is the session, else of the one blank-id entry with `--name`, else appends an entry, sets `updated` to today, prints the block, and appends the lines at the end of Plan Changes During Execution unless the section already ends with them. It writes the note once, to `plan - <planName>.record.tmp.md` beside it and then through `vault-fs.sh mv`, only after the note's sha256 still equals the one it read.
+- `record` takes the session from `--session` or `CLAUDE_CODE_SESSION_ID`, refuses a `--session` that differs from that variable, and maps the summary to a flow outcome code by `FLOW_OUTCOMES` in `state.py`, longest prefix first. It refuses a summary or name that is empty or holds a double quote, a single quote, a backslash or a control character, and a summary with no flow outcome prefix. `--lines-file` names a regular UTF-8 file of Plan Changes During Execution lines, with no heading, fence, `---` line or status block marker, and it must be the file `record-lines-<planName>.md` in the `--scratchpad` folder, so the script reads no other file into the note. On an `execute-` code it takes the run id from the latest `workflow-run` fact of family `execute`, and on a `seat-` code from the latest of family `seat`, that `run-files.py record` wrote, and attaches none when a finished outcome of that family has a state row `id` above the fact's. It compares row ids, not `at` stamps, because `state.py` stamps `at` to the second and two rows can tie. It checks the note and the block it is about to print, with the new outcome, against every refusal of the note write first, then puts the fact through a `state.py put --writer script` child process, so the put keeps every gate of the command line. It then sets the summary of the `sessions` entry whose `id` is the session, else of the one blank-id entry with `--name`, else appends an entry, sets `updated` to today, prints the block, and appends the lines at the end of Plan Changes During Execution unless the section already ends with them. It writes the note once, to `plan - <planName>.record.tmp.md` beside it and then through `vault-fs.sh mv`, only after the note's sha256 still equals the one it read.
 - `print` prints the block from this machine's facts and changes nothing else. With no fact for the plan it prints `NO_FACTS` and leaves the note untouched.
 - `outcome` reads the latest `flow-outcome` fact and the note's last `sessions` entry, skipping spawn placeholders by `validate-plan.py`'s `last_flow_entry`, and writes nothing. It prints `START_WORK` while that entry's summary begins `start-work:` and no fact exists or the latest fact's local date is before the entry's date, `SUMMARY_DIFFERS` when the entry's summary begins with a table prefix whose code differs from the fact's, `OUTCOME` with the fact otherwise, and `NONE` with no fact and no start-work entry.
 - `--outcomes` prints one `<subcommand> <CODE> <exit>` line per code each subcommand can print.
@@ -881,7 +883,7 @@ The block format. The block sits under a `## Run status` heading directly before
 
 1. The opening marker `<!-- toolkit:status-block printed from this machine's state file by note-record.py, a hand edit is replaced on the next print -->`.
 2. One first line in plain words, from the latest flow-outcome fact and its date, such as `The execute run finished on <date>.`, with the fact's date in local time, or `No flow outcome is recorded for this plan on this machine.`
-3. One line per latest plan-scoped fact, `- <label>: <field> <value>, ...`, with the label from the kind's `label` in `KINDS`, else the kind name. The `flow-outcome` and `merge-permission-recorded` kinds print no fact line. No field of type uuid and no session field prints, a uuid inside any other printed text prints as `(a uuid)`, `<` prints as `&lt;`, and a sha prints its first 12 characters. A kind with `history: "union"`, which is `reviewed-by-user`, prints the union of its values since the newest withdrawn row. On a note with two or more repos and modules, the lines with no repo come first, then a `- <repo name>:` line per repo with its facts as `  - ` lines.
+3. One line per latest plan-scoped fact, `- <label>: <field> <value>, ...`, with the label from the kind's `label` in `KINDS`, else the kind name. The `flow-outcome`, `merge-permission-recorded` and `workflow-run` kinds print no fact line, the last because its script path can sit under a session uuid folder. No field of type uuid and no session field prints, a uuid inside any other printed text prints as `(a uuid)`, `<` prints as `&lt;`, and a sha prints its first 12 characters. A kind with `history: "union"`, which is `reviewed-by-user`, prints the union of its values since the newest withdrawn row. On a note with two or more repos and modules, the lines with no repo come first, then a `- <repo name>:` line per repo with its facts as `  - ` lines.
 4. The hash marker `<!-- toolkit:status-block sha256:<hex> -->`, the sha256 of the lines between the two markers joined by newlines, which `validate-plan.py` compares.
 
 Every line between the markers starts with `- `, `  - ` or the first-line words. A line that breaks that shape, or that holds a uuid, prints `ENV` and nothing is written. A second Run status section that holds only a printed block or nothing is removed, and the status line names its line. A Run status section, the first one included, that holds text outside its printed block refuses the call with `REFUSED_NOTE`.
@@ -917,7 +919,112 @@ Guardrails:
 - No script, hook or prompt reads the block back as a record. `verify.sh` keeps the status block marker in `validate-plan.py` and the tests, and fails when `note-record.py` holds the Plan Changes During Execution heading as a literal of its own.
 - `TOOLKIT_NOTE_RECORD_TEST_BETWEEN` runs one command after the temporary note file is written and before the sha check, for the suite's NOTE_CHANGED case, and works only when `state.py`'s `test_seams_on()` holds, which needs `TOOLKIT_STATE_DIR` set. `verify.sh` fails when another shipped file names it.
 
-Tests: `bash plugins/toolkit/scripts/tests/note-record/run-tests.sh` (184 behavior cases that run the script for real against fixture notes under a scratch vault, a temporary HOME and a temporary state folder, with the test-only kinds file for the unlabeled kind case. `verify.sh` also runs it under both bashes).
+Tests: `bash plugins/toolkit/scripts/tests/note-record/run-tests.sh` (205 behavior cases that run the script for real against fixture notes under a scratch vault, a temporary HOME and a temporary state folder, with the test-only kinds file for the unlabeled kind case. `verify.sh` also runs it under both bashes).
+
+## run-options.py
+
+Works out which run option questions a plan owes and writes the answers it is given. It never answers a question: the flow asks the printed questions with plan-guide's wording and passes the answers back. A flow runs `owed` at its opening, `write --cache-only` right after, and a plain `write` at the note write it already makes. testing-gate and wayfinder's parent scaffold run `write --partial`, and a session with no plan note runs `blank`. It loads `state.py`, `validate-plan.py` and `note-record.py` beside it through `importlib`. [ADR 0003](decisions/0003-run-options-on-the-plan-note.md) records that the run options stay note keys.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/run-options.py" owed [--plan <planName> --note '<plan note path>'] [--scratchpad <dir>] [--session]
+python3 -I "$PLUGIN_ROOT/scripts/run-options.py" write --note '<plan note path>' --plan <planName> --scratchpad <dir> [--cache-only | --partial] [--session] [--answer <question id>=<option id> ...] [--set <key>=<value> ...]
+python3 -I "$PLUGIN_ROOT/scripts/run-options.py" blank --scratchpad <dir> --set <key>=<value> [--set <key>=<value> ...]
+python3 -I "$PLUGIN_ROOT/scripts/run-options.py" --outcomes [<subcommand>]
+```
+
+`--scratchpad` must name a folder named `scratchpad` inside a folder named for `CLAUDE_CODE_SESSION_ID`, both as given and once its links are resolved. The check reads folder names only, so it does not prove that the folder is the session's real scratchpad. The cache file name comes from the `RUN_OPTIONS_FILE=` line of `hooks/lib/session-scratchpad.sh`, so the name keeps one definition, and the file keeps its `plan: <slug>` first line and its `key: value` lines, which the hooks and `resolve-models.sh` read with `sed`.
+
+Held keys. The script reads the twelve run option keys from the note, then fills each key the note lacks from the cache, only when the cache's first line is `plan: <planName>`. A bare key counts as absent, except `worker_model`, `verifier_model` and `verifier_effort`, whose blank value means the models file decides. A held value outside the plan-guide vocabulary, as `validate-plan.py` checks it, prints `REFUSED_VALUE`.
+
+- `owed` owes the questions by plan-guide's Reading rule: `stop` while `ceiling` or `tag_merge` is missing, `testing` while `tests` and `e2e` are both missing, else `tests` or `e2e` alone, and `nits`. Only when one of those is owed does it also owe `worker`, `verifier`, and `threads`, else `thread-mode` or `draft-mr` alone. It owes `session` while `session_model` or `session_effort` is missing and an enum question is owed, or under `--session` alone, which only crawl and the lead's worker start pass. Each option writes only the keys still missing, so a held key keeps its value. With no `--plan` it owes the full set, and with no `--scratchpad` it reads no cache. `OWED` prints one item line per question after the status line, `<call> <question id> <option ids>`. Call 1 holds `stop`, `testing`, `tests`, `e2e`, `nits` and `worker`, the second-call questions fill call 1 up to four questions, and the rest go to call 2.
+- `write` maps each `--answer <question id>=<option id>` to its key writes and takes each `--set <key>=<value>` as one key write checked against the vocabulary. Without `--partial`, each answer must name an owed question and each `--set` a key an owed question writes, else `NOT_OWED`, and every owed question needs an answer, else `STILL_OWED`, where a question answered through `--set` needs a `--set` for each of its keys still missing. A write to a held key, one that the note or this plan's cache holds with a value or a `worker_model`, `verifier_model` or `verifier_effort` held blank, prints `NOT_OWED`, whatever the form. The plain form writes every key the note lacks, the answers and the keys the cache filled, into the note frontmatter after its last run option key, else before `tags:`, else at the end, in one note write through `note-record.py`'s reader and writer. That reader takes only a note named `plan - <planName>.md` under the notes root whose `plan` key equals `--plan`, and the writer writes nothing when the note changed since the read. It then rewrites the whole cache for the plan, `plan: <planName>` and one line per held key in the twelve keys' order, and prints those lines after the status line. `owed` and `--cache-only` read the note through the same reader. `--cache-only` writes only the cache, for a flow opening, which never writes the note, and its status line names no note key. `--partial` takes any question or key, writes only the note keys and never the cache, for a caller that answers one question alone or hands over a partial set.
+- `blank` writes the blank `plan:` cache form for work with no plan note, from the keys `tests`, `ticket`, `ticket_work`, `session_model` and `session_effort`. `ticket` takes a tracker key such as `ABC-123`, `issue-<n>` or `none`, `ticket_work` a lowercase slug, and the other keys the plan-guide vocabulary. A missing or empty cache starts as `plan:`, a given key replaces its line or is appended, and every other line stays. A cache whose first line names a plan prints `PLAN_CACHE` and stays as it is.
+- `--outcomes` prints one `<subcommand> <CODE> <exit>` line per code each subcommand can print.
+
+Output: one status line, an outcome code then detail, then any item or cache lines.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `OWED <n> in <calls> calls, the cache filled <keys or no key>` | 0 | `owed`: the item lines follow |
+| `NOTHING_OWED the cache filled <keys or no key>` | 0 | `owed`: the flow asks nothing |
+| `WRITTEN <n> note keys, cache <path>: <keys>` | 0 | `write`: the note keys it names and the cache are written, and the cache lines follow. The partial form prints `cache untouched`, and `blank` prints `WRITTEN cache <path>: <keys>` |
+| `USAGE <detail>` | 2 | a bad subcommand, option or value, `--plan` without `--note` or the reverse, or `--cache-only` with `--partial` |
+| `ENV <detail>` | 3 | a file beside the script could not load, `session-scratchpad.sh` holds no `RUN_OPTIONS_FILE` line, no vault config, a cache that cannot be read or written, a refused note write, or an unexpected error |
+| `NOTE_UNREADABLE <detail>` | 10 | the note is missing, is not UTF-8, or has no frontmatter the validator parses |
+| `REFUSED_VALUE <detail>` | 11 | a plan that fails the slug rule, a note path outside the notes root, with another file name or whose `plan` key differs, a held or given value outside the plan-guide vocabulary, an empty `--set` value for a key other than `worker_model`, `verifier_model` and `verifier_effort`, an unknown question, option or key, an answer given twice, or an `--answer` or `--set` that is not one `<name>=<value>` line |
+| `REFUSED_SCRATCHPAD <detail>` | 12 | `--scratchpad` is not a `scratchpad` folder inside a folder named for the calling session, as given or once its links are resolved |
+| `NOT_OWED <detail>` | 13 | `write`: an answer names a question that is not owed, a `--set` key no owed question writes or another write already writes, or a write would change a key the note or this plan's cache holds |
+| `STILL_OWED <detail>` | 14 | `write` without `--partial`: an owed question has no answer, and nothing is written |
+| `PLAN_CACHE <detail>` | 15 | `blank`: the cache names a plan, so it stays as it is |
+| `NOTE_CHANGED <detail>` | 16 | `write`: the note changed between the read and the write, so nothing was written to it |
+| `ENV_OLD <detail>` | 18 | Python below 3.9 |
+
+Guardrails:
+
+- The script writes only the cache in the scratchpad folder named for the caller's session and only run option keys the note lacks. It never changes a key the note holds, `ceiling` and `tag_merge` included, and never writes a key outside the twelve.
+- `QUESTIONS` in the script holds every question id and option id, and plan-guide's Question set table holds the same ids in the same order, which `verify.sh` checks. plan-guide keeps the question wording.
+- The worker session question is asked of the user only, a plan-guide rule the script cannot enforce, because it cannot know who answered.
+
+Tests: `bash plugins/toolkit/scripts/tests/run-options/run-tests.sh` (130 behavior cases that run the script for real on a fixture plan note under a scratch vault root folder, with a temporary HOME, Claude config folder and state folder, per-case scratchpads named for a session id, `resolve-models.sh` and session-start's `sed` reading the written cache, and a hand-built two-repo note run from a folder outside any checkout. `verify.sh` also runs it under both bashes).
+
+## run-files.py
+
+Names and checks the plan flow's args file and the seat run's return file, and records each execute, seat and plan flow workflow run as a `workflow-run` fact in the state file. Flows read the run through `show`, and `note-record.py record` reads the fact in process to attach a run id, so a fresh session in the same worktree finds a run that a removed session launched. It loads `state.py` and `worktree-fact.py` beside it through `importlib`. [context-state-file.md](context/context-state-file.md) holds the kind, and [ADR 0046](decisions/0046-workflow-run-ids-are-state-facts.md) records the decision.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" path --family <plan-flow|seat> --plan <planName> --scratchpad <dir> --file <args|return>
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" check --family <plan-flow|seat> --plan <planName> --scratchpad <dir> --file <args|return>
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" record --family <execute|seat|plan-flow> --plan <planName> --scratchpad <dir> --run-id <runId> --script <absolute path or toolkit:<name>> [--note-sha <sha256>]
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" clear --family <execute|seat|plan-flow> --plan <planName> --scratchpad <dir>
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" show --family <execute|seat|plan-flow> --plan <planName> [--format json]
+python3 -I "$PLUGIN_ROOT/scripts/run-files.py" --outcomes [<subcommand>]
+```
+
+`--scratchpad` must name a folder named `scratchpad` inside a folder named for `CLAUDE_CODE_SESSION_ID`, as given and once its links are resolved, as for `run-options.py`. `show` takes no scratchpad, so it reads a run from any session and any folder.
+
+- `path` prints the canonical path of a file in the scratchpad: the `args` file of family `plan-flow` or the `return` file of family `seat`. Any other pair prints `REFUSED_VALUE`. The flow writes the content with the Write tool.
+- `check` reads that file and prints its sha256. An args file must hold one JSON object with every key of `ARGS_REQUIRED` and no key outside `ARGS_REQUIRED` and `ARGS_OPTIONAL`, with each required key a non-empty string and `models` a non-empty object. The two lists hold the keys of `plan-builder.js`'s args message, which `verify.sh` holds equal. A return file must hold one line that is an absolute path to an existing directory.
+- `record` puts one `workflow-run` fact keyed by the family, with the run id, the script and the optional note sha256, and the session from `CLAUDE_CODE_SESSION_ID`. The script takes two shapes: the absolute path of an existing file, for a `scriptPath` launch, or a `toolkit:<name>` workflow name, for a name launch. A name with any character outside lowercase letters and hyphens, such as a path segment, prints `REFUSED_VALUE`.
+- `clear` withdraws the family's latest fact before a fresh launch, so a later resume can only pick up the newest run. With no fact it prints `NO_RUN`.
+- `show` prints the family's latest fact: the run id, the session that recorded it, the note sha256 or `-`, and the script, last because a path can hold spaces. `--format json` prints one object with a `records` list that also holds the state row `id` and `at`. A flow passes `resumeFromRunId` only for a run whose session is its own, and launches `{name: ...}` for a recorded workflow name.
+- `--outcomes` prints one `<subcommand> <CODE> <exit>` line per code each subcommand can print.
+
+Output: one status line, an outcome code then detail, or one JSON object with `--format json` on `show`.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `PATH <path>` | 0 | `path`: the file's canonical path |
+| `CHECKED <sha256>` | 0 | `check`: the file passed, with the sha256 of its bytes |
+| `RECORDED <family> <runId>` | 0 | `record` wrote the fact |
+| `CLEARED <family> <runId>` | 0 | `clear` withdrew the fact of that run |
+| `RUN <runId> <session or -> <note sha256 or -> <script>` | 0 | `show`: the family's latest run on this machine |
+| `NO_RUN <detail>` | 0 | `show` or `clear`: the plan has no run of that family on this machine |
+| `USAGE <detail>` | 2 | a bad subcommand, option or value, or a flag given twice |
+| `ENV <detail>` | 3 | a file beside the script could not load, or a file system error in `path` or `check` |
+| `REFUSED_VALUE <detail>` | 10 | a family outside its list, a plan that fails the plan name rule, a file the family has none of, a run id that is no token, a note sha that is not 64 lowercase hex characters, or a script of neither shape |
+| `REFUSED_SCRATCHPAD <detail>` | 11 | `--scratchpad` is not a `scratchpad` folder inside a folder named for the calling session, as given or once its links are resolved |
+| `BAD_FILE <detail>` | 12 | `check`: the file does not hold what its kind needs, and the detail names the first fault |
+| `NO_FILE <path>` | 13 | `check`: the file does not exist |
+| `BUSY <detail>` | 14 | another writer held the state file past the busy bound |
+| `STATE_UNREADABLE <detail>` | 15 | a state read or write failed for a reason other than a refusal |
+| `STATE_REFUSED <detail>` | 16 | `state.py` refused the write, and the detail carries its code |
+| `ENV_OLD <detail>` | 18 | Python below 3.9 or SQLite below 3.35.0, as `state.py` reports it |
+
+Guardrails:
+
+- The script writes only `workflow-run` facts, and only from `record` and `clear`. `state.py put` refuses the kind from the command line, so `run-files.py record` is its one writer.
+- No guard, grant or permission reads the kind. `verify.sh` keeps `run-files.py` and `workflow-run` out of the merge guard, the grant library and the session scratchpad library, so a prompt-free `record` grants nothing.
+- The red-team slice marker and gitlab-mr-review's run file have no plan, so they stay files that their skills name.
+
+Tests: `bash plugins/toolkit/scripts/tests/run-files/run-tests.sh` (42 behavior cases that run the script for real against a temporary state folder, a temporary HOME and scratchpads named for two session ids, among them a name launch, a refused path-shaped name, real plan flow args files, a fresh session that reads another session's run, and a record and show from the projects root of the several-repos fixture. `verify.sh` also runs it under both bashes).
 
 ## worktree-fact.py
 

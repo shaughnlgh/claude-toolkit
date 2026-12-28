@@ -7,6 +7,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TOOLKIT="$(cd "$HERE/../../.." && pwd -P)"
 NR="$TOOLKIT/scripts/note-record.py"
 STATE="$TOOLKIT/scripts/state.py"
+RF="$TOOLKIT/scripts/run-files.py"
 VP="$TOOLKIT/scripts/validate-plan.py"
 FXN="$TOOLKIT/scripts/tests/validate-plan/fixtures/2026-01-01-example-feature/plan - example-feature.md"
 TEST_KINDS="$TOOLKIT/scripts/tests/state/test-kinds.json"
@@ -91,6 +92,14 @@ fact_day() {
   python3 -I -c 'import calendar, sys, time
 print(time.strftime("%Y-%m-%d", time.localtime(calendar.timegm(time.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ")))))' \
     "$(python3 -I "$STATE" get --plan "$P" --kind flow-outcome | sed -n 2p | cut -f2)"
+}
+# wr <family> <run id> [session uuid] [script]: a workflow-run fact as run-files.py record writes it at a launch, from that session's scratchpad.
+wr() {
+  local u="${3:-$UA}" out
+  mkdir -p "$T/$u/scratchpad"
+  out="$(CLAUDE_CODE_SESSION_ID="$u" python3 -I "$RF" record --family "$1" --plan "$P" --scratchpad "$T/$u/scratchpad" --run-id "$2" \
+    --script "${4:-toolkit:execute-runner}")"
+  starts "setup: run-files.py record writes the $1 $2 fact" "$out" RECORDED
 }
 sc() { st put --writer script --plan "$P" --kind ship-commit --repo "$1" --value "{\"name\":\"main\",\"sha\":\"$2\"}"; }
 heads() { grep -c '^## Run status$' "$NOTE"; }
@@ -283,16 +292,63 @@ SID=s-ship; rec 'ship-flow finished: merged'
 check "entry: a record replaces the ship rulings entry of the same id, leaving one entry" "$(sessions)" "s-ship|ship-a|ship-flow finished: merged"
 
 # run ids
-mk; SP="$T/sp$N"; mkdir -p "$SP"; printf 'run-7\n' > "$SP/execute-flow-$P.runid"; printf 'seat-3\n' > "$SP/seat-run-$P.runid"
-rec 'execute-flow run started' --scratchpad "$SP"
-check "run id: an execute code takes run_id from the execute runid file" "$(fact_value)" '{"code":"execute-started","run_id":"run-7"}'
-rec 'seat-run started' --scratchpad "$SP"
-check "run id: a seat code takes run_id from the seat runid file" "$(fact_value)" '{"code":"seat-started","run_id":"seat-3"}'
-rec 'ship-flow stopped: at push' --scratchpad "$SP"
-check "run id: a ship code ignores the scratchpad" "$(fact_value)" '{"code":"ship-stopped"}'
-rm "$SP/execute-flow-$P.runid"
-rec 'execute-flow finished: done' --scratchpad "$SP"
-check "run id: a missing runid file gives no run_id" "$(fact_value)" '{"code":"execute-finished"}'
+mk; wr execute run-7
+rec 'execute-flow run started'
+check "run id: run_id comes from the execute workflow-run fact" "$(fact_value)" '{"code":"execute-started","run_id":"run-7"}'
+mk
+rec 'execute-flow run started'
+check "run id: no workflow-run fact gives no run_id" "$(fact_value)" '{"code":"execute-started"}'
+mk; wr execute run-7; wr seat seat-3
+rec 'seat-run started'
+check "run id: a seat code takes the seat fact's run_id" "$(fact_value)" '{"code":"seat-started","run_id":"seat-3"}'
+mk; wr execute run-7
+rec 'seat-run started'
+check "run id: a seat code never takes the execute fact's run_id" "$(fact_value)" '{"code":"seat-started"}'
+mk; wr execute run-7; wr seat seat-3
+rec 'ship-flow stopped: at push'
+check "run id: a ship code takes no run_id" "$(fact_value)" '{"code":"ship-stopped"}'
+mk; wr execute run-9 "$UB"; SID=s-fresh
+rec 'execute-flow run started'
+check "run id: a fact written under another session id still gives its run_id" "$(fact_value)" '{"code":"execute-started","run_id":"run-9"}'
+mk; wr execute run-7
+rec 'execute-flow finished: done'
+check "run id: a finished outcome recorded after its own run's fact carries that run_id" "$(fact_value)" '{"code":"execute-finished","run_id":"run-7"}'
+rec 'execute-flow stopped: by hand'
+check "run id: a stop recorded after the run's finished outcome and before a new launch takes no run_id" "$(fact_value)" '{"code":"execute-stopped"}'
+mk; wr execute run-7
+rec 'execute-flow blocked: a finding'
+check "run id: a blocked outcome carries its run's id" "$(fact_value)" '{"code":"execute-blocked","run_id":"run-7"}'
+rec 'execute-flow stopped: by hand'
+check "run id: a stop recorded while a blocked run is still open carries that run's id" "$(fact_value)" '{"code":"execute-stopped","run_id":"run-7"}'
+mk
+got="$(python3 -I - "$NR" "$P" "$UA" <<'PY3'
+import importlib.util, json, os, sys
+s = importlib.util.spec_from_file_location("nr", sys.argv[1]); nr = importlib.util.module_from_spec(s); s.loader.exec_module(nr)
+nr.ST = nr.load("toolkit_state", "state.py")
+nr.ST.now_ts = lambda: "2026-06-15T12:00:00Z"
+os.environ["CLAUDE_CODE_SESSION_ID"] = sys.argv[3]
+plan = sys.argv[2]
+nr.ST.put([{"plan": plan, "kind": "flow-outcome", "value": {"code": "execute-finished", "run_id": "run-1"}}], "script", sys.argv[3], nr.ST.BUSY_MS)
+nr.ST.put([{"plan": plan, "kind": "workflow-run", "value": {"family": "execute", "run_id": "run-2", "script": "toolkit:execute-runner"}}],
+          "script", "", nr.ST.BUSY_MS)
+outs = nr.ST.get({"plan": plan, "kind": "flow-outcome"}, True)[0]
+runs = nr.ST.get({"plan": plan, "kind": "workflow-run"}, True)[0]
+print(len({r["at"] for r in outs + runs}), len(outs) + len(runs))
+PY3
+)"
+check "same second: the seeded finished outcome and the later run fact carry one equal at" "$got" "1 2"
+rec 'execute-flow run started'
+check "same second: the started outcome takes the run fact written after the finished outcome in the same second" "$(fact_value)" '{"code":"execute-started","run_id":"run-2"}'
+mk; mkdir -p "$T/$UA/scratchpad"; : > "$T/$UA/scratchpad/execute-runner.js"; wr execute run-7 "$UA" "$T/$UA/scratchpad/execute-runner.js"
+print_
+code_ok "run status: a workflow-run fact with a scratchpad script path prints PRINTED" PRINTED
+lacks "run status: the block holds no Workflow run line" "$(blk)" "Workflow run"
+check "run status: no text of the note matches the session uuid form" "$(python3 -I - "$STATE" "$NOTE" <<'PY3'
+import importlib.util, re, sys
+s = importlib.util.spec_from_file_location("st", sys.argv[1]); st = importlib.util.module_from_spec(s); s.loader.exec_module(st)
+print(len(re.compile(st.UUID_RE.pattern.replace("\\Z", ""), re.I).findall(open(sys.argv[2], encoding="utf-8").read())))
+PY3
+)" 0
 
 # lines files
 mk; lf; printf -- '- Launch: execute run, run run-1\n- Changed path: src/a.py\n' > "$LF"; before="$(sha "$NOTE")"

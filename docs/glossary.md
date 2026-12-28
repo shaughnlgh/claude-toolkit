@@ -53,7 +53,7 @@ The fixed code a flow records in the [state file](#state-file) when it writes it
 
 ### flow-run-options
 
-The file at `<scratchpad>/flow-run-options` that caches a plan note's run option keys for the session. Its first line is `plan: <slug>`, naming the plan it serves, and a flow reads it only for that plan. One `key: value` line follows per key. A missing file means unasked. A missing, empty, or unrecognised `ceiling` line reads as `none`. On work with no plan note, the file holds a blank `plan:` line followed by the testing gate's `tests:` line, the ticket question's `ticket:` and `ticket_work:` lines, or both, and no plan flow reads it. A resumed session keeps its scratchpad and so keeps the cache. A new session reads the plan note.
+The file at `<scratchpad>/flow-run-options` that caches a plan note's run option keys for the session. Its first line is `plan: <slug>`, naming the plan it serves, and a flow reads it only for that plan. One `key: value` line follows per key. A missing file means unasked. A missing, empty, or unrecognised `ceiling` line reads as `none`. On work with no plan note, the file holds a blank `plan:` line followed by the testing gate's `tests:` line, the ticket question's `ticket:` and `ticket_work:` lines, or both, and no plan flow reads it. A resumed session keeps its scratchpad and so keeps the cache. A new session reads the plan note. `run-options.py` is its only writer. See [scripts](scripts.md#run-optionspy).
 
 ### Grill check
 
@@ -126,6 +126,10 @@ The one-line statement of the outcome as the grill understands it, always shown 
 ### Outside writer's line
 
 A note line or summary that a tool outside the toolkit writes, which a flow reads as text because that writer records no fact. The one such line is the `start-work:` summary. See [the note line kinds](context/context-note-line-kinds.md#outside-writers-lines).
+
+### Owed question
+
+A run option question that `run-options.py owed` prints for a plan because the note and a cache for the same plan leave its keys missing. See [scripts](scripts.md#run-optionspy).
 
 ### Pack
 
@@ -238,6 +242,10 @@ The state file's record that a lead started a worker session, keyed by the worke
 ### Worker session
 
 A background session a lead spawns with `claude --bg` on the user's typed yes, named `worker-<type>-<key>`, which reports to its lead by message. It has one job, which its template states as its sole purpose, so a later phase runs in a fresh worker session of that phase's type, and only a ship worker merges. See [ADR 0030](decisions/0030-one-job-per-worker.md). It is not a subagent: the doctrine's plain word "worker" names a subagent. The lead removes it with `worker-remove.sh`, which runs `claude stop` and `claude rm`, once it accepts its report, and a plan worker once the user approves the plan or drops it.
+
+### Workflow run fact
+
+The state file fact of kind `workflow-run` that holds the run id and script path of a plan's latest workflow run of one family, written only by `run-files.py`. See [ADR 0046](decisions/0046-workflow-run-ids-are-state-facts.md).
 
 ### Worktree fact
 

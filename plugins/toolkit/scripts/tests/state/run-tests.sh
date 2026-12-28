@@ -216,7 +216,7 @@ lead-watch-state	1	hook,script	empty	empty	lead_session	0	lead-watch-state expec
 KINDS_EOF
 )"
 run st kinds
-check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	')" "$EARLIER_KINDS"
+check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	' -e '^workflow-run	')" "$EARLIER_KINDS"
 labels="$(python3 -I -c 'import importlib.util,sys
 spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print("\n".join(k["label"] for k in m.KINDS.values() if "label" in k))' "$STATE")"
@@ -351,7 +351,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 17" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 18" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -897,6 +897,7 @@ fresh; SW="$T/sw-repo"; git init -q "$SW"
 SWV="{\"worktree\":\"$SW/.claude/worktrees/fixture-plan\"}"
 SID=fixture-session
 expect REFUSED_WRITER "seat-worktree refuses a script put from the command line, which only worktree-fact.py record writes" put --plan fixture-plan --kind seat-worktree --repo "$SW" --value "$SWV" --writer script
+check "seat-worktree's command-line refusal detail names worktree-fact.py record, which asks the user" "${STATUS#REFUSED_WRITER }" "seat-worktree is written only by worktree-fact.py record, which asks the user"
 check "seat-worktree's command-line put writes nothing" "$(if [ -e "$D/state.db" ]; then rows "$D/state.db"; else echo 0; fi)" "0"
 check "seat-worktree accepts a script fact through put in process, as worktree-fact.py record writes it" "$(inproc_seat "$SW" "$SW/.claude/worktrees/fixture-plan")" "1"
 run st get --plan fixture-plan --kind seat-worktree
@@ -925,6 +926,13 @@ run st prune --plan "x/scripts/state.py get y"
 check "prune with a toolkit script path in --plan is refused with every plan's fact count unchanged" \
   "$STATUS $(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")" "$PATHREF $counts"
 expect PRUNED "prune with a plain plan name still prunes" prune --plan other-plan
+
+# workflow-run refuses a command-line put with its own writer in the detail
+fresh; SID=6f1c2a4e-8b3d-4e5f-9a7b-0c1d2e3f4a5b
+run st put --plan fixture-plan --kind workflow-run --value '{"family":"execute","run_id":"run-1","script":"x/workflows/execute-runner.js"}' --writer script
+{ [ "$STATUS $(if [ -e "$D/state.db" ]; then rows "$D/state.db"; else echo 0; fi)" = "REFUSED_WRITER workflow-run is written only by run-files.py record, which a flow runs at each workflow launch 0" ] && want_code REFUSED_WRITER; } \
+  && ok "workflow-run refuses a command-line script put, names run-files.py record and writes no row" || no "workflow-run refuses a command-line script put, names run-files.py record and writes no row" "$STATUS (exit $CODE)"
+SID=""
 
 # outcomes
 listed="$(python3 -I "$STATE" --outcomes)"

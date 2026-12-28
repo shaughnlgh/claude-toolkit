@@ -45,7 +45,7 @@ source_refs:
 
 ## Session scratchpad library
 
-- `hooks/lib/session-scratchpad.sh` is the only file that holds the `/tmp/claude-<uid>/*/<session_id>/scratchpad` glob and the `flow-run-options` cache file name. `session_scratchpads` prints nothing for an id that is not a plain id, `session_scratch_file` picks the newest file across slug directories, and `session_run_options_file` names the cache. `agent-model.sh` and `session-start.sh` both source the file, so both hooks read the same cache.
+- `hooks/lib/session-scratchpad.sh` is the only file that holds the `/tmp/claude-<uid>/*/<session_id>/scratchpad` glob and the `flow-run-options` cache file name. `session_scratchpads` prints nothing for an id that is not a plain id, `session_scratch_file` picks the newest file across slug directories, and `session_run_options_file` names the cache. `agent-model.sh` and `session-start.sh` both source the file, so both hooks read the same cache. `scripts/run-options.py` reads the cache file name from the file's `RUN_OPTIONS_FILE=` line, so the script writes the cache the hooks read.
 - Both hooks source the library from their own directory. When the source fails, `agent-model.sh` adds nothing and says so in a `systemMessage`, and `session-start.sh` sets `SCRATCHPAD_LIB_MISSING`, which on a compaction adds a context line saying the handoff and the run options ceiling were not reinjected.
 - On a compaction, `session-start.sh` reads the cache for the ceiling through `session_run_options_file` only when it found a session scratchpad, which sets `SCRATCH`. The `TOOLKIT_COMPACT_HANDOFF` path leaves `SCRATCH` empty, so a run on that path reads no ceiling. The agent model list reads the cache on every trigger, so it resolves the same values the hook applies.
 
