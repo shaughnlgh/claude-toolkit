@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # Prints an execute-runner Workflow run's checkpoint from its journal. Usage: run-checkpoint.py [--from <label>] [--tree-hash <hash12>] [--replay <out.js> --plan <planName> --repo-root <path>] -- <folder>..., absolute run folders oldest first.
-# Exit 1: --replay refused, a --from label with no recorded stage or one naming the verify:untested child, a --tree-hash the newest run's diff:blocked capture does not hold, or a folder that is not <slug>/<session id>/subagents/workflows/<runId> under ~/.claude/projects. Exit 2: --replay without --plan and --repo-root, --replay with --from but no --tree-hash, a malformed --from or --tree-hash, an unreadable journal or summary, a non-JSON line before the last, or an entry missing a field read here. Exit 3: the newest run may still be live.
+# Exit 1: --replay refused, a --from label with no recorded stage or one naming the verify:untested child, a --tree-hash the newest run's diff:blocked capture does not hold, or a folder that is not <slug>/<session id>/subagents/workflows/<runId> under the projects root. Exit 2: --replay without --plan and --repo-root, --replay with --from but no --tree-hash, a malformed --from or --tree-hash, an unreadable journal or summary, a non-JSON line before the last, or an entry missing a field read here. Exit 3: the newest run may still be live.
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -21,6 +22,10 @@ WRITER = re.compile(r"(edit:check|implement:[0-9]+|fix:.+|doc:pass)\Z")
 LABEL = re.compile(r"[a-z][a-z0-9-]*(:[a-z0-9-]+)*\Z")
 HASH12 = re.compile(r"[0-9a-f]{12}\Z")
 
+_spec = importlib.util.spec_from_file_location("toolkit_state", os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.py"))
+ST = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ST)
+
 
 def fail(reason, code):
     print("refused: " + reason, file=sys.stderr)
@@ -34,7 +39,7 @@ def run_id(folder):
 def checked(folder):
     if not folder.startswith("/"):
         fail("%s is not an absolute run folder path" % folder, 1)
-    root = os.path.realpath(os.path.expanduser("~/.claude/projects"))
+    root = os.path.realpath(ST.projects_dir())
     real = os.path.realpath(folder)
     parts = os.path.relpath(real, root).split(os.sep)
     if len(parts) != 5 or parts[2:4] != ["subagents", "workflows"] or any(x in ("", ".", "..") for x in parts):

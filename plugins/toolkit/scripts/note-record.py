@@ -39,6 +39,7 @@ BLOCK_LINE_STARTS = ("- ", "  - ") + tuple(OUTCOME_WORDS.values()) + (NO_OUTCOME
 # A printed permission line could read as a grant to a person or a model, and a workflow run's script path can hold a session uuid.
 LEFT_OUT = ("flow-outcome", "merge-permission-recorded", "workflow-run")
 AFTER_PUT = "the flow-outcome fact is written and the note is not, run the same call again"
+NOTE_EXISTS = "a note already sits at this path, nothing was written"
 HEADING_RE = re.compile(r"##\s")
 ST = VP = UUID_ANY = MARKER = None
 STATE_ERRORS: tuple = ()
@@ -336,21 +337,29 @@ def compose(fm_lines, body) -> str:
 
 
 def write_note(note, text):
-    rel, root = note["rel"], note["root"]
+    """Replaces the note read as note, or creates note["rel"] under the notes root when note["sha"] is None."""
+    rel, root = note["rel"], note.get("root") or notes_root()
+    dest = os.path.join(root, rel)
+    if note["sha"] is None and os.path.lexists(dest):
+        raise Stop("NOTE_EXISTS", NOTE_EXISTS)
     tmp = os.path.join(os.path.dirname(rel), os.path.basename(rel)[:-len(".md")] + ".record.tmp.md")
     tmp_abs = os.path.join(root, tmp)
     if os.path.lexists(tmp_abs):
         os.remove(tmp_abs)
     with open(tmp_abs, "xb") as f:
-        f.write((text.replace("\n", "\r\n") if note["crlf"] else text).encode("utf-8"))
+        f.write((text.replace("\n", "\r\n") if note.get("crlf") else text).encode("utf-8"))
     try:
         seam = os.environ.get("TOOLKIT_NOTE_RECORD_TEST_BETWEEN", "") if ST.test_seams_on() else ""
         if seam:
             subprocess.run(shlex.split(seam), stdout=subprocess.DEVNULL)
-        with open(os.path.join(root, rel), "rb") as f:
-            if hashlib.sha256(f.read()).hexdigest() != note["sha"]:
-                raise Stop("NOTE_CHANGED", "the note changed between this call's read and its write, nothing was written to it, run the same "
-                           "call again")
+        if note["sha"] is None:
+            if os.path.lexists(dest):
+                raise Stop("NOTE_EXISTS", NOTE_EXISTS)
+        else:
+            with open(dest, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != note["sha"]:
+                    raise Stop("NOTE_CHANGED", "the note changed between this call's read and its write, nothing was written to it, run the "
+                               "same call again")
         moved = subprocess.run(["bash", os.path.join(HERE, "vault-fs.sh"), "mv", tmp, rel], stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, universal_newlines=True)
         if moved.returncode != 0:

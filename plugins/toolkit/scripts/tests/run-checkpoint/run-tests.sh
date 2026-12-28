@@ -12,6 +12,7 @@ no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 T="$(mktemp -d -t run-checkpoint.XXXXXX)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
+unset TOOLKIT_PROJECTS_DIR CLAUDE_CONFIG_DIR
 S="$HOME/.claude/projects/-tmp-repo/sess"; mkdir -p "$S/workflows"
 mkdir -p "$T/plugin/scripts" "$T/bare" "$T/repo"; : > "$T/plugin/scripts/vault-fs.sh"
 
@@ -344,6 +345,27 @@ run "$U" --from review:code-reviewer --tree-hash ffffffffffff --replay "$T/out/c
 rm -f "$T/out/copy.js"
 run "$U" --from review:untested:verify --tree-hash ffffffffffff --replay "$T/out/copy.js" "${PLAN[@]}"
 refused 1 'the verify:untested child is not a resume point' && ok "review cut: --from review:untested:verify exits 1 with no replay copy written" || no "review cut at the untested child (rc=$RC): $(cat "$T/err")"
+
+C="$T/config"; CS="$C/projects/-tmp-repo/sess"; mkdir -p "$CS/workflows" "$CS/subagents/workflows/wf_cfg"
+{ started cf1 plan:index Prep; result cf1 '{"sha256":"cf"}'; } > "$CS/subagents/workflows/wf_cfg/journal.jsonl"
+summary wf_cfg killed; mv "$S/workflows/wf_cfg.json" "$CS/workflows/wf_cfg.json"
+OUT="$(CLAUDE_CONFIG_DIR="$C" python3 "$CP" "$CS/subagents/workflows/wf_cfg" 2>"$T/err")"; RC=$?
+[ "$RC.$(q '(d["done"], [r["status"] for r in d["runs"]])')" = "0.(1, ['killed'])" ] && ok "a run folder under the CLAUDE_CONFIG_DIR projects root is accepted" || no "config root folder (rc=$RC): $(cat "$T/err") $OUT"
+cp -Rp "$CS/subagents/workflows/wf_cfg" "$S/subagents/workflows/wf_cfg"
+OUT="$(CLAUDE_CONFIG_DIR="$C" python3 "$CP" "$S/subagents/workflows/wf_cfg" 2>"$T/err")"; RC=$?
+refused 1 'not a run folder' && ok "with CLAUDE_CONFIG_DIR set, the same run folder under the home projects root is refused" || no "home root under config dir (rc=$RC): $(cat "$T/err")"
+OUT="$(TOOLKIT_PROJECTS_DIR="$C/projects" python3 "$CP" "$CS/subagents/workflows/wf_cfg" 2>"$T/err")"; RC=$?
+[ "$RC.$(q '(d["done"], [r["status"] for r in d["runs"]])')" = "0.(1, ['killed'])" ] && ok "a run folder under the TOOLKIT_PROJECTS_DIR projects root is accepted" || no "projects dir root folder (rc=$RC): $(cat "$T/err") $OUT"
+
+# Several repos: a session started in a parent folder of two repos runs under that folder's slug, and a repo slug beside it holds another session's run of the same id.
+PS="$HOME/.claude/projects/-tmp-work/sess-parent"; RS="$HOME/.claude/projects/-tmp-work-repo-a/sess-repo"
+mkdir -p "$PS/workflows" "$PS/subagents/workflows/wf_multi" "$RS/workflows" "$RS/subagents/workflows/wf_multi"
+{ started mp1 plan:index Prep; result mp1 '{"sha256":"mp"}'; } > "$PS/subagents/workflows/wf_multi/journal.jsonl"
+{ started mr1 plan:index Prep; result mr1 '{"sha256":"mr"}'; } > "$RS/subagents/workflows/wf_multi/journal.jsonl"
+summary wf_multi completed; mv "$S/workflows/wf_multi.json" "$PS/workflows/wf_multi.json"
+summary wf_multi killed; mv "$S/workflows/wf_multi.json" "$RS/workflows/wf_multi.json"
+run "$PS/subagents/workflows/wf_multi"
+[ "$RC.$(q '[r["status"] for r in d["runs"]]')" = "0.['completed']" ] && ok "several repos: a session started in the parent folder reads its own run summary, not the repo slug's" || no "several repos (rc=$RC): $(cat "$T/err") $OUT"
 
 echo "RESULT: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

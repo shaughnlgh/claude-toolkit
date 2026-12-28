@@ -54,6 +54,8 @@ rf path --family plan-flow --plan "$P" --scratchpad "$(pad "$A")" --file args
 line_ok "path: the plan flow's args file sits in the session's scratchpad" "PATH $(pad "$A")/plan-flow-$P.args.json"
 rf path --family seat --plan "$P" --scratchpad "$(pad "$A")" --file return
 line_ok "path: the seat run's return file sits in the session's scratchpad" "PATH $(pad "$A")/seat-run-$P.return"
+rf path --family plan-flow --plan "$P" --scratchpad "$(pad "$A")" --file result
+line_ok "path: the plan flow's result file sits in the session's scratchpad" "PATH $(pad "$A")/plan-flow-$P.result.json"
 rf path --family execute --plan "$P" --scratchpad "$(pad "$A")" --file args
 code_ok "path: execute has no args file" REFUSED_VALUE
 rf path --family plan-flow --plan "$P" --scratchpad "$(pad "$B")" --file args
@@ -91,6 +93,18 @@ code_ok "check: an args file that holds a JSON list is a bad file" BAD_FILE
 rm -f "$ARGS"
 rf check --family plan-flow --plan "$P" --scratchpad "$(pad "$A")" --file args
 line_ok "check: a missing args file is no file" "NO_FILE $ARGS"
+
+RES="$(pad "$A")/plan-flow-$P.result.json"
+chk_res() { printf '%s' "$1" > "$RES"; rf check --family plan-flow --plan "$P" --scratchpad "$(pad "$A")" --file result; }
+chk_res '{"planName":"p","result":{"plan":"p"}}'
+line_ok "check: a result file with a string planName and an object result passes and prints its sha256" "CHECKED $(shasum -a 256 "$RES" | awk '{print $1}')"
+chk_res '{"planName":"p","result":"text"}'
+code_ok "check: a result file whose result is not an object is a bad file" BAD_FILE
+chk_res '{"result":{}}'
+code_ok "check: a result file with no planName is a bad file" BAD_FILE
+chk_res 'not json'
+code_ok "check: a result file that is not JSON is a bad file" BAD_FILE
+rm -f "$RES"
 
 chk_ret "$T\n"
 line_ok "check: a return file naming an existing directory passes and prints its sha256" "CHECKED $(shasum -a 256 "$RET" | awk '{print $1}')"

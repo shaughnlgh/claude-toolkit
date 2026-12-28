@@ -497,6 +497,17 @@ expect ADOPTED "adopt: an unrecorded row whose string first prompt names another
 check "adopt: the unrecorded row's entry takes the plan from the note name and that lead as spawner and from_session" \
   "$(fv worker-entry 0 worker_session name type plan lead_session spawned_by from_session event cwd)|$(lastw worker-entry)" \
   "$W5 worker-plan-e plan alpha $L $L2 $L2 adopted $T/work|person $L"
+# Projects root: the same worker's transcript under the home folder names another lead, so only the CLAUDE_CONFIG_DIR root gives L2.
+orphan_case "$(arow "$W5" worker-plan-e)"; first_prompt "$W5" worker-plan-e "$L2" "/notes/plan - alpha.md"
+P="$HOME/.claude/projects/-work"; first_prompt "$W5" worker-plan-e "$L3" "/notes/plan - alpha.md"; P="$C/config/projects/-work"
+run wr "${ADOPT5[@]}"
+check "projects root: with TOOLKIT_PROJECTS_DIR unset, adopt reads the transcript under the CLAUDE_CONFIG_DIR projects root" "$(fv worker-entry 0 spawned_by)" "$L2"
+rm -f "$HOME/.claude/projects/-work/$W5.jsonl"
+# Several repos: the session started in the parent folder of two repos keeps its transcript under that folder's slug, and a repo slug beside it holds another session's.
+orphan_case "$(arow "$W5" worker-plan-e)"; first_prompt "$W5" worker-plan-e "$L2" "/notes/plan - alpha.md"
+P="$C/config/projects/-work-shop"; first_prompt "$W6" worker-plan-f "$L3" "/notes/plan - beta.md"; P="$C/config/projects/-work"
+run wr "${ADOPT5[@]}"
+check "several repos: a worker started in a parent folder of several repos reads its own transcript under that folder's slug" "$(fv worker-entry 0 spawned_by plan)" "$L2 alpha"
 orphan_case "$(arow "$W5" worker-plan-e)"
 jq -cn --arg t "$(prompt_text worker-plan-e "$L2" "/notes/plan - alpha.md")" '{type: "user", uuid: "dddddddd-0000-4000-8000-000000000001", message: {role: "user", content: [{type: "text", text: $t}]}}' > "$P/$W5.jsonl"
 expect ADOPTED "adopt: a first prompt as an array whose first text item holds it prints ADOPTED" "${ADOPT5[@]}"

@@ -90,6 +90,7 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`context-model-routing.md`](context/context-model-routing.md): Model routing.
 - [`context-note-line-kinds.md`](context/context-note-line-kinds.md): Note line kinds.
 - [`context-plan-note-section-checks.md`](context/context-plan-note-section-checks.md): Plan note section checks.
+- [`context-planning-scripts.md`](context/context-planning-scripts.md): Planning scripts.
 - [`context-plugin-packaging.md`](context/context-plugin-packaging.md): Plugin packaging.
 - [`context-review-scoring.md`](context/context-review-scoring.md): Review scoring.
 - [`context-run-rulings.md`](context/context-run-rulings.md): Run rulings reader.

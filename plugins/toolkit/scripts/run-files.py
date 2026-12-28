@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # toolkit-outcomes
-# Names and checks the plan flow's args file and the seat run's return file, and records each workflow run as a state file fact.
+# Names and checks the plan flow's args and result files and the seat run's return file, and records each workflow run as a state file fact.
 # Prints one status line, an outcome code then detail. Usage and codes in docs/scripts.md and on --outcomes.
 from __future__ import annotations
 
@@ -24,7 +24,8 @@ SUBCOMMANDS = {"path": ("PATH", "REFUSED_VALUE", "REFUSED_SCRATCHPAD"),
                "clear": ("CLEARED", "NO_RUN", "REFUSED_VALUE", "REFUSED_SCRATCHPAD", "BUSY", "STATE_UNREADABLE", "STATE_REFUSED"),
                "show": ("RUN", "NO_RUN", "REFUSED_VALUE", "STALE_SCRIPT", "STATE_UNREADABLE")}
 FAMILIES = ("execute", "seat", "plan-flow")
-FILES = {("plan-flow", "args"): "plan-flow-%s.args.json", ("seat", "return"): "seat-run-%s.return"}
+FILES = {("plan-flow", "args"): "plan-flow-%s.args.json", ("plan-flow", "result"): "plan-flow-%s.result.json",
+         ("seat", "return"): "seat-run-%s.return"}
 # plan-builder.js's args message holds the same keys, and verify.sh holds the two equal.
 ARGS_REQUIRED = ("brief", "repoRoot", "repoName", "planName", "recallHits", "models")
 ARGS_OPTIONAL = ("knownEvidence", "approveIf", "maxRounds", "discoveryOnly", "skipDiscovery", "grill")
@@ -160,6 +161,15 @@ def check_args(data):
             raise Stop("BAD_FILE", "the args file's %s must be %s" % (key, "a non-empty JSON object" if key == "models" else "a non-empty string"))
 
 
+def check_result(data):
+    try:
+        obj = json.loads(data.decode("utf-8"))
+    except ValueError as e:
+        raise Stop("BAD_FILE", "the result file is not JSON: %s" % e) from None
+    if not (isinstance(obj, dict) and isinstance(obj.get("planName"), str) and isinstance(obj.get("result"), dict)):
+        raise Stop("BAD_FILE", "the result file must hold a JSON object with a string planName and an object result")
+
+
 def check_return(data):
     try:
         lines = data.decode("utf-8").splitlines()
@@ -180,7 +190,7 @@ def cmd_check(args):
             data = f.read()
     except OSError as e:
         raise Stop("ENV", "%s: %s: %s" % (path, type(e).__name__, e)) from None
-    (check_args if args.file == "args" else check_return)(data)
+    {"args": check_args, "result": check_result}.get(args.file, check_return)(data)
     return "CHECKED", hashlib.sha256(data).hexdigest()
 
 

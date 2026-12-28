@@ -48,7 +48,7 @@ Assemble, in conversation: verified facts with file:line refs, corrections (the 
 
 ## 3. Route — present, confirm, then invoke
 
-**Brief note.** Before the route question, write the brief note at `<date>-<brief-name>/brief - <brief-name>.md` in the vault project folder. Derive `<brief-name>` as `plan-guide` § Plan name derivation derives a plan name, vault-unique, and write the file by plan-guide's atomic write rule. Then run `python3 <plugin-root>/scripts/validate-brief.py '<brief note>'` and require exit 0. The frontmatter is:
+**Brief note.** Before the route question, write the brief note at `<date>-<brief-name>/brief - <brief-name>.md` in the vault project folder. Derive `<brief-name>` with `python3 -I <plugin-root>/scripts/plan-naming.py name --check-vault --kind brief --words '<words that name the work>'`, adding `--ticket '<ticket>'` when the brief names one, as `plan-guide` § Plan name derivation says: `NAME` prints the name, `TAKEN` names the plan or brief note that already holds it, so derive a more specific name and run the call again, and `VAULT_UNREADABLE`, REFUSED_VALUE and ENV_OLD stop with the status line quoted. Write the file by plan-guide's atomic write rule. Then run `python3 <plugin-root>/scripts/validate-brief.py '<brief note>'` and require exit 0. The frontmatter is:
 
     type: brief
     brief: <brief-name>
