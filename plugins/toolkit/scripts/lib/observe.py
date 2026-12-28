@@ -28,10 +28,11 @@ READS = {
             ('status', '--porcelain', '-uall', '-z', '--', '<pathspecs>'), ('ls-tree', '-r', '--name-only', '<ref>', '--', '<paths>'),
             ('ls-tree', '--name-only', '<ref>', '--') + TEMPLATE_DIRS,
             ('show', '<rev-path>')),
-    'gh': (('pr', 'view', '<branch>', '--json', 'number,url,state,mergeCommit'), ('release', 'view', '<tag>')),
+    'gh': (('pr', 'view', '<branch>', '--json', 'number,url,state,mergeCommit,headRefOid'), ('release', 'view', '<tag>')),
     'glab': (('mr', 'list', '--source-branch', '<branch>', '--all', '-F', 'json'), ('api', 'projects/:id'), ('release', 'view', '<tag>')),
     'state': (('get', '--plan', '<slug>', '--kind', 'flow-outcome', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--format', 'json'),
+              ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--history', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-post-merge-state', '--key', '<sha>', '--key', '<name>', '--repo', '<abs>', '--format', 'json')),
 }
 # The git calls state.py makes on its own to resolve --repo. A suite case holds the state child's git calls to this list.

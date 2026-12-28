@@ -79,18 +79,21 @@ RUN_OPTION_KEYS = list(RUN_OPTION_VALUES) + list(MODEL_KEYS) + ["verifier_effort
 # Keys whose structure the validator actually checks. Anything else is unknown
 # metadata (another tool that writes plan notes may add e.g. worklogs, tracking, mockups): its indented
 # block is consumed opaquely and tolerated, however it is shaped.
-# Per-plan overrides of the repo's `Base branch:` and `MR reviewer:` lines (plan-guide SKILL.md, Repo overrides).
+# Per-plan overrides of the repo's `Base branch:`, `MR reviewer:` and `MR review comment:` lines (plan-guide SKILL.md, Repo overrides).
 REPO_OVERRIDE_RES = {
     "base_branch": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$"),
     "mr_reviewer": re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$"),
+    "review_comment": re.compile(r"^[A-Za-z0-9@][A-Za-z0-9 @._/-]{0,199}$"),
 }
+# A plan-wide key, not a run option, so run-options.py never asks for it.
+PLAN_TEXT_VALUES = {"public_text": {"strict"}}
 # route, approval and brief keys (orchestration doctrine). Optional, checked only when non-blank.
 # The two old route values read as execute.
 ROUTES = {"plan", "execute", "direct-chain", "direct-drive"}
 APPROVED_BY_RE = re.compile(r"^(user|lead-grant-[0-9]{4}-[0-9]{2}-[0-9]{2})$")
 ROUTE_KEYS = ["route", "approved_by", "brief"]
 VALIDATED_KEYS = (set(REQUIRED_KEYS) | {"parent"} | set(RUN_OPTION_KEYS) | set(REPO_OVERRIDE_RES)
-                  | set(ROUTE_KEYS))
+                  | set(PLAN_TEXT_VALUES) | set(ROUTE_KEYS))
 
 
 def die(msg):
@@ -477,6 +480,10 @@ def check_run_options(fm, violations):
             continue
         if not isinstance(v, str) or not pattern.match(v) or ".." in v:
             violations.append(f"{key}: must match {pattern.pattern} with no '..', got {v!r}")
+    for key, allowed in PLAN_TEXT_VALUES.items():
+        v = fm.get(key, "")
+        if v != "" and (not isinstance(v, str) or v not in allowed):
+            violations.append(f"{key}: must be one of {', '.join(sorted(allowed))}, got {v!r}")
 
 
 def brief_exists(path, name):

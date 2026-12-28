@@ -21,7 +21,7 @@ The worker session `worker-build-<key>` that runs straight to execute in a workt
 
 ### Ceiling
 
-The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also reads the post-merge runs before the tag stage and runs the ship runner's cleanup after the merge, which removes the plan's worktree, switches a main checkout on the plan branch to the target branch, the base branch when one is named and else the default branch, fast-forwards a main checkout on the target branch, and deletes the merged branch. Defined in `skills/plan-guide/SKILL.md` § Run options.
+The `ceiling` run option on a plan note: `none`, `mr`, or `merge`. It is the stage the ship flow stops at and the limit on what any flow may do in git. `merge` with `tag_merge: true` adds the tag stage, which the ship runner calls `release` internally and which also creates the host release entry for the tag. `merge` also reads the post-merge runs before the tag stage and runs the ship runner's cleanup after the merge, which removes the plan's worktree, switches a main checkout on the plan branch to the target branch, the base branch when one is named and else the default branch, fast-forwards a main checkout on the target branch, deletes the merged branch locally, and keeps the remote branch, for which the report hands a delete that names the merged head. Defined in `skills/plan-guide/SKILL.md` § Run options.
 
 ### Closing step
 
@@ -139,6 +139,10 @@ The prepared material an agent receives so that it does not search for it.
 
 A [fact kind](#fact-kind) that records something the user said, such as a review or a raised cap. The lead records it only on the user's own typed words, and it is never a permission source.
 
+### Plan paths
+
+The paths the ship runner's merge gate lets a fix commit change: the files of every [record commit](#record-commit) plus the current shipping record's paths. See [ADR 0047](decisions/0047-the-merge-gate-reads-plan-paths-from-record-commits.md).
+
 ### Plan worktree
 
 The worktree the lead creates with `git worktree add` under `.claude/worktrees/<planName>` from the main checkout, or under ceiling `none` hands the command to the user. It outlives its workers until the closing step. See [ADR 0020](decisions/0020-lead-owns-plan-worktrees.md).
@@ -158,6 +162,10 @@ The script output that quotes the user's own typed turns and answered question f
 ### Receipt
 
 The state file's record that a worker's model received a lead message, observed from the worker's transcript by script. See [ADR 0036](decisions/0036-receipts-are-observed-not-reported.md).
+
+### Record commit
+
+A commit the ship runner's commit stage made from a shipping record, as the `ship-commit` fact history lists them. A commit made by a fix stage of the runner is never a record commit.
 
 ### Remember guard
 

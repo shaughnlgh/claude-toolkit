@@ -75,6 +75,9 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0044`](decisions/0044-the-plan-note-shows-a-status-block-printed-from-the-state-file.md): The plan note shows a status block printed from the state file.
 - [`0045`](decisions/0045-flows-route-on-the-flow-outcome-fact.md): Flows route on the flow-outcome fact. Amends [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md).
 - [`0046`](decisions/0046-workflow-run-ids-are-state-facts.md): Workflow run ids are state facts.
+- [`0047`](decisions/0047-the-merge-gate-reads-plan-paths-from-record-commits.md): The merge gate reads plan paths from record commits.
+- [`0048`](decisions/0048-the-ship-runner-keeps-the-remote-branch.md): The ship runner keeps the remote branch. Amends [`0006`](decisions/0006-ship-flow-merges-unattended.md).
+- [`0049`](decisions/0049-public-text-strict-stops-the-carried-commit-for-a-read.md): Public text strict stops the carried commit for a read.
 
 ## Context notes
 

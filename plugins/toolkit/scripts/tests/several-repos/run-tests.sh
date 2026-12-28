@@ -51,6 +51,7 @@ T_BRSHA="git rev-parse 'refs/heads/<branch>'"
 T_ANC="git merge-base --is-ancestor <branch sha> <merged sha>"
 T_BRC="git config --remove-section 'branch.<branch>'"
 T_NOHEAD="hand no local branch delete and no config remove"
+T_RDEL="git push --force-with-lease='refs/heads/<branch>:<head sha>' origin --delete '<branch>'"
 T_LIST='git worktree list --porcelain'
 T_PROBE="cd '<project wt>' && printf '%s\n' '<payload>' | CLAUDE_PROJECT_DIR='<main>' sh -c '<hook command>'"
 T_PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"<m>/composer.json"}}'
@@ -70,7 +71,7 @@ for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_H
   "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE" "$T_BASEWARN"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
-for t in "$T_WRM" "$T_BRD" "$T_BRC" "$T_NOHEAD" "$T_ORDER"; do  # ship-flow section 9 cleanup commands
+for t in "$T_WRM" "$T_BRD" "$T_BRC" "$T_NOHEAD" "$T_ORDER" "$T_RDEL"; do  # ship-flow section 9 cleanup commands
   grep -qF -- "$t" "$SHIP" || missing="$missing [$t]"
 done
 for t in "$T_BRSHA" "$T_ANC"; do  # plan-guide Closing step item 3 head read on a note with no PR or MR
@@ -432,6 +433,31 @@ runin "$SR_MAIN2" "$T_BASEWARN"
 newer=$(printf '%s\n' "$OUT" | awk 'NR == 1 { d = $2; o = $3 } NR == 2 && $1 != d && $2 != o { print $1 }')
 { [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "aaa "* ]] && [ -z "$newer" ]; } \
   && ok "a branch at the default branch's commit that sorts first takes the second line with the same commit, so no newer branch is named" || no "base warning read with a branch at the default's tip (rc=$RC): $OUT $(cat "$T/err")"
+
+# The handed remote delete names the sha it read, filled and run from each repo's own main checkout, each repo with its own bare origin.
+rdel() { runin "$1" "$(fill "$T_RDEL" "<branch>=$2" "<head sha>=$3")"; }
+lsr() { LS="$(git -C "$1" ls-remote --heads origin "$2" 2>"$T/lserr")"; LSRC=$?; }
+for i in 1 2; do
+  m="$SR_MAIN1"; w="$SR_WT1"; b="$SR_BRANCH1"
+  [ "$i" -eq 2 ] && m="$SR_MAIN2" w="$SR_WT2" b="$SR_BRANCH2"
+  git -C "$w" commit -q --allow-empty --no-verify -m plan && git -C "$w" push -q origin "$b"
+  lsr "$m" "$b"; read_sha="${LS%%[[:space:]]*}"
+  rdel "$m" "$b" "$read_sha"
+  lsr "$m" "$b"
+  { [ -n "$read_sha" ] && [ "$RC" -eq 0 ] && [ "$LSRC" -eq 0 ] && [ -z "$LS" ]; } \
+    && ok "the handed remote delete from the ${m##*/} main checkout deletes an unchanged branch tip and ls-remote prints nothing" || no "remote delete of an unchanged tip in ${m##*/} (rc=$RC, ls-remote rc=$LSRC): $LS $(cat "$T/err")"
+done
+git -C "$SR_WT1" commit -q --allow-empty --no-verify -m first && git -C "$SR_WT1" push -q origin "$SR_BRANCH1"
+lsr "$SR_MAIN1" "$SR_BRANCH1"; read_sha="${LS%%[[:space:]]*}"
+git -C "$SR_WT1" commit -q --allow-empty --no-verify -m later && git -C "$SR_WT1" push -q origin "$SR_BRANCH1"
+new_sha="$(git -C "$SR_WT1" rev-parse HEAD)"
+rdel "$SR_MAIN1" "$SR_BRANCH1" "$read_sha"
+lsr "$SR_MAIN1" "$SR_BRANCH1"
+{ [ -n "$read_sha" ] && [ "$read_sha" != "$new_sha" ] && [ "$RC" -ne 0 ] && [ "${LS%%[[:space:]]*}" = "$new_sha" ]; } \
+  && ok "the handed remote delete refuses a branch tip pushed after the read and the branch stays at the new sha" || no "remote delete of a moved tip (rc=$RC): $LS $(cat "$T/err")"
+rdel "$SR_MAIN2" "$SR_BRANCH2" "$(git -C "$SR_WT2" rev-parse HEAD)"
+{ [ "$RC" -ne 0 ] && grep -qF 'remote ref does not exist' "$T/err"; } \
+  && ok "the handed remote delete of a branch already gone exits non-zero with remote ref does not exist" || no "remote delete of a gone branch (rc=$RC): $(cat "$T/err")"
 
 # The commit stage's staged-removal read and existence tests, applied to the plan paths as the runner's brief says.
 CS="$T/commitstage"; git init -q "$CS"

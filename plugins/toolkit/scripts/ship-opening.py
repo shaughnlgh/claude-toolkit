@@ -29,14 +29,13 @@ COPY_SET = ('scripts/state.py', 'scripts/validate-plan.py', 'scripts/ship-openin
 FIELDS = ('name', 'result', 'root', 'main', 'worktree', 'branch', 'head', 'host', 'repoHeader', 'remotePath', 'defaultBranch',
           'baseBranch', 'reviewer', 'reviewComment', 'reviewBot', 'reviewStatuses', 'noCiConfig', 'noPostMergeCi', 'ciScripts',
           'template', 'templateText', 'tagTrigger', 'startAt', 'mr', 'mergedSha', 'tagName', 'recordedSha', 'merged', 'stopsAtMr',
-          'paths', 'dropped', 'stopsAtMrReasons', 'carriedCheck')
+          'paths', 'dropped', 'stopsAtMrReasons', 'carriedCheck', 'recordCommits', 'publicText')
 ACCEPTED = ('execute-finished', 'execute-finished-seat-fix', 'direct-finished', 'direct-finished-seat-fix', 'seat-finished',
             'ship-stopped-at-commit', 'ship-stopped', 'ship-finished', 'ship-finished-cleanup')
 EXECUTE_OWNED = ('execute-started', 'execute-blocked', 'execute-adjudicating', 'seat-started', 'seat-blocked')
 EXECUTE_ROUTES = ('execute', 'direct-drive', 'direct-chain')
 REF_RE = re.compile(r'[A-Za-z0-9._/][A-Za-z0-9._/-]*')
 REVIEWER_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
-COMMENT_RE = re.compile(r'[A-Za-z0-9@][A-Za-z0-9 @._/-]{0,199}')
 BOT_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*(\[bot\])?')
 STATUS_NAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,99}')
 TAG_RE = re.compile(r'v([0-9]+)[.]([0-9]+)[.]([0-9]+)')
@@ -429,7 +428,7 @@ def version(tag: str) -> tuple:
 def host_pr(rec: dict, cwd: str) -> dict | None:
     branch = rec['branch']
     if rec['host'] == 'github':
-        code, out, err = OBS.read('gh', cwd, ('pr', 'view', branch, '--json', 'number,url,state,mergeCommit'))
+        code, out, err = OBS.read('gh', cwd, ('pr', 'view', branch, '--json', 'number,url,state,mergeCommit,headRefOid'))
         if code == 1 and err.strip().startswith('no pull requests found'):
             return None
         if code != 0:
@@ -437,7 +436,7 @@ def host_pr(rec: dict, cwd: str) -> dict | None:
         pr = json.loads(out)
         state = {'OPEN': 'open', 'MERGED': 'merged'}.get(pr['state'])
         sha = (pr.get('mergeCommit') or {}).get('oid') or ''
-        return {'state': state, 'url': pr['url'], 'number': pr['number'], 'sha': sha} if state else None
+        return {'state': state, 'url': pr['url'], 'number': pr['number'], 'sha': sha, 'head': pr.get('headRefOid') or ''} if state else None
     code, out, err = OBS.read('glab', cwd, ('mr', 'list', '--source-branch', branch, '--all', '-F', 'json'))
     if code != 0:
         raise Stop('HOST_READ_FAILED', 'glab mr list %s: %s' % (branch, err.strip()))
@@ -445,7 +444,7 @@ def host_pr(rec: dict, cwd: str) -> dict | None:
         state = {'opened': 'open', 'merged': 'merged'}.get(mr.get('state'))
         if state:
             sha = mr.get('merge_commit_sha') or mr.get('squash_commit_sha') or mr.get('sha') or ''
-            return {'state': state, 'url': mr['web_url'], 'number': mr['iid'], 'sha': sha}
+            return {'state': state, 'url': mr['web_url'], 'number': mr['iid'], 'sha': sha, 'head': mr.get('sha') or ''}
     return None
 
 
@@ -476,7 +475,7 @@ def new_record(b: dict) -> dict:
     rec = dict.fromkeys(FIELDS)
     rec.update({'name': b['name'], 'main': b.get('main'), 'branch': b['branch'], 'worktree': '', 'reviewStatuses': [], 'ciScripts': [],
                 'noCiConfig': False, 'noPostMergeCi': False, 'merged': False, 'stopsAtMr': False, 'paths': [], 'dropped': [],
-                'recordedSha': '', 'stopsAtMrReasons': []})
+                'recordedSha': '', 'stopsAtMrReasons': [], 'recordCommits': [], 'publicText': None})
     return rec
 
 
@@ -496,8 +495,12 @@ def reads(ctx: dict, b: dict, rec: dict, cwd: str):
     if base and not REF_RE.fullmatch(base):
         raise Stop('BAD_VALUE', 'base branch %s fails the ref-name rule' % base)
     rec['baseBranch'] = base or None
+    note_comment = text_key(fm, 'review_comment') if mine else ''
+    if note_comment and (not VP.REPO_OVERRIDE_RES['review_comment'].fullmatch(note_comment) or '..' in note_comment):
+        rec['dropped'].append('reviewComment %s' % note_comment)
+        note_comment = ''
     settings = (('reviewer', (text_key(fm, 'mr_reviewer') if mine else '') or claude_line(home, 'MR reviewer: '), REVIEWER_RE, True),
-                ('reviewComment', claude_line(home, 'MR review comment: '), COMMENT_RE, False),
+                ('reviewComment', note_comment or claude_line(home, 'MR review comment: '), VP.REPO_OVERRIDE_RES['review_comment'], False),
                 ('reviewBot', claude_line(home, 'MR review bot: '), BOT_RE, False))
     for field, value, pattern, any_host in settings:
         if value is None:
@@ -634,7 +637,11 @@ def start_at(ctx: dict, b: dict, rec: dict, cwd: str) -> str | None:
     if rec['_dirty']:
         return 'commit'
     merged = pr is not None and pr['state'] == 'merged'
-    if not (merged and rec['_remoteSha'] is None) and rec['_remoteSha'] != rec['head']:
+    # A remote kept at the PR head reads as gone only while the local branch is absent or sits there too, so a new local commit still pushes.
+    kept = bool(pr and pr.get('head')) and rec['_remoteSha'] == pr['head'] and (
+        (git_ok(cwd, 'rev-parse', '--verify', '--quiet', 'refs/heads/%s' % rec['branch']) or pr['head']).strip() == pr['head'])
+    gone = rec['_remoteSha'] is None or kept
+    if not (merged and gone) and rec['_remoteSha'] != rec['head']:
         return 'push'
     if pr is None:
         return 'mr'
@@ -672,6 +679,18 @@ def run_block(ctx: dict, b: dict) -> dict:
         rec['head'] = (git_ok(cwd, 'rev-parse', 'HEAD') or '').strip()
         rec['recordedSha'] = ((latest_value(state_get(('get', '--plan', ctx['plan'], '--kind', 'ship-commit', '--key', rec['name'],
                                                        '--repo', b['main'], '--format', 'json')))[0] or {}).get('sha') or '')
+        hist = state_get(('get', '--plan', ctx['plan'], '--kind', 'ship-commit', '--key', rec['name'],
+                          '--repo', b['main'], '--history', '--format', 'json'))
+        live = []
+        # A withdrawal row cancels the live row just before it, so its sha leaves the list with every earlier row of that sha.
+        for f in hist:
+            if f.get('withdrawn') == 1:
+                gone = live.pop() if live else ''
+                live = [s for s in live if s != gone]
+            else:
+                live.append((json.loads(f['value']) or {}).get('sha') or '')
+        # The runner takes at most 50, so the newest 50 go, and an older commit's files then widen no path.
+        rec['recordCommits'] = list(dict.fromkeys(s for s in live if re.fullmatch(OBS.SLOTS['<sha>'], s)))[-50:]
         reads(ctx, b, rec, cwd)
         rec['startAt'] = start_at(ctx, b, rec, cwd)
         if rec['startAt'] is None:
@@ -747,6 +766,11 @@ def open_ask(args, base: dict) -> tuple:
     status = text_key(fm, 'status')
     if status not in ('in-progress', 'completed'):
         raise Stop('REFUSED_STATUS', 'the note is status %s' % (status or 'blank'))
+    if not isinstance(fm.get('public_text', ''), str):
+        raise Stop('BAD_VALUE', 'public_text is not a single text value')
+    public_text = text_key(fm, 'public_text')
+    if public_text and public_text not in VP.PLAN_TEXT_VALUES['public_text']:
+        raise Stop('BAD_VALUE', 'public_text %s is not strict' % public_text)
     base['flowOutcome'] = gate(fm, plan) if args.ask == 'ship' else None
     cwd = os.path.realpath(os.getcwd())
     blocks, several, projects_root = repo_set(fm, cwd, plan)
@@ -780,6 +804,8 @@ def open_ask(args, base: dict) -> tuple:
     for b, paths in zip(blocks, split_paths(args.paths_file, pre_roots, repo_root or projects_root)):
         b['paths'] = paths
     records = [run_block(ctx, b) for b in blocks]
+    for rec in records:
+        rec['publicText'] = public_text or None
     prefixes = {} if not several else {b['name']: p for b, p in zip(blocks, root_prefixes(pre_roots, repo_root or projects_root))
                                        if p is not None}
     names = [b['name'] for b in blocks] if several else [None]

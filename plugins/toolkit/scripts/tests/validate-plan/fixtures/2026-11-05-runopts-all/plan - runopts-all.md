@@ -26,6 +26,8 @@ thread_mode: automatic
 draft_mr: true
 base_branch: develop
 mr_reviewer: bob
+review_comment: "@codex security review"
+public_text: strict
 modules:
 repos:
 sessions:

@@ -52,17 +52,23 @@ pms() {
   printf '{"plan":"%s","kind":"ship-post-merge-state","repo":"%s","value":{"sha":"%s","name":"%s","state":"%s"}}\n' "$PLAN" "$1" "$3" "$2" "$4" \
     | st put --writer script --stdin >/dev/null
 }
-# pr open|merged [sha] [branch]: the PR or MR the host stubs report for a branch.
+# pr open|merged [sha] [branch] [head]: the PR or MR the host stubs report for a branch, with headRefOid when a head is given.
 pr() {
-  local f
+  local f head=""
   f="$F/pr/$(printf '%s' "${3:-$BR}" | tr '/' '_')"
+  [ -z "${4:-}" ] || head=",\"headRefOid\":\"$4\""
   case $1 in
-    open) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"OPEN","mergeCommit":null}\n' > "$f" ;;
-    merged) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"MERGED","mergeCommit":{"oid":"%s"}}\n' "$2" > "$f" ;;
+    open) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"OPEN","mergeCommit":null%s}\n' "$head" > "$f" ;;
+    merged) printf '{"number":7,"url":"https://github.com/o/app/pull/7","state":"MERGED","mergeCommit":{"oid":"%s"}%s}\n' "$2" "$head" > "$f" ;;
   esac
 }
-# mr opened|merged <sha> <branch>: the MR list the glab stub reports for a branch.
-mr() { printf '[{"iid":3,"web_url":"https://gitlab.example/g/r/-/merge_requests/3","state":"%s","merge_commit_sha":"%s"}]\n' "$1" "$2" > "$F/pr/$(printf '%s' "$3" | tr '/' '_')"; }
+# mr opened|merged <sha> <branch> [head]: the MR list the glab stub reports for a branch, with the MR sha when a head is given.
+mr() {
+  local head=""
+  [ -z "${4:-}" ] || head=",\"sha\":\"$4\""
+  printf '[{"iid":3,"web_url":"https://gitlab.example/g/r/-/merge_requests/3","state":"%s","merge_commit_sha":"%s"%s}]\n' "$1" "$2" "$head" \
+    > "$F/pr/$(printf '%s' "$3" | tr '/' '_')"
+}
 
 # mk [branch]: a single-repo fixture. Main checkout M (repo app) on main with a bare origin B, the plan worktree W on BR with one
 # pushed commit, origin then set to a github.com URL that the git stub serves from B, the note and a matching flow-outcome fact.
@@ -133,6 +139,14 @@ nrec() {
 }
 # main_on_branch: removes the plan worktree and puts the main checkout on the plan branch.
 main_on_branch() { git -C "$M" worktree remove --force "$W" && git -C "$M" switch -q "$BR" && CWD="$M"; }
+# allowed <table> <tool> <args...>: prints True when observe.py's matcher takes the call, against READS or STATE_GIT_READS.
+allowed() {
+  python3 -I -c 'import importlib.util,sys
+s = importlib.util.spec_from_file_location("observe", sys.argv[1])
+m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+print(m.allowed(sys.argv[3], tuple(sys.argv[4:]), None if sys.argv[2] == "READS" else m.STATE_GIT_READS))' "$OBSERVE" "$@"
+}
 # snap: a sha256 of every file under the fixture's git dirs and the note, then git status of each checkout.
 snap() {
   python3 -I -c 'import hashlib,os,sys
@@ -519,6 +533,69 @@ printf '.github/pull_request_template.md\n' > "$F/paths"
 op ship --paths-file "$F/paths"
 check "start: a template only in the staging list is the template" "$(rec template)" .github/pull_request_template.md
 check "start: that template's text is the working copy" "$(rec templateText)" 'Template body'
+mk
+printf 'Review statuses: ci/build\nMR review comment: @codex review\n' > "$M/CLAUDE.md"
+NX="review_comment: @codex security review"
+writenote
+op ship
+check "start: the note's review_comment replaces the MR review comment line" "$(rec reviewComment)" '@codex security review'
+git -C "$M" remote set-url origin "$B"
+op ship
+check "start: review_comment on a GitLab repo lands in dropped" "$(rec reviewComment)/$(rec dropped)" 'null/["reviewComment @codex security review"]'
+mk
+pr open
+printf 'two\n' > "$W/f.txt"
+git -C "$W" commit -q -am two
+op ship
+check "start: a local head one commit ahead of origin with an open PR starts at push" "$(rec startAt)" push
+check "start: that record's head is the local commit" "$(rec head)" "$(git -C "$W" rev-parse HEAD)"
+
+# record commits:
+mk
+op ship
+check "record commits: no ship-commit fact gives an empty recordCommits" "$(rec recordCommits)" '[]'
+sc "$M" app 1111111111111111111111111111111111111111
+sc "$M" app 2222222222222222222222222222222222222222
+op ship
+check "record commits: two ship-commit facts give both shas oldest first" "$(rec recordCommits)" '["1111111111111111111111111111111111111111", "2222222222222222222222222222222222222222"]'
+check "record commits: recordedSha stays the latest fact" "$(rec recordedSha)" 2222222222222222222222222222222222222222
+st withdraw --writer script --plan "$PLAN" --kind ship-commit --key app --repo "$M" --reason test >/dev/null
+op ship
+check "record commits: a withdrawn second fact leaves only the first sha" "$(rec recordCommits)" '["1111111111111111111111111111111111111111"]'
+check "record commits: a withdrawn latest fact gives an empty recordedSha" "$(rec recordedSha)" ""
+check "record commits: the matcher takes the ship-commit history read" \
+  "$(allowed READS state get --plan "$PLAN" --kind ship-commit --key app --repo "$M" --history --format json)" True
+check "record commits: the matcher takes the gh PR read with headRefOid" \
+  "$(allowed READS gh pr view "$BR" --json number,url,state,mergeCommit,headRefOid)" True
+mk
+NX="public_text: strict"
+writenote
+op ship
+check "record commits: public_text strict sets publicText" "$(rec publicText)" strict
+NX="public_text: loose"
+writenote
+ex BAD_VALUE "record commits: public_text loose stops" ship
+has "record commits: that stop names the value" "$(detail)" 'public_text loose is not strict'
+NX=$'public_text:\n  - strict'
+writenote
+ex BAD_VALUE "record commits: public_text written as a list stops" ship
+mk
+sc "$M" app 1111111111111111111111111111111111111111
+sc "$M" app 2222222222222222222222222222222222222222
+sc "$M" app 1111111111111111111111111111111111111111
+st withdraw --writer script --plan "$PLAN" --kind ship-commit --key app --repo "$M" --reason test >/dev/null
+op ship
+check "record commits: a withdrawal also drops every earlier row of the same sha" "$(rec recordCommits)" '["2222222222222222222222222222222222222222"]'
+mk
+printf 'Review statuses: ci/build\nMR review comment: @codex review\nMR review bot: review-app[bot]\n' > "$M/CLAUDE.md"
+NX="review_comment: @codex ..review"
+writenote
+op ship
+check "start: a note review_comment that holds .. lands in dropped and the repo's MR review comment line stays" "$(rec reviewComment)/$(rec dropped)" '@codex review/["reviewComment @codex ..review"]'
+NX="review_comment: @codex security review (auth)"
+writenote
+op ship
+check "start: a note review_comment failing its pattern lands in dropped and the repo's MR review comment line stays" "$(rec reviewComment)/$(rec dropped)" '@codex review/["reviewComment @codex security review (auth)"]'
 
 # rule 5:
 merged_fixture
@@ -616,6 +693,39 @@ NS=completed
 writenote
 ex REFUSED_STATUS "rule 5: a completed one-repo note whose worktree and local branch are gone stops at REFUSED_STATUS before NO_BRANCH" ship
 check "rule 5: that completed note with no worktree or local branch starts at push" "$(rec startAt)" push
+merged_fixture
+pr merged "$MS" "$BR" "$(git -C "$W" rev-parse HEAD)"
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
+CWD="$M"
+NS=completed
+writenote
+ex ALREADY_MERGED "rule 5: a completed note whose PR head is the kept remote branch routes by rule 5, not REFUSED_STATUS" ship
+merged_fixture
+H="$(git -C "$W" rev-parse HEAD)"
+printf 'later\n' > "$W/f.txt"
+git -C "$W" commit -q -am later && git -C "$W" push -q "$B" "$BR" 2>/dev/null
+pr merged "$MS" "$BR" "$H"
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
+CWD="$M"
+NS=completed
+writenote
+ex REFUSED_STATUS "rule 5: a merged PR whose remote branch moved past the PR head stops a completed note" ship
+check "rule 5: that remote past the PR head starts at push" "$(rec startAt)" push
+merged_fixture
+pr merged "$MS" "$BR" "$(git -C "$W" rev-parse HEAD)"
+printf 'later\n' > "$W/f.txt"
+git -C "$W" commit -q -am later
+op ship
+check "rule 5: a merged PR whose remote branch is kept at the PR head and whose worktree holds a new commit starts at push" "$(rec startAt)" push
+mk
+git -C "$M" remote set-url origin "$B"
+MS="$(git -C "$M" rev-parse main)"
+mr merged "$MS" "$BR" "$(git -C "$W" rev-parse HEAD)"
+git -C "$M" worktree remove --force "$W" && git -C "$M" branch -q -D "$BR"
+CWD="$M"
+NS=completed
+writenote
+ex ALREADY_MERGED "rule 5: a merged GitLab MR whose sha is the kept remote branch routes by rule 5" ship
 
 # handoff:
 mk
@@ -680,14 +790,6 @@ export GIT_SSH_COMMAND="touch $F/ssh-ran; false"
 op ship
 unset GIT_SSH_COMMAND
 if [ -e "$F/ssh-ran" ]; then ok "read-only: an inherited GIT_SSH_COMMAND reaches the opening's ls-remote"; else no "read-only: an inherited GIT_SSH_COMMAND reaches the opening's ls-remote" "$OC $(detail)"; fi
-# allowed <table> <tool> <args...>: prints True when observe.py's matcher takes the call, against READS or STATE_GIT_READS.
-allowed() {
-  python3 -I -c 'import importlib.util,sys
-s = importlib.util.spec_from_file_location("observe", sys.argv[1])
-m = importlib.util.module_from_spec(s)
-s.loader.exec_module(m)
-print(m.allowed(sys.argv[3], tuple(sys.argv[4:]), None if sys.argv[2] == "READS" else m.STATE_GIT_READS))' "$OBSERVE" "$@"
-}
 check "read-only: the matcher refuses git push against READS" "$(allowed READS git push origin x)" False
 check "read-only: the matcher refuses git push against STATE_GIT_READS" "$(allowed STATE git push origin x)" False
 check "read-only: the matcher refuses git config core.worktree x against STATE_GIT_READS" "$(allowed STATE git config core.worktree x)" False
@@ -720,6 +822,7 @@ check "token: a PR template holding a@b.c: comes back byte-identical" \
 # several repos:
 # srx: a several-repos fixture from several-repos-fixture.sh, shop on a github.com origin served from its bare repo, payments on a
 # local path origin that reads as gitlab, each main checkout with its own Base branch line, and a note with the gate fields.
+# SR_NX holds extra frontmatter lines for the note.
 srx() {
   N=$((N + 1))
   F="$T/f$N"
@@ -738,6 +841,7 @@ srx() {
 srnote() {
   {
     printf -- '---\nplan: %s\nrepo: %s\nstatus: %s\nroute: plan\nceiling: merge\nbranch: %s\n' "$SR_PLAN" "$SR_REPO1" "${SR_STATUS:-in-progress}" "${SR_TOP_BRANCH:-}"
+    [ -z "${SR_NX:-}" ] || printf '%s\n' "$SR_NX"
     if [ -n "$SR_MODS" ]; then
       printf 'repos:\nmodules:\n%s\n' "$SR_MODS"
     else
@@ -810,6 +914,40 @@ check "several repos: a GitLab ci_config_path reads noCiConfig and noPostMergeCi
 printf 'MR review comment: @codex review\n' >> "$SR_MAIN2/CLAUDE.md"
 op ship
 check "several repos: an MR review comment on GitLab is dropped" "$(rec reviewComment 1)/$(rec dropped 1)" 'null/["reviewComment @codex review"]'
+srx
+sc "$SR_MAIN1" "$SR_REPO1" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+sc "$SR_MAIN2" "$SR_REPO2" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+sc "$SR_MAIN1" "$SR_REPO1" cccccccccccccccccccccccccccccccccccccccc
+op ship
+check "several repos: each record lists only its own repo's record commits" "$(jf '[r["recordCommits"] for r in d["records"]]')" '[["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "cccccccccccccccccccccccccccccccccccccccc"], ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]]'
+printf 'Base branch: main\nMR review comment: @codex review\n' > "$SR_MAIN1/CLAUDE.md"
+printf 'Base branch: develop\nMR review comment: @team review\n' > "$SR_MAIN2/CLAUDE.md"
+SR_NX="$(printf 'review_comment: @codex security review\npublic_text: strict')"
+srnote
+op ship
+check "several repos: review_comment replaces the note's own repo's line" "$(rec reviewComment 0)" '@codex security review'
+has "several repos: the other repo keeps its own MR review comment line" "$(rec dropped 1)" '"reviewComment @team review"'
+check "several repos: public_text strict sets publicText on every record" "$(jf '[r["publicText"] for r in d["records"]]')" '["strict", "strict"]'
+SR_NX="public_text: loose"
+srnote
+ex BAD_VALUE "several repos: public_text loose stops" ship
+SR_NX=""
+srx
+git -C "$SR_WT2" push -q origin "$SR_BRANCH2" 2>/dev/null
+pr open "" "$SR_BRANCH1"
+mr opened "$(git -C "$SR_WT2" rev-parse HEAD)" "$SR_BRANCH2"
+printf 'held\n' > "$SR_WT1/held.txt"
+git -C "$SR_WT1" add held.txt && git -C "$SR_WT1" commit -q -m held
+ex OPENED "several repos: a read relaunch state opens" ship
+check "several repos: the repo one commit ahead of origin starts at push at its local commit" "$(rec startAt 0)/$(rec head 0)" "push/$(git -C "$SR_WT1" rev-parse HEAD)"
+check "several repos: the repo whose origin sits at its local head starts at merge" "$(rec startAt 1)" merge
+srx
+pr merged "$(git -C "$SR_MAIN1" rev-parse main)" "$SR_BRANCH1" "$(git -C "$SR_WT1" rev-parse HEAD)"
+git -C "$SR_MAIN1" worktree remove --force "$SR_WT1" && git -C "$SR_MAIN1" branch -q -D "$SR_BRANCH1"
+git -C "$SR_WT2" push -q origin "$SR_BRANCH2" 2>/dev/null
+mr opened "$(git -C "$SR_WT2" rev-parse HEAD)" "$SR_BRANCH2"
+ex OPENED "several repos: a merged repo whose remote branch is kept at the PR head opens with no NO_BRANCH stop" ship
+check "several repos: that kept-remote repo's result is merged and the other starts at merge" "$(rec result 0)/$(rec startAt 1)" merged/merge
 
 # modules:
 # mdx [nested|external]: a several-repos fixture whose note ships shop with one module acme/pay. A nested module is a checkout at
@@ -1147,14 +1285,14 @@ mk
 op ship --bogus
 check "form: an unknown flag gives USAGE" "$OC/$CODE" USAGE/2
 op ship
-check "form: the JSON record holds every field" "$(jf 'sorted(set(["name", "result", "root", "main", "worktree", "branch", "head", "host", "repoHeader", "remotePath", "defaultBranch", "baseBranch", "reviewer", "reviewComment", "reviewBot", "reviewStatuses", "noCiConfig", "noPostMergeCi", "ciScripts", "template", "templateText", "tagTrigger", "startAt", "mr", "mergedSha", "tagName", "recordedSha", "merged", "stopsAtMr", "paths", "dropped", "stopsAtMrReasons", "carriedCheck"]) - set(d["records"][0]))')" '[]'
+check "form: the JSON record holds every field" "$(jf 'sorted(set(["name", "result", "root", "main", "worktree", "branch", "head", "host", "repoHeader", "remotePath", "defaultBranch", "baseBranch", "reviewer", "reviewComment", "reviewBot", "reviewStatuses", "noCiConfig", "noPostMergeCi", "ciScripts", "template", "templateText", "tagTrigger", "startAt", "mr", "mergedSha", "tagName", "recordedSha", "merged", "stopsAtMr", "paths", "dropped", "stopsAtMrReasons", "carriedCheck", "recordCommits", "publicText"]) - set(d["records"][0]))')" '[]'
 check "form: the JSON top level holds every field" "$(jf 'sorted(set(["outcome", "exit", "detail", "records", "planName", "several", "repoName", "repoRoot", "flowOutcome"]) - set(d))')" '[]'
 check "form: the record's head is a full sha" "$(jf 'len(d["records"][0]["head"]) == 40')" true
 FMT=text
 op ship
 FMT=json
 check "form: the text form prints the status line and one tab-separated line per record" \
-  "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 33 2"
+  "$(printf '%s\n' "$OUT" | awk -F '\t' 'NR == 1 { s = $1 } NR == 2 { n = NF } END { print s, n, NR }')" "OPENED 1 repo opened 35 2"
 outcomes="$(python3 -I "$OPEN" --outcomes)"
 check "form: every --outcomes line reads open <CODE> <exit>" "$(printf '%s\n' "$outcomes" | grep -cvE '^open [A-Z_]+ [0-9]+$')" 0
 check "form: --outcomes lists every code" "$(printf '%s\n' "$outcomes" | wc -l | tr -d ' ')" 26
