@@ -22,7 +22,7 @@ The state file holds the run facts of the toolkit's flows and the lead's worker 
 
 ## Boundary
 
-The state file is a log with lookups and never a scheduler. No script reads it to decide on its own what runs next without a caller asking, and nothing polls it. It records only what Claude Code cannot tell a script, so session liveness comes from the agents list. The end state is a fixed runner that drives the steps and calls the model only for judgement, with the state file as its journal.
+The state file is a log with lookups and never a scheduler. No script reads it to decide on its own what runs next without a caller asking, and nothing polls it. It records only what Claude Code cannot tell a script, so session liveness comes from the agents list. The seat queue stays in the git common dir, owned by `seat-queue.sh`, because every worktree of a clone sees it there and it goes with the clone, while this file serves one machine, keeps a log, schedules nothing and offers no compare-and-set to grant a turn under a lock. The end state is a fixed runner that drives the steps and calls the model only for judgement, with the state file as its journal.
 
 ## Location
 
@@ -84,7 +84,7 @@ Each `reviewed-by-user` fact adds shas, so its reader takes the union of the sha
 
 A `run-ruling` fact settles one held finding of one execute run. `finding` is the runner's `<file>: <title>` key, with the repo's root prefix on a several-repos note, so the repo scope stays empty. The lead writes its own ruling with `--writer script`, and the user's words go in through `--by-user`. The kind carries `session: env`, so both rows carry the session from the environment. Its one reader is `run-rulings.py`, which execute-flow section 8 runs. No site writes both a fact and a note sentence for it, so it has no dual-write row.
 
-A `seat-worktree` fact records the worktree the lead readied for a plan. Only `worktree-fact.py record` writes it, after its read-only git checks, because `state.py put` refuses the kind from the command line, with the worktree's main checkout as the repo and the worktree path in `worktree`, and the kind carries `session: env`, so the row carries the lead's session from the environment. The ship spawn reads only facts and withdrawals of this kind that the lead's chain wrote, with every session that has a worker entry or a worker transcript dropped from that chain, takes the newest per plan among the facts whose main checkout's folder name is the note's repo key, which must name one main checkout, and accepts the folder only while it is a linked worktree of that checkout under its .claude/worktrees folder and the only worktree that holds the note's branch, so the ship spawn refuses a fact that a worker or a session off the lead's chain wrote under its own id. The row's session is the id in the environment, so this holds only as far as the session id check in [hooks](../hooks.md#block-dangerous-commandssh) keeps a command from setting that id, and a script file that the command runs stays out of that check's sight.
+A `seat-worktree` fact records a plan's worktree, and the session that readied the worktree writes it: the lead on the worker path, or a session that is not a worker on the run-here path. Only `worktree-fact.py record` writes it, after its read-only git checks, because `state.py put` refuses the kind from the command line, with the worktree's main checkout as the repo and the worktree path in `worktree`, and the kind carries `session: env`, so the row carries the writing session from the environment. `record` refuses a worker session with `WORKER_SESSION`. That refusal is a routing check that stops a misrouted call and no security boundary, and the permission prompt on `record`, which no setup rule covers, is the boundary. Its readers are the ship spawn, a worker's `worktree-fact.py of --lead`, a session's own `of --scratchpad`, and the ship opening on a single-repo note, which takes the newest fact of the plan for the main checkout. The `of` reads take only facts and withdrawals of this kind that the lead chain wrote, with every session that has a worker entry or a worker transcript dropped from that chain, take the newest per plan among the facts whose main checkout's folder name is the note's repo key, which must name one main checkout, and accept the folder only while it is a linked worktree of that checkout under its .claude/worktrees folder and the only worktree that holds the note's branch, so the ship spawn refuses a fact that a worker or a session off the lead's chain wrote under its own id. A plain session's chain is itself alone, so a later run-here session that reads `NO_FACT` readies again and records the reused folder as its own fact. The row's session is the id in the environment, so this holds only as far as the session id check in [hooks](../hooks.md#block-dangerous-commandssh) keeps a command from setting that id, and a script file that the command runs stays out of that check's sight.
 
 A `workflow-run` fact holds a plan's latest workflow run of one family, and only `run-files.py record` writes it, because `state.py put` refuses the kind from the command line, while `run-files.py clear` withdraws it before a fresh launch.
 
@@ -200,14 +200,13 @@ Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo ki
 
 ## Dual-write sites
 
-A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table. The `ship-opening.py` row writes nothing. It is the read of the `Seat: worktree` line, whose `seat-worktree` marker names a kind that the lead's readying records through `worktree-fact.py`, and the ship opening's switch to reading that fact belongs to a later task.
+A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table.
 
 | File | Sentence | Kind | Removed when |
 |---|---|---|---|
 | `plugins/toolkit/skills/plan-guide/SKILL.md` | the Closing step item 3 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 commit sha line | `ship-commit` | section 7 knownShas and recordedSha read the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
-| `plugins/toolkit/scripts/ship-opening.py` | the read of the last `Seat: worktree` line as the source of the root | `seat-worktree` | ship-opening.py reads the seat-worktree fact |
 
 ## Parent categories
 
@@ -222,7 +221,6 @@ Later tasks move these categories of run facts into the state file. The test kin
 | Run id file, the `workflow-run` kind, written by `run-files.py` | required | empty | `family` | session column only |
 | Message receipt, the `message-sent` and `message-receipt` kinds | empty | empty | `worker_session`, `message_id` | the writing session's full id |
 | Brief item | required | empty | item | session column only |
-| Seat entry | empty | required | holder | session column only |
 | Updated stamp, note text that `note-record.py` writes with the flow-outcome fact, no kind | required | empty | none | session column only |
 | Sessions entry, note text that `note-record.py` writes with the flow-outcome fact, no kind | required | empty | session id | the session id is the key |
 | Worker watch state, the `worker-watch-state` kind | empty | empty | `lead_session`, `worker_session` | the lead's session id is a key field |

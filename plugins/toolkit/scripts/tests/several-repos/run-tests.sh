@@ -59,16 +59,13 @@ T_MFETCH_BRANCH="git fetch origin '<branch>'"
 T_MSWITCH="git switch '<branch>'"
 T_MFETCH_BASE="git fetch origin '<base>'"
 T_MNEW="git switch --no-track -c '<branch>' 'origin/<base>'"
-T_ROW1='| free | 0 | from approved or start-work | a default branch, or any branch other than a non-blank `<branch>` when a base branch is named | worktree |'
-T_ROW2='| free | 0 | from approved or start-work | `<branch>`, or any other when `<branch>` is blank and no base branch is named | main checkout |'
-T_BASE_RULE='When a base branch is named, the flow builds in the main checkout only when it already sits on the note'"'"'s non-blank branch, and every other branch, the base branch included, takes a worktree, so a run that starts in the main checkout never builds on the branch it found there.'
 T_STATUS="git -c core.quotePath=false status --porcelain -uall -- ':(exclude,top).claude/worktrees/' ':(exclude,top)<path>/'"
 T_BASEWARN="git for-each-ref --sort=-committerdate --sort=-symref --count=2 --format='%(refname:lstrip=3) %(symref:lstrip=3) %(objectname) %(committerdate:relative)' refs/remotes/origin"
 T_REMOVED='git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D'
 
 missing=""
 for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" "$T_FETCH" "$T_ADD" "$T_FETCH1" "$T_ADD1" "$T_LIST" \
-  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_ROW1" "$T_ROW2" "$T_BASE_RULE" "$T_BASEWARN"; do
+  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_BASEWARN"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
 for t in "$T_WRM" "$T_BRD" "$T_BRC" "$T_NOHEAD" "$T_ORDER" "$T_RDEL"; do  # ship-flow section 9 cleanup commands

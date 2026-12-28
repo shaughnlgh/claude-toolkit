@@ -17,6 +17,8 @@ Amended by [0015](0015-lead-and-worker-sessions.md), which replaces the bullets 
 
 Amended by [0020](0020-lead-owns-plan-worktrees.md), which replaces the stop rule that the 0015 line restates, so a seat worker runs the seat run in the main checkout once the lead ended the workers in the plan's worktree and moved into its own worktree.
 
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which keeps the queue in the git common dir after run facts moved to the state file, because every worktree of a clone sees it there and the state file schedules nothing.
+
 ## Context
 
 `seat-check.sh` derives the seat from the live session list on every call and keeps no state. A seat run that found the main checkout held or dirty stopped, and the user had to end every other session there and ask again. Order between waiting runs needs state that every linked worktree of the clone sees, and the scratchpad is per session. A live row that one `claude agents --json` read leaves out, for example while the CLI rewrites the session registry file, looks the same as a dead session.

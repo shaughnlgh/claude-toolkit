@@ -27,13 +27,16 @@ READS = {
             ('ls-remote', 'origin', '<ref>'), ('ls-remote', '--tags', 'origin'), ('worktree', 'list', '--porcelain'),
             ('status', '--porcelain', '-uall', '-z', '--', '<pathspecs>'), ('ls-tree', '-r', '--name-only', '<ref>', '--', '<paths>'),
             ('ls-tree', '--name-only', '<ref>', '--') + TEMPLATE_DIRS,
-            ('show', '<rev-path>')),
+            ('show', '<rev-path>'),
+            ('for-each-ref', '--sort=-committerdate', '--sort=-symref', '--count=2',
+             '--format=%(refname:lstrip=3) %(symref:lstrip=3) %(objectname) %(committerdate:relative)', 'refs/remotes/origin')),
     'gh': (('pr', 'view', '<branch>', '--json', 'number,url,state,mergeCommit,headRefOid'), ('release', 'view', '<tag>')),
     'glab': (('mr', 'list', '--source-branch', '<branch>', '--all', '-F', 'json'), ('api', 'projects/:id'), ('release', 'view', '<tag>')),
     'state': (('get', '--plan', '<slug>', '--kind', 'flow-outcome', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--history', '--format', 'json'),
-              ('get', '--plan', '<slug>', '--kind', 'ship-post-merge-state', '--key', '<sha>', '--key', '<name>', '--repo', '<abs>', '--format', 'json')),
+              ('get', '--plan', '<slug>', '--kind', 'ship-post-merge-state', '--key', '<sha>', '--key', '<name>', '--repo', '<abs>', '--format', 'json'),
+              ('get', '--plan', '<slug>', '--kind', 'seat-worktree', '--repo', '<abs>', '--history', '--format', 'json')),
 }
 # The git calls state.py makes on its own to resolve --repo. A suite case holds the state child's git calls to this list.
 STATE_GIT_READS = (('-C', '<abs>', 'rev-parse', '--path-format=absolute', '--git-common-dir'),

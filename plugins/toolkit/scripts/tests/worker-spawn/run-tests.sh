@@ -750,9 +750,9 @@ OL=4f4f4f4f-0000-4000-8000-000000000001 L6=46464646-0000-4000-8000-000000000001 
 case_; ship --plan nofact-12
 { [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE nofact-12" ] && grep -qxF "nofact-12: no worktree fact from the lead chain, ready the worktree again" "$CASE/err" && no_spawn; } \
   && ok "ship-folder: a ship spawn whose plan has no worktree fact gives NOWORKTREE exit 19, says to ready the worktree again and starts nothing" || no "no fact (rc=$RC): $OUT $ERR"
-case_; seed_worker "$SW1" "$LEAD"; fact wf-12 "$SWT" proj-12-br "$SW1"; ship --plan wf-12
+case_; fact wf-12 "$SWT" proj-12-br "$SW1"; seed_worker "$SW1" "$LEAD"; ship --plan wf-12
 { [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE wf-12" ] && no_spawn; } && ok "ship-folder: a plan whose only fact a worker wrote gives NOWORKTREE" || no "worker fact (rc=$RC): $OUT $ERR"
-case_; use_sp "$T/sessions/$L6/scratchpad"; seed lead-succession "$L6" "{\"session\":\"$L6\",\"previous\":\"$C6\"}"; seed_worker "$C6" "$OL"; fact cw-12 "$SWT" proj-12-br "$C6"
+case_; use_sp "$T/sessions/$L6/scratchpad"; seed lead-succession "$L6" "{\"session\":\"$L6\",\"previous\":\"$C6\"}"; fact cw-12 "$SWT" proj-12-br "$C6"; seed_worker "$C6" "$OL"
 SL=$L6 ship --plan cw-12
 { [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE cw-12" ] && no_spawn; } && ok "ship-folder: a plan whose only fact a chain session with a worker entry wrote gives NOWORKTREE" || no "chain worker fact (rc=$RC): $OUT $ERR"
 case_; fact or-12 "$OWT" proj-12-br; ship --plan or-12
@@ -763,7 +763,7 @@ case_; use_sp "$T/sessions/$L7/scratchpad"; seed lead-succession "$L7" "{\"sessi
 SL=$L7 ship --plan wd-12
 { [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a lead's fact withdrawn by another chain session still starts the worker in the lead's worktree" || no "foreign withdraw (rc=$RC): $OUT $ERR"
 OTH="$SMAIN/.claude/worktrees/oth"; gq -C "$SMAIN" worktree add -q -b oth-br "$OTH" main
-case_; fact nw-12 "$SWT" proj-12-br; seed_worker "$SW2" "$LEAD"; fact nw-12 "$OTH" oth-br "$SW2"
+case_; fact nw-12 "$SWT" proj-12-br; fact nw-12 "$OTH" oth-br "$SW2"; seed_worker "$SW2" "$LEAD"
 CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship --plan nw-12
 { [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a lead's fact with a newer worker-written fact starts the worker in the lead's worktree" || no "newer worker fact (rc=$RC): $OUT $ERR"
 case_; ship
