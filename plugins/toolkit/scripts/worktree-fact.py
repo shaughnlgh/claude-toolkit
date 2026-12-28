@@ -15,7 +15,7 @@ import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
-OUTCOMES = {"RECORDED": 0, "WORKTREE": 0, "ROOT": 0, "REUSE": 0, "ADD": 0, "MAIN": 0, "USAGE": 2, "ENV": 3,
+OUTCOMES = {"RECORDED": 0, "WORKTREE": 0, "ROOT": 0, "REUSE": 0, "ADD": 0, "MAIN": 0, "NO_LINKED_WORKTREE": 0, "USAGE": 2, "ENV": 3,
             "REFUSED_PATH": 10, "WRONG_BRANCH": 11, "NOTLEAD": 12, "BUSY": 13, "NO_FACT": 14, "STALE": 15, "WRONG_PLACE": 16,
             "ENV_OLD": 18, "NEEDS_SETUP": 19, "CHAIN_BROKEN": 20, "WORKER_SESSION": 21, "IN_WORKTREE": 22, "NOT_OWNED": 23,
             "BRANCH_IN_MAIN": 24, "BRANCH_ELSEWHERE": 25, "BAD_REF": 26, "SET_HEAD": 27, "NO_START": 28, "MANY_PLANS": 29,
@@ -24,7 +24,7 @@ EVERY = ("ENV_OLD", "USAGE", "ENV")
 SUBCOMMANDS = {
     "record": ("RECORDED", "REFUSED_PATH", "WRONG_BRANCH", "NOTLEAD", "BUSY", "NEEDS_SETUP", "WORKER_SESSION"),
     "of": ("WORKTREE", "ROOT", "NOTLEAD", "BUSY", "NO_FACT", "STALE", "WRONG_PLACE", "NEEDS_SETUP", "CHAIN_BROKEN"),
-    "ready": ("REUSE", "ADD", "MAIN", "REFUSED_PATH", "IN_WORKTREE", "NOT_OWNED", "BRANCH_IN_MAIN", "BRANCH_ELSEWHERE",
+    "ready": ("REUSE", "ADD", "MAIN", "NO_LINKED_WORKTREE", "REFUSED_PATH", "IN_WORKTREE", "NOT_OWNED", "BRANCH_IN_MAIN", "BRANCH_ELSEWHERE",
               "BAD_REF", "SET_HEAD", "NO_START", "MANY_PLANS", "HELD_DIRTY", "SEVERAL", "WRONG_REPO", "NO_VAULT", "READ_FAILED"),
 }
 PLAN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
@@ -97,7 +97,7 @@ def build_parser():
     for p in subs.values():
         p.add_argument("--detached", action="store_true")
     p = subs["ready"]
-    p.add_argument("--for", dest="for_", choices=["lead", "run"], required=True, action=WR.Once)
+    p.add_argument("--for", dest="for_", choices=["lead", "run", "close"], required=True, action=WR.Once)
     p.add_argument("--run", choices=["fresh", "rerun"], action=WR.Once)
     p.add_argument("--self", action="append")
     for flag in ("--path", "--vault-root"):
@@ -485,6 +485,27 @@ def add_case(main, wt, cut, branch, base, named, default, recs):
     return "ADD", wt, recs + [("branch", cut), run_line(main, "git worktree add -b %s %s" % (q(cut), q(wt)))]
 
 
+def close_case(main, wt, cut, recs):
+    out = must(OBS.read("git", main, ("worktree", "list", "--porcelain")), "git worktree list")
+    blocks = [(b[0][len("worktree "):], b) for b in (x.splitlines() for x in out.strip().split("\n\n")) if b and b[0].startswith("worktree ")]
+    if not any(OBS.same_path(path, main) for path, _ in blocks):
+        raise Stop("READ_FAILED", "git worktree list printed no block for the main checkout")
+    held = False
+    for path, lines in blocks:
+        if "branch refs/heads/" + cut not in lines:
+            continue
+        if not OBS.same_path(path, main):
+            raise Stop("BRANCH_ELSEWHERE", "%s holds %s" % (path, cut), [("worktree", path)])
+        held = True
+    code, tip, err = OBS.read("git", main, ("rev-parse", "--verify", "--quiet", "refs/heads/" + cut))
+    if code not in (0, 1) or (code == 1 and err.strip()):
+        raise Stop("READ_FAILED", "git rev-parse exited %d: %s" % (code, err.strip()[:200]))
+    for path, lines in blocks if code == 0 else ():
+        if not OBS.same_path(path, main) and OBS.seat_path_ok(main, path) and "detached" in lines and "HEAD " + tip.strip() in lines:
+            raise Stop("NOT_OWNED", "%s is a detached worktree at the commit of %s that the close cannot tie to this plan" % (path, cut))
+    return "NO_LINKED_WORKTREE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else [])
+
+
 def ready_checks(args, fm):
     plan, branch = SO.text_key(fm, "plan"), SO.text_key(fm, "branch")
     if several(fm):
@@ -511,19 +532,23 @@ def ready_checks(args, fm):
         raise Stop("REFUSED_PATH", "the worktree path is not one folder under the main checkout's .claude/worktrees")
     default = default_of(main)
     base, named = base_of(fm, main, default)
-    recs = [("default", default or "unset"), ("base", base or "unset"), ("install", install_of(main, os.path.basename(wt)))]
+    recs = [("default", default or "unset"), ("base", base or "unset")]
+    recs += [] if args.for_ == "close" else [("install", install_of(main, os.path.basename(wt)))]
     seat = seat_of(main, args.self or []) if args.for_ == "run" else None
     recs += seat.records if seat else []
     cut = branch_of(fm, plan)
     if os.path.isdir(wt):
         owned(wt, main, branch, cut, plan, args)
-        return "REUSE", wt, recs + [("branch", cut)]
+        held = args.for_ == "close" and any(on == cut and OBS.same_path(p, main) for p, on in worktree_blocks(main))
+        return "REUSE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else [])
     if seat:
         where = table(seat.state, seat.dirty, args.run, seat.branch, branch, base, named, default)
         if where == "main":
             return "MAIN", main, recs
         if where == "stop":
             raise Stop("HELD_DIRTY", "the main checkout is held and dirty on a rerun", seat.records)
+    if args.for_ == "close":
+        return close_case(main, wt, cut, recs)
     return add_case(main, wt, cut, branch, base, named, default, recs)
 
 
@@ -534,6 +559,8 @@ def ready(args):
         raise Stop("USAGE", "--self goes only with --for run")
     if any(not ST.UUID_RE.match(s) for s in args.self or []):
         raise Stop("USAGE", "--self takes a full session id")
+    if args.for_ == "close":
+        args.detached = True
     try:
         fm, _ = SO.read_note(args.note)
     except SO.Stop as e:
