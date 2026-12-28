@@ -107,6 +107,17 @@ ready_ok() {
 no_lines() {
   if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && ! grep -qE '^(run|install): ' <<<"$OUT"; then ok "$1"; else no "$1" "$OUT (exit $CODE)"; fi
 }
+# snap [<folder>]: whether WTR and the folder exist, branch feat/r, the note's sha256, MR's worktree list and the state folder listing.
+snap() {
+  local d; for d in "$WTR" "$@"; do [ -e "$d" ] && echo "here $d" || echo "gone $d"; done
+  git -C "$MR" branch --list feat/r 2>/dev/null; shasum -a 256 "$RN"; git -C "$MR" worktree list --porcelain
+  find "$TOOLKIT_STATE_DIR" 2>/dev/null || echo "no state folder"
+}
+# stopped <name> <code> <before> [<folder>]: no_lines holds and snap matches the one taken before the call.
+stopped() {
+  if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && ! grep -qE '^(run|install): ' <<<"$OUT" && [ "$(snap ${4+"$4"})" = "$3" ]; then ok "$1"
+  else no "$1" "$OUT (exit $CODE)"; fi
+}
 
 if suite_case record; then
 
@@ -393,6 +404,101 @@ EOF
 chmod +x "$C/bin/git"; PATH="$C/bin:$PATH" rd --for lead --detached
 case "$STATUS" in "READ_FAILED git worktree list failed in "*) no_lines "ready: --detached gives READ_FAILED when the worktree list read for the branch fails" READ_FAILED ;;
   *) no "ready: --detached gives READ_FAILED when the worktree list read for the branch fails" "$STATUS (exit $CODE)" ;; esac
+
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$WTR" main; rnote "branch: feat/r
+"; REALGIT="$(command -v git)"; mkdir -p "$C/bin"
+cat > "$C/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" worktree list "*) echo "fatal: cannot list worktrees" >&2; exit 128 ;; esac
+exec '$REALGIT' "\$@"
+EOF
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+stopped "ready close: a failed worktree list read stops with READ_FAILED and changes nothing" READ_FAILED "$before"
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$C/outside" main; rnote "branch: feat/r
+"; before="$(snap "$C/outside")"; rd --for close
+stopped "ready close: the plan branch in a worktree outside .claude/worktrees stops with BRANCH_ELSEWHERE and changes nothing" BRANCH_ELSEWHERE "$before" "$C/outside"
+case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; rd --for close
+if [ "$STATUS" = "NO_LINKED_WORKTREE $WTR" ] && want_code NO_LINKED_WORKTREE && grep -qxF "branch: feat/r" <<<"$OUT" && ! grep -qE '^(run|install): ' <<<"$OUT"; then
+  ok "ready close: a plan branch that no linked worktree holds gives NO_LINKED_WORKTREE with its branch record and no run: or install: line"
+else no "ready close: a plan branch that no linked worktree holds gives NO_LINKED_WORKTREE with its branch record and no run: or install: line" "$OUT (exit $CODE)"; fi
+case_; orepo; mkdir -p "$WTR"; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; before="$(snap)"; rd --for close
+stopped "ready close: a folder at the plan path that is no linked worktree stops with NOT_OWNED and changes nothing" NOT_OWNED "$before"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/other-name" feat/r; rnote "branch: feat/r
+"; before="$(snap "$MR/.claude/worktrees/other-name")"; rd --for close
+case "$STATUS" in "NOT_OWNED $MR/.claude/worktrees/other-name "*)
+  stopped "ready close: a detached worktree at the plan branch's commit under another folder name stops with NOT_OWNED naming it and changes nothing" NOT_OWNED "$before" "$MR/.claude/worktrees/other-name" ;;
+  *) no "ready close: a detached worktree at the plan branch's commit under another folder name stops with NOT_OWNED naming it and changes nothing" "$OUT (exit $CODE)" ;; esac
+# A git shim that fails the second worktree list call, the close's own read after the adoption read, and runs the real git otherwise.
+case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; REALGIT="$(command -v git)"; mkdir -p "$C/bin"
+cat > "$C/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" worktree list "*) echo x >> '$C/lists'
+  [ "\$(wc -l < '$C/lists')" -eq 2 ] && { echo "fatal: cannot list worktrees" >&2; exit 128; } ;; esac
+exec '$REALGIT' "\$@"
+EOF
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+case "$STATUS $(wc -l < "$C/lists" | tr -d ' ')" in "READ_FAILED git worktree list exited 128: "*" 2")
+  stopped "ready close: the close's own failed worktree list read stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
+  *) no "ready close: the close's own failed worktree list read stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
+case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; REALGIT="$(command -v git)"; mkdir -p "$C/bin"
+cat > "$C/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" rev-parse --verify --quiet refs/heads/feat/r "*) echo "fatal: bad object" >&2; exit 128 ;; esac
+exec '$REALGIT' "\$@"
+EOF
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+case "$STATUS" in "READ_FAILED git rev-parse exited 128: "*)
+  stopped "ready close: a failed local branch tip read stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
+  *) no "ready close: a failed local branch tip read stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; rnote "branch: feat/r
+"; rd --for close; ready_ok "ready close: a detached plan folder reads as REUSE with no --detached flag" REUSE "REUSE $WTR" "branch: feat/r"
+case_; orepo; rnote "branch: feat/r
+"; rd --for close
+if [ "$STATUS" = "NO_LINKED_WORKTREE $WTR" ] && want_code NO_LINKED_WORKTREE && grep -qxF "branch: feat/r" <<<"$OUT" && ! grep -qE '^(run|install): ' <<<"$OUT"; then
+  ok "ready close: a plan branch that never existed locally, with no worktree, gives NO_LINKED_WORKTREE with its branch record"
+else no "ready close: a plan branch that never existed locally, with no worktree, gives NO_LINKED_WORKTREE with its branch record" "$OUT (exit $CODE)"; fi
+case_; orepo; g -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/other-name" main; g -C "$MR" branch feat/r
+g -C "$MR/.claude/worktrees/other-name" commit -q --allow-empty --no-verify -m ahead; g -C "$MR" branch -f feat/r "$(git -C "$MR/.claude/worktrees/other-name" rev-parse HEAD)"
+g -C "$MR/.claude/worktrees/other-name" switch -q --detach main; rnote "branch: feat/r
+"; rd --for close
+if [ "$STATUS" = "NO_LINKED_WORKTREE $WTR" ] && want_code NO_LINKED_WORKTREE && [ "$(git -C "$MR" rev-parse feat/r)" != "$(git -C "$MR" rev-parse main)" ]; then
+  ok "ready close: a detached worktree under another folder name off the plan branch's tip gives NO_LINKED_WORKTREE"
+else no "ready close: a detached worktree under another folder name off the plan branch's tip gives NO_LINKED_WORKTREE" "$OUT (exit $CODE)"; fi
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$C/outside" feat/r; rnote "branch: feat/r
+"; rd --for close; line_ok "ready close: a detached worktree at the plan branch's tip outside .claude/worktrees gives NO_LINKED_WORKTREE" "NO_LINKED_WORKTREE $WTR"
+case_; orepo; g -C "$MR" switch -q -c feat/r; rnote "branch: feat/r
+"; rd --for close
+if [ "$STATUS" = "NO_LINKED_WORKTREE $WTR" ] && want_code NO_LINKED_WORKTREE && grep -qxF "branch: feat/r" <<<"$OUT" && grep -qxF "checkout: $MR" <<<"$OUT" \
+  && ! grep -qE '^(run|install): ' <<<"$OUT" && ! grep -qF BRANCH_IN_MAIN <<<"$OUT"; then
+  ok "ready close: the main checkout on the plan branch gives NO_LINKED_WORKTREE with branch and checkout records and no BRANCH_IN_MAIN"
+else no "ready close: the main checkout on the plan branch gives NO_LINKED_WORKTREE with branch and checkout records and no BRANCH_IN_MAIN" "$OUT (exit $CODE)"; fi
+case_; orepo; g -C "$MR" switch -q -c feat/r; g -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/other-name" feat/r; rnote "branch: feat/r
+"; before="$(snap "$MR/.claude/worktrees/other-name")"; rd --for close
+case "$STATUS" in "NOT_OWNED $MR/.claude/worktrees/other-name "*)
+  stopped "ready close: the main checkout on the plan branch and a detached worktree at its tip stops with NOT_OWNED naming that worktree" NOT_OWNED "$before" "$MR/.claude/worktrees/other-name" ;;
+  *) no "ready close: the main checkout on the plan branch and a detached worktree at its tip stops with NOT_OWNED naming that worktree" "$OUT (exit $CODE)" ;; esac
+# listshim <stdout>: plan branch feat/r and a git shim in C whose worktree list read exits 0 with that stdout, the real git otherwise.
+listshim() {
+  orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; mkdir -p "$C/bin"; printf '#!/bin/bash\ncase " $* " in *" worktree list "*) printf %%s %q; exit 0 ;; esac\nexec %q "$@"\n' "$1" "$(command -v git)" > "$C/bin/git"
+  chmod +x "$C/bin/git"
+}
+case_; listshim ""; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+stopped "ready close: a worktree list read that prints nothing stops with READ_FAILED and changes nothing" READ_FAILED "$before"
+case_; listshim "garbage line"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+stopped "ready close: a worktree list read that prints no main checkout block stops with READ_FAILED and changes nothing" READ_FAILED "$before"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$MR/.claude/worktrees/other-name" feat/r; rnote "branch: feat/r
+"; [ -f "$MR/.git/refs/heads/feat/r" ] || { echo "FATAL: feat/r is no loose ref" >&2; exit 3; }
+echo garbage > "$MR/.git/refs/heads/feat/r"; before="$(snap "$MR/.claude/worktrees/other-name")"; rd --for close
+stopped "ready close: a broken local plan branch ref stops with READ_FAILED and changes nothing" READ_FAILED "$before" "$MR/.claude/worktrees/other-name"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$MR" switch -q feat/r; rnote "branch: feat/r
+"; rd --for close
+ready_ok "ready close: a detached plan folder while the main checkout holds the plan branch gives REUSE with branch and checkout records" REUSE "REUSE $WTR" \
+  "branch: feat/r" "checkout: $MR"
 
 case_; mkdir -p "$TOOLKIT_STATE_DIR"; orepo; rnote ""; rd --for run --run fresh --self "$S"
 if [ "${STATUS%% *}" = ADD ] && [ -z "$(ls -A "$TOOLKIT_STATE_DIR")" ]; then ok "ready: a ready run leaves an empty state folder empty"; else no "ready state" "$STATUS: $(ls -A "$TOOLKIT_STATE_DIR")"; fi
