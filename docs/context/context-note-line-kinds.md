@@ -4,7 +4,7 @@ summary: The checked list of line kinds that flows write under a plan note's Pla
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-28
 source_refs:
   - plugins/toolkit/skills/execute-flow/SKILL.md
   - plugins/toolkit/skills/ship-flow/SKILL.md
@@ -125,13 +125,15 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Validation deferred:` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | none | straight to execute |
 | `shipping record` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/workflows/ship-runner.js` | none | straight to execute |
 
-Some lines carry no label, so they have no row. Execute-flow section 6 copies runner fields such as blocked reasons, panel entries and diff hashes as plain lines, and a blocked run's section 7 writes one line that names its remember material file. Both move with `execute run`. Ship-flow section 8 writes the commit sha, each fix sha, the merge sha, the tag and the threads lists as plain lines, which move with `ship flow`, and the commit sha line records the same event as the `ship-commit` fact.
+Some lines carry no label, so they have no row. Execute-flow section 6 copies runner fields such as blocked reasons, panel entries and diff hashes as plain lines, and a blocked run's section 7 writes one line that names its remember material file. Both move with `execute run`. Ship-flow section 8 writes the commit sha, each fix sha, the merge sha, the tag and the threads lists as plain lines, which move with `ship flow`, and the commit sha line records the same event as the `ship-commit` fact. The `Carried test dirs:` row's writer, ship-flow section 8, writes one line per `testFixes` entry of the runner result.
 
 ## Shipping records
 
-A note holds one shipping record: the staging list, the commit message and a hash, under Plan Changes During Execution. Execute-flow section 7 writes it, a section 8 fix capture replaces it, and the straight to execute closing record of execution-guide replaces it in place. Ship-flow section 4 and the merge gate in `workflows/ship-runner.js` read it.
+A note holds one shipping record: the staging list, the commit message and a hash, under Plan Changes During Execution. Execute-flow section 7 writes it, a section 8 fix capture replaces it, and the straight to execute closing record of execution-guide replaces it in place. Ship-flow section 4 reads it, and the merge gate in `workflows/ship-runner.js` reads its paths beside the files of every record commit.
 
-Open item: the defined count rule is to append one shipping record per capture, where the latest record is current and every record is kept. The writers adopt it with the task in their rows' Moves with cell, `execute run` for execute-flow sections 7 and 8 and `straight to execute` for the closing record, and the `ship flow` task makes ship-flow section 4 and the merge gate read the latest record. Until those tasks land, a note holds one record.
+The defined count rule is to append one shipping record per capture, where the latest record is current and every record is kept. The ship flow's readers take the latest record, so the rule holds for them.
+
+Open item: the writers append one record per capture with the task in their rows' Moves with cell, `execute run` for execute-flow sections 7 and 8 and `straight to execute` for the closing record. Until those tasks land, a note holds one record.
 
 ## Outside writer's lines
 

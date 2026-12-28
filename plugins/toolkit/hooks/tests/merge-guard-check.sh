@@ -474,7 +474,11 @@ STUB
   local srfull srtwin; srfull=$(_mg_id 1006); srtwin="${srfull:0:8}-ffff-4fff-8fff-ffffffffffff"
   _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key srfull --plan srfull --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srfull:0:8} worker-ship-srfull $srfull"
   _mg_worker "$MG_TMP/wsrfull/$srfull.jsonl" "$SR_NOTE" "$up"
-  out="$(_mg_hook "$MG_TMP/wsrfull/$srfull.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  # This grant case runs on a fixed clock, so machine load cannot change its outcome.
+  mkdir -p "$MG_TMP/clock" && printf '#!/bin/sh\necho 1000\n' > "$MG_TMP/clock/date"
+  printf '#!/bin/sh\n[ "$1" = -e ] && [ "$2" = %s ] || exit 2\nshift 3\nexec "$@"\n' "'alarm shift; exec @ARGV'" > "$MG_TMP/clock/perl"
+  chmod +x "$MG_TMP/clock/date" "$MG_TMP/clock/perl"
+  out="$(PATH="$MG_TMP/clock:$PATH" _mg_hook "$MG_TMP/wsrfull/$srfull.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_check "several repos: a spawn from the projects root whose STARTED line carries this session's full id grants the cd form" pass "$out"
   _mg_worker "$MG_TMP/wsrtwin/$srtwin.jsonl" "$SR_NOTE" "$up"
   out="$(_mg_hook "$MG_TMP/wsrtwin/$srtwin.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"

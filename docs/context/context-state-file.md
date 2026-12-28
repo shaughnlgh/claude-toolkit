@@ -4,7 +4,7 @@ summary: Where the toolkit's one local state file lives, its append-only fact la
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-28
 source_refs:
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/tests/state/run-tests.sh
@@ -128,7 +128,7 @@ A person kind records something the user said. The lead records one only on the 
 
 ## Permission sources
 
-A recorded permission, a person kind or a worker kind is never a permission source. No script reads `merge-permission-recorded` as a grant, no guard, grant or permission check reads `worker-entry`, `lead-succession`, `message-sent`, `message-receipt`, `worker-watch-state` or `lead-watch-state`, a `run-ruling` fact settles one held finding and no grant, merge, ceiling or cap reads it, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library, and the worker kinds and `worker-records.py` out of the guard and every lib it sources. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included.
+A recorded permission, a person kind or a worker kind is never a permission source. No script reads `merge-permission-recorded` as a grant, no guard, grant or permission check reads `worker-entry`, `lead-succession`, `message-sent`, `message-receipt`, `worker-watch-state` or `lead-watch-state`, a `run-ruling` fact settles one held finding and no grant, merge, ceiling or cap reads it, and no subcommand answers whether a merge or anything else is allowed. The merge guard takes the grant only from the lead's spawn call, as decision record 0028 defines, and `verify.sh` keeps the state file out of the guard and its grant library, and the worker kinds and `worker-records.py` out of the guard and every lib it sources. Beside that rule: the user's answer to where the ship flow stops and the user's answer to the worker session question are always the user's own, and no script fills either from a cache, the state file included. The `ship-commit` history is a merge-gate input: the ship runner widens the plan paths only toward its record commits on the branch, drops every sha that matches a known fix or carried sha, and the history never grants a merge and never passes a hands-off path.
 
 ## Concurrent writers
 

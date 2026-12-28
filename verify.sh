@@ -918,7 +918,7 @@ want "override refuses an agent override when hooks/lib/component-names.sh is mi
 rm -rf "$onh"
 
 echo "== Plan validator =="
-take "plan-validator fixture suite" validate-plan 97
+take "plan-validator fixture suite" validate-plan 99
 take "brief-validator fixture suite" validate-brief 21
 
 echo "== Topic recall =="
@@ -934,7 +934,7 @@ echo "== slice-capture =="
 take "slice-capture behavior suite" slice-capture 30
 
 echo "== several-repos commands =="
-take "several-repos commands suite" several-repos 64
+take "several-repos commands suite" several-repos 68
 
 echo "== git-ro execution boundary =="
 take "git-ro behavior suite" git-ro 12
@@ -1025,6 +1025,12 @@ docs/scripts.md|or, on a several-repos note, in the projects root, where it make
 docs/skills.md|or, on a several-repos note, starts it in the projects root, where it makes the worktrees
 EOF
 if grep -qF "Each pass-2 launch also passes \`mergeInRepoRoot: true\` with the repo's root as \`repoRoot\`" "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow 3b pass 2 passes mergeInRepoRoot: true with the repo's root"; else no "ship-flow 3b pass 2 lost mergeInRepoRoot: true"; fi
+cr_7b="$(sed -n '/^## 7b\./,/^## 8\./p' "$P/skills/ship-flow/SKILL.md")"; cr_sr="$(cat "$P/workflows/ship-runner.js")"; cr_miss=""
+for t in carriedReadSha carriedHold.sha '<name>: <sha>' 'watchers or read relaunches' recordCommits publicText carriedMessage; do
+  [[ "$cr_7b" == *"$t"* ]] || cr_miss="$cr_miss ship-flow section 7b:'$t'"
+done
+for t in carriedReadSha unpushedShas; do [[ "$cr_sr" == *"$t"* ]] || cr_miss="$cr_miss workflows/ship-runner.js:'$t'"; done
+if [ -z "$cr_miss" ]; then ok "ship-flow section 7b and ship-runner.js carry the carried read relaunch"; else no "carried read relaunch drift ->${cr_miss}"; fi
 if lead_scoped 'In a session that is not a lead, run it here.' 'run it here'; then ok "lead_scoped passes a sentence that holds not a lead"; else no "lead_scoped fails a sentence that holds not a lead"; fi
 if ! lead_scoped 'The session may run it here.' 'run it here'; then ok "lead_scoped fails a sentence that holds no lead marker"; else no "lead_scoped passes a sentence that holds no lead marker"; fi
 if ! lead_scoped 'No such words.' 'run it here'; then ok "lead_scoped fails a text that never holds the phrase"; else no "lead_scoped passes a text that never holds the phrase"; fi
@@ -1064,7 +1070,7 @@ fi
 
 echo "== ship-runner control flow =="
 if [ -n "$HAVE_NODE" ]; then
-  take "ship-runner control-flow suite" ship-runner 734
+  take "ship-runner control-flow suite" ship-runner 809
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
@@ -1095,7 +1101,7 @@ et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\}
 
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
-take "ship-opening behavior suite" ship-opening 329
+take "ship-opening behavior suite" ship-opening 373
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {

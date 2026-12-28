@@ -113,6 +113,8 @@ run "55 thread_mode: sometimes is a violation (manual or automatic only)" "$FX/2
 run "56 draft_mr: maybe is a violation (true or false only)" "$FX/2026-12-01-runopts-baddraft/plan - runopts-baddraft.md" 1 "draft_mr: must be one of false, true"
 run "57 base_branch with a .. segment is a violation" "$FX/2026-12-01-runopts-badbase/plan - runopts-badbase.md" 1 "base_branch: must match"
 run "58 mr_reviewer with a leading hyphen is a violation" "$FX/2026-12-01-runopts-badreviewer/plan - runopts-badreviewer.md" 1 "mr_reviewer: must match"
+run "99 review_comment with a leading hyphen is a violation" "$FX/2026-12-27-runopts-badcomment/plan - runopts-badcomment.md" 1 "review_comment: must match"
+run "100 public_text: loose is a violation (strict only)" "$FX/2026-12-27-runopts-badpublictext/plan - runopts-badpublictext.md" 1 "public_text: must be one of strict, got 'loose'"
 run "59 route: execute validates" "$FX/2026-12-05-route-execute/plan - route-execute.md" 0 "OK:"
 run "60 a route outside execute, plan and the two old values is a violation" "$FX/2026-12-05-route-bad/plan - route-bad.md" 1 "route: must be one of execute, plan"
 run "61 route: direct-drive (an old value) validates" "$FX/2026-12-05-route-old/plan - route-old.md" 0 "OK:"
