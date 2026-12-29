@@ -87,12 +87,15 @@ run_message_sent_checks() {
 
   rm -f "$MS_TMP/ready" "$MS_TMP/release"
   python3 -I "$ROOT/../scripts/tests/state/hold-lock.py" "$TOOLKIT_STATE_DIR/state.db" "$MS_TMP/ready" "$MS_TMP/release" &
-  local hold=$! i=0
-  while [[ ! -e "$MS_TMP/ready" && $i -lt 50 ]]; do sleep 0.1; i=$((i+1)); done
+  local hold=$!
+  # Waits for the holder's start with no wall cap, because a slow start must not fail the case, and stops waiting once the holder has exited.
+  while [[ ! -e "$MS_TMP/ready" ]] && kill -0 "$hold" 2>/dev/null; do sleep 0.1; done
   _ms_hook < "$MS_PAYLOADS/to-name.json"
   touch "$MS_TMP/release"; wait "$hold" 2>/dev/null
-  ok=0; [[ $MS_RC -eq 0 && "$MS_OUT" == *'not recorded (BUSY)'* && "$(_ms_facts message-sent)" -eq 1 ]] && ok=1
-  _ms_report "a busy state file exits 0 with the not-recorded line naming BUSY and writes no fact" "$ok"
+  local label="a busy state file exits 0 with the not-recorded line naming BUSY and writes no fact"
+  [[ -e "$MS_TMP/ready" ]] || label+=" (the lock holder never became ready)"
+  ok=0; [[ -e "$MS_TMP/ready" && $MS_RC -eq 0 && "$MS_OUT" == *'not recorded (BUSY)'* && "$(_ms_facts message-sent)" -eq 1 ]] && ok=1
+  _ms_report "$label" "$ok"
 
 # Review cases
 
