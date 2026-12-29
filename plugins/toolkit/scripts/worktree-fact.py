@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import types
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
@@ -29,6 +30,16 @@ SUBCOMMANDS = {
 }
 PLAN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
 KIND = "seat-worktree"
+LISTED, SUBJECT_MAX = 50, 100
+# Character categories a commit subject may not print: controls, format and bidi marks, surrogates, private use, unassigned, line and paragraph separators.
+UNPRINTED = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+# Invisible characters outside those categories: the grapheme joiner, Hangul fillers, Khmer inherent vowels and variation selectors.
+HIDDEN_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\uffa0\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+COMMIT_RE = re.compile(SHA_RE.pattern + " ")
+LOG = ("--no-replace-objects", "log", "-z", "--max-count=%d" % LISTED, "--no-decorate", "--no-show-signature", "--format=%H %s")
+COUNT = ("--no-replace-objects", "rev-list", "--count")
+COUNT_RE = re.compile(r"[0-9]+\n")
 ST = WR = SO = OBS = VP = TR = None
 
 
@@ -436,18 +447,11 @@ def base_warning(main, default) -> list:
              "base_branch." % main)]
 
 
-def has_local(main, name) -> bool:
-    code, _, err = OBS.read("git", main, ("rev-parse", "--verify", "--quiet", "refs/heads/" + name))
-    if code not in (0, 1):
-        raise Stop("READ_FAILED", "git rev-parse exited %d: %s" % (code, err.strip()[:200]))
-    return code == 0
-
-
 def switch_target(main, branch, base):
     """The branch a main checkout that sits on the plan's branch switches to: the base branch, else a local main or master."""
     if base and base != branch:
         return base
-    return next((b for b in ("main", "master") if b != branch and has_local(main, b)), None)
+    return next((b for b in ("main", "master") if b != branch and local_tip(main, b)), None)
 
 
 def adopted(main, branch):
@@ -464,7 +468,7 @@ def add_case(main, wt, cut, branch, base, named, default, recs):
                 raise Stop("BRANCH_IN_MAIN", "%s sits on %s, switch it away before the worktree takes the branch" % (main, branch), handoff)
             if on == branch:
                 raise Stop("BRANCH_ELSEWHERE", "%s holds %s, and git refuses a second checkout of a branch" % (path, branch), [("worktree", path)])
-        local = has_local(main, branch)
+        local = local_tip(main, branch)
     code, _, err = OBS.read("git", main, ("remote", "get-url", "origin"))
     if code not in (0, 2):
         raise Stop("READ_FAILED", "git remote get-url exited %d: %s" % (code, err.strip()[:200]))
@@ -485,6 +489,107 @@ def add_case(main, wt, cut, branch, base, named, default, recs):
     return "ADD", wt, recs + [("branch", cut), run_line(main, "git worktree add -b %s %s" % (q(cut), q(wt)))]
 
 
+def soft_read(cwd, args) -> tuple:
+    """OBS.read, with a read past its time bound returned as exit None."""
+    try:
+        return OBS.read("git", cwd, args)
+    except OBS.Refusal as e:
+        if e.code != "HOST_READ_FAILED":
+            raise
+        return None, "", ""
+
+
+def failed(what, code, err) -> str:
+    if code is None:
+        return "%s timed out after %d seconds" % (what, OBS.TIMEOUT)
+    return "%s exited %d: %s" % (what, code, printable(err)[:200])
+
+
+def exact_sha(main, ref) -> tuple:
+    """(sha, "") for exactly this ref, ("", the read and its error) when git calls it not valid, else (None, the read and its error)."""
+    code, out, err = soft_read(main, ("show-ref", "--verify", "--hash", ref))
+    if code == 0 and SHA_RE.fullmatch(out.strip()):
+        sha = out.strip()
+        # A case-insensitive filesystem lets a loose ref named the same but for case answer show-ref, and for-each-ref lists names exactly.
+        code, out, err = soft_read(main, ("for-each-ref", "--format=%(objectname) %(refname)", ref))
+        if code != 0:
+            return None, failed("git for-each-ref", code, err)
+        if out != "%s %s\n" % (sha, ref):
+            return None, "git for-each-ref does not list %s alone at the commit git show-ref printed" % ref
+        return sha, ""
+    why = "git show-ref printed no sha" if code == 0 else failed("git show-ref", code, err)
+    return ("" if code == 128 and err.strip() == "fatal: '%s' - not a valid ref" % ref else None), why
+
+
+def local_tip(main, name) -> str:
+    """The local branch's full tip sha, or an empty string when git holds no such branch. Any other read result raises READ_FAILED."""
+    ref = "refs/heads/" + name
+    tip, why = exact_sha(main, ref)
+    if tip is None:
+        raise Stop("READ_FAILED", why)
+    if tip:
+        return tip
+    # show-ref prints the same error for a broken loose ref as for a missing one, and rev-parse warns on the broken one.
+    code, _, err = OBS.read("git", main, ("rev-parse", "--verify", "--quiet", ref))
+    if code not in (0, 1) or err.strip():
+        raise Stop("READ_FAILED", "git rev-parse exited %d: %s" % (code, err.strip()[:200]))
+    return ""
+
+
+def printable(text) -> str:
+    return " ".join("".join(" " if unicodedata.category(c) in UNPRINTED else c for c in HIDDEN_RE.sub(" ", text)).split())
+
+
+def subject(text) -> str:
+    text = printable(text)
+    return text if len(text) <= SUBJECT_MAX else text[:SUBJECT_MAX - 3] + "..."
+
+
+def commit_records(main, start, why, end, prefix, where) -> list:
+    """The count of commits at end that start lacks, the newest 50 and the unlisted number, or why they stay unread."""
+    if not start:
+        return [(prefix + "commits", "unread, " + why)]
+    span = "%s..%s" % (start, end)
+    code, out, err = soft_read(main, COUNT + (span, "--"))
+    if code != 0:
+        return [(prefix + "commits", "unread, " + failed("git rev-list --count", code, err))]
+    if not COUNT_RE.fullmatch(out):
+        return [(prefix + "commits", "unread, git rev-list --count printed no count")]
+    total = int(out)
+    code, out, err = soft_read(main, LOG + (span, "--"))
+    if code != 0:
+        return [(prefix + "commits", "unread, " + failed("git log", code, err))]
+    entries = [x for x in out.split("\0") if x]
+    if not all(COMMIT_RE.match(x) for x in entries):
+        return [(prefix + "commits", "unread, git log printed an entry that is no commit line")]
+    recs = [(prefix + "commits", "%d %s" % (total, where))]
+    for sha, _, text in (x.partition(" ") for x in entries):
+        recs.append((prefix + "commit", " ".join(filter(None, (sha, subject(text))))))
+    left = total - LISTED
+    return recs + ([(prefix + "unlisted", "1 commit is not listed" if left == 1 else "%d commits are not listed" % left)] if left > 0 else [])
+
+
+def inventory(main, base, cut, tip, wt) -> list:
+    """The close's records: a named branch's local tip and the commits origin/<base> lacks, then a detached plan worktree's HEAD and its own."""
+    start, why = "", "the base branch is unset"
+    if base and base == cut:
+        why = "the base branch is the plan branch"
+    elif base and (tip or wt):
+        start, why = exact_sha(main, "refs/remotes/origin/" + base)
+    recs = []
+    if cut:
+        recs.append(("local", tip or "absent"))
+        recs += commit_records(main, start, why, tip, "", "on %s that origin/%s lacks" % (cut, base)) if tip else []
+    if wt:
+        code, out, err = soft_read(wt, ("rev-parse", "HEAD"))
+        head = out.strip() if code == 0 and SHA_RE.fullmatch(out.strip()) else ""
+        if not head:
+            why = "git rev-parse HEAD printed no sha" if code == 0 else failed("git rev-parse HEAD", code, err)
+            return recs + [("detached-commits", "unread, " + why)]
+        recs += [("detached", head)] + commit_records(main, start, why, head, "detached-", "at the detached HEAD that origin/%s lacks" % base)
+    return recs
+
+
 def close_case(main, wt, cut, recs):
     out = must(OBS.read("git", main, ("worktree", "list", "--porcelain")), "git worktree list")
     blocks = [(b[0][len("worktree "):], b) for b in (x.splitlines() for x in out.strip().split("\n\n")) if b and b[0].startswith("worktree ")]
@@ -497,13 +602,11 @@ def close_case(main, wt, cut, recs):
         if not OBS.same_path(path, main):
             raise Stop("BRANCH_ELSEWHERE", "%s holds %s" % (path, cut), [("worktree", path)])
         held = True
-    code, tip, err = OBS.read("git", main, ("rev-parse", "--verify", "--quiet", "refs/heads/" + cut))
-    if code not in (0, 1) or (code == 1 and err.strip()):
-        raise Stop("READ_FAILED", "git rev-parse exited %d: %s" % (code, err.strip()[:200]))
-    for path, lines in blocks if code == 0 else ():
-        if not OBS.same_path(path, main) and OBS.seat_path_ok(main, path) and "detached" in lines and "HEAD " + tip.strip() in lines:
+    tip = local_tip(main, cut)
+    for path, lines in blocks if tip else ():
+        if not OBS.same_path(path, main) and OBS.seat_path_ok(main, path) and "detached" in lines and "HEAD " + tip in lines:
             raise Stop("NOT_OWNED", "%s is a detached worktree at the commit of %s that the close cannot tie to this plan" % (path, cut))
-    return "NO_LINKED_WORKTREE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else [])
+    return "NO_LINKED_WORKTREE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else []), tip
 
 
 def ready_checks(args, fm):
@@ -539,8 +642,13 @@ def ready_checks(args, fm):
     cut = branch_of(fm, plan)
     if os.path.isdir(wt):
         owned(wt, main, branch, cut, plan, args)
-        held = args.for_ == "close" and any(on == cut and OBS.same_path(p, main) for p, on in worktree_blocks(main))
-        return "REUSE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else [])
+        if args.for_ != "close":
+            return "REUSE", wt, recs + [("branch", cut)]
+        blocks = worktree_blocks(main)
+        held = any(on == cut and OBS.same_path(p, main) for p, on in blocks)
+        detached = any(on is None and OBS.same_path(p, wt) for p, on in blocks)
+        tail = inventory(main, base, branch, local_tip(main, cut) if branch else None, wt if detached else None)
+        return "REUSE", wt, recs + [("branch", cut)] + ([("checkout", main)] if held else []) + tail
     if seat:
         where = table(seat.state, seat.dirty, args.run, seat.branch, branch, base, named, default)
         if where == "main":
@@ -548,7 +656,8 @@ def ready_checks(args, fm):
         if where == "stop":
             raise Stop("HELD_DIRTY", "the main checkout is held and dirty on a rerun", seat.records)
     if args.for_ == "close":
-        return close_case(main, wt, cut, recs)
+        code, path, lane, tip = close_case(main, wt, cut, recs)
+        return code, path, lane + (inventory(main, base, branch, tip, None) if branch else [])
     return add_case(main, wt, cut, branch, base, named, default, recs)
 
 
