@@ -1264,7 +1264,7 @@ The note. Every subcommand reads the note through `note-record.py`'s reader, so 
 
 - `put --step <step> --state <state>` records one step. `done`, `skipped` and `later` take the evidence or the user's words from `<scratchpad>/direct-step-text-<planName>.md`, which must hold one non-empty line with no control character and no status block marker. `deferred` takes only `tests` or `check` and no text. `--e2e-skip` goes only with `--step check --state skipped` and records `e2e: skip` as the text. A skipped step writes a `Step skipped:` line, a skipped `remember` also writes a `Remember: skipped by the user:` line with the words, and a deferred step writes `Validation deferred: <step> (needs the seat)`. `done` and `later` write no note line.
 - `put --paths` records one `direct-changed-path` fact per line of `<scratchpad>/direct-step-paths-<planName>.md`. Each line must be a repo-relative path with no empty or `..` part, outside `.claude/worktrees/`.
-- `put --reopen` writes a `reopened` fact for `build`, `red team` and `docs`, and for `tests` unless its latest state is `deferred`, and writes no note line. It keeps every refusal of `put`.
+- `put --reopen` writes a `reopened` fact for `build` whatever its state, and for each of `tests`, `red team` and `docs` whose latest state is `done` or already `reopened`, so the same call run again names the same steps, and writes no note line. A skipped or later step other than `build` keeps its state, and so does a deferred `tests`. Its status line is `WROTE reopened <steps>`, with `build (was skipped)` when the latest state of `build` before any reopen of it was skipped, and ends with `(kept skipped: <steps>)` when any of `tests`, `red team` and `docs` was skipped. It keeps every refusal of `put`.
 - `read` prints the step states from facts only: the latest `direct-step` fact per step is its state, `reopened` reads as owed, and a step with no fact is owed. With `--capture` it reads `<scratchpad>/direct-step-capture-<planName>.md`, the capture's paths, and prints `UNRECORDED` with one `unrecorded: <path>` line per path that no `direct-changed-path` fact names. `--since-reopen` counts only the changed-path facts written after the latest `reopened` fact.
 - `ship-question` prints the fixed ship question with the note's `ceiling` once every step is done, skipped or deferred to the seat.
 
@@ -1272,7 +1272,7 @@ Write order. `put` first runs its note writes as a dry run, so a note the writer
 
 Scratchpad and session. `--scratchpad` must be a folder named `scratchpad`, not a symlink, inside a folder named for a full session id, which `CLAUDE_CODE_SESSION_ID` must equal when it is set, and each file it reads must be a regular file there and not a symlink. `put` needs `CLAUDE_CODE_SESSION_ID`, because both kinds carry `session: env`, and refuses with `USAGE` an argument that holds a toolkit script path.
 
-Output: one status line, an outcome code then detail, then lines. `read` prints `OWED next <step>`, `LATER next none` or `SETTLED next none`, then `Done: <steps>`, with each skipped step marked `(skipped)`, `Owed: <steps>`, with each later step marked `(later)`, and `Deferred to the seat: <steps>`, each `none` when empty. `ship-question` prints `QUESTION`, the `Done:` line, `Owed: none`, the question and its two reply lines.
+Output: one status line, an outcome code then detail, then lines. `read` prints `OWED next <step>`, `LATER next none` or `SETTLED next none`, then `Done: <steps>`, with each skipped step marked `(skipped)`, or `(skipped before the seat fix)` when it is `tests`, `red team` or `docs` and its skip was recorded before the newest `reopened` fact, `Owed: <steps>`, with each later step marked `(later)`, and `Deferred to the seat: <steps>`, each `none` when empty. `ship-question` prints `QUESTION`, the `Done:` line, `Owed: none`, the question and its two reply lines.
 
 Status lines and exit codes:
 
@@ -1296,7 +1296,7 @@ Status lines and exit codes:
 | `ENV_OLD <detail>` | 18 | Python below 3.9 or SQLite below 3.35.0 |
 | `UNRECORDED <detail>` | 19 | `read --capture`: a captured path has no changed-path fact, and one `unrecorded:` line names each |
 
-Tests: `bash plugins/toolkit/scripts/tests/direct-steps/run-tests.sh` (166 behavior cases that run the script for real on a fixture plan note under a scratch vault, with a temporary HOME, config folder and state folder, among them every `put` refusal, the write order cases, the older version refusal, the reopen rule and a real use chain that ends in `SETTLED` with the note still passing `validate-plan.py`. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/direct-steps/run-tests.sh` (197 behavior cases that run the script for real on a fixture plan note under a scratch vault, with a temporary HOME, config folder and state folder, among them every `put` refusal, the write order cases, the older version refusal, the reopen rule and a real use chain that ends in `SETTLED` with the note still passing `validate-plan.py`. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
 
 ## compact-state.py
 
