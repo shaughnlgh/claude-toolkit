@@ -12,7 +12,7 @@ suite_args "$@"
 SUITE_SCRIPT="$RO"
 suite_tmp
 T="$(cd "$SUITE_TMP" && pwd -P)"
-unset CLAUDE_CODE_SESSION_ID TOOLKIT_TEST_SEAMS TOOLKIT_NOTE_RECORD_TEST_BETWEEN TOOLKIT_MODELS_FILE TOOLKIT_MODELS_TEMPLATE GIT_DIR GIT_WORK_TREE
+unset CLAUDE_CODE_SESSION_ID TOOLKIT_TEST_SEAMS TOOLKIT_NOTE_RECORD_TEST_BETWEEN TOOLKIT_NOTE_RECORD_TEST_HELD TOOLKIT_NOTE_RECORD_TEST_WAIT TOOLKIT_MODELS_FILE TOOLKIT_MODELS_TEMPLATE GIT_DIR GIT_WORK_TREE
 export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/config" TOOLKIT_STATE_DIR="$T/state"
 ROOT="$T/vault/AI"
 mkdir -p "$HOME/.claude" "$CLAUDE_CONFIG_DIR" "$ROOT"
@@ -370,6 +370,70 @@ run env CLAUDE_CODE_SESSION_ID="$A" EDIT_NOTE="$NOTE" TOOLKIT_NOTE_RECORD_TEST_B
   --plan "$P" --scratchpad "$PAD" --partial --answer stop=mr
 code_ok "note-changed: a note changed between the read and the write prints NOTE_CHANGED" NOTE_CHANGED
 check "note-changed: the note keeps the changed text and gains no key" "$(grep -c '^- Edited by hand$' "$NOTE") $(rk | grep -c .)" "1 0"
+
+fi
+
+if suite_case lock; then
+
+# hold_ro: starts a process, PID HP, that holds the note's lock until the case touches RELEASE_FILE, and returns once it holds it.
+hold_ro() {
+python3 -I -c 'import importlib.util, os, sys, time
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1]); nr.ST = load("st", sys.argv[2])
+try:
+    nr.lock_note(sys.argv[3])
+except BaseException as e:
+    raise SystemExit("hold: %s: %s" % (type(e).__name__, e))
+open(sys.argv[4], "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(sys.argv[5]) and time.monotonic() < end:
+    time.sleep(0.05)' "$TOOLKIT/scripts/note-record.py" "$TOOLKIT/scripts/state.py" "$NOTE" "$HELD_FILE" "$RELEASE_FILE" &
+HP=$!
+until [ -e "$HELD_FILE" ] || ! kill -0 "$HP" 2>/dev/null; do sleep 0.1; done
+}
+
+# write reads only after it holds the lock: the holder appends a line while write waits, so a write that read first would stop or drop it.
+mk; HELD_FILE="$T/held$N" RELEASE_FILE="$T/release$N"; hold_ro
+printf 'touch "%s"; i=0; while [ ! -e "%s" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n' "$T/waited$N" "$T/free$N" > "$T/held-seam$N.sh"
+env CLAUDE_CODE_SESSION_ID="$A" TOOLKIT_NOTE_RECORD_TEST_HELD="bash $T/held-seam$N.sh" python3 -I "$RO" write --note "$NOTE" --plan "$P" \
+  --scratchpad "$PAD" --partial --answer stop=mr > "$T/w$N.out" &
+W_PID=$!
+until [ -e "$T/waited$N" ] || ! kill -0 "$W_PID" 2>/dev/null; do sleep 0.1; done
+check "callers: run-options write started while the note is locked waits on the lock" "$([ -e "$T/waited$N" ] && echo waited || echo none)" waited
+printf 'Holder line %s\n' "$N" >> "$NOTE"
+touch "$RELEASE_FILE"; wait "$HP"; touch "$T/free$N"; wait "$W_PID"; CODE=$?; OUT="$(cat "$T/w$N.out")"; STATUS="${OUT%%$'\n'*}"
+check "callers: run-options write lands its key once the lock is released and keeps the line the holder added" \
+  "${STATUS%% *} $(rk | grep -E '^ceiling:') $(grep -cx "Holder line $N" "$NOTE")" "WRITTEN ceiling: mr 1"
+
+# A write that waits out the lock wait, shortened through the wait seam, stops with NOTE_CHANGED and the fixed lock detail, and writes no byte of the note and no cache.
+mk; HELD_FILE="$T/held$N" RELEASE_FILE="$T/release$N"; hold_ro; before="$(sha "$NOTE")"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 wr "${ANSWERS[@]}"
+line_ok "lock stop: a write that waits past the lock timeout prints NOTE_CHANGED with the fixed lock detail and write's exit code" \
+  "NOTE_CHANGED another writer holds the note, nothing was written, run the same call again"
+check "lock stop: the timed out write leaves the note untouched and writes no cache" "$(sha "$NOTE") $(cache_)" "$before no cache"
+touch "$RELEASE_FILE"; wait "$HP"
+
+# A state folder inside the vault gets no lock folder: write stops with ENV and the fixed detail before it writes.
+mk; before="$(sha "$NOTE")"
+TOOLKIT_STATE_DIR="$T/vault/state$N" wr --partial --answer stop=mr
+line_ok "lock safety: write with a state folder inside the vault prints ENV with the fixed detail and write's exit code" \
+  "ENV the toolkit state folder sits inside the vault, nothing was written"
+check "lock safety: that write leaves the note untouched and makes no folder there" "$(sha "$NOTE") $([ -e "$T/vault/state$N" ] && echo made || echo none)" "$before none"
+
+# write --cache-only writes no note, so it takes no lock: it runs while another process holds the note's lock and never waits.
+mk; HELD_FILE="$T/held$N" RELEASE_FILE="$T/release$N"; hold_ro
+TOOLKIT_NOTE_RECORD_TEST_HELD="touch $T/waited$N" wr --cache-only "${ANSWERS[@]}"
+check "cache-only: a cache-only write beside a held note lock prints WRITTEN, fills the cache and never waits on the lock" \
+  "$STATUS $(sed -n 2p "$CACHE") $([ -e "$T/waited$N" ] && echo waited || echo none)" "WRITTEN 0 note keys, cache $CACHE: no key ceiling: mr none"
+touch "$RELEASE_FILE"; wait "$HP"
+
+# With the state folder inside the vault, a cache-only write prints what it printed before the note lock and touches no folder there.
+mk; before="$(sha "$NOTE")"
+TOOLKIT_STATE_DIR="$T/vault/state$N" wr --cache-only "${ANSWERS[@]}"
+line_ok "cache-only: a cache-only write with a state folder inside the vault prints WRITTEN with no note key" "WRITTEN 0 note keys, cache $CACHE: no key"
+check "cache-only: that write leaves the note untouched, fills the cache and makes no folder in the vault" \
+  "$(sha "$NOTE") $(sed -n 2p "$CACHE") $([ -e "$T/vault/state$N" ] && echo made || echo none)" "$before ceiling: mr none"
 
 fi
 

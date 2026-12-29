@@ -14,7 +14,7 @@ suite_args "$@"
 SUITE_SCRIPT="$PN"
 suite_tmp
 T="$(cd "$SUITE_TMP" && pwd -P)"
-unset CLAUDE_CONFIG_DIR JIRA_CONFIG_FILE TOOLKIT_TEST_SEAMS TOOLKIT_NOTE_RECORD_TEST_BETWEEN GIT_DIR GIT_WORK_TREE
+unset CLAUDE_CONFIG_DIR JIRA_CONFIG_FILE TOOLKIT_TEST_SEAMS TOOLKIT_NOTE_RECORD_TEST_BETWEEN TOOLKIT_NOTE_RECORD_TEST_HELD TOOLKIT_NOTE_RECORD_TEST_WAIT GIT_DIR GIT_WORK_TREE
 SID="d4d4d4d4-0000-4000-8000-$(printf '%012d' 4)"
 OTHER="e5e5e5e5-0000-4000-8000-$(printf '%012d' 5)"
 export HOME="$T/home" TOOLKIT_PROJECTS_DIR="$T/projects" TOOLKIT_STATE_DIR="$T/state" CLAUDE_CODE_SESSION_ID="$SID" GIT_CONFIG_NOSYSTEM=1
@@ -749,6 +749,125 @@ check "gate: REFUSED_PATH leaves the copy byte-identical" "$(sha "$COPY")" "$CS"
 
 APPROVED="$(while read -r f; do grep -lE '^(status: approved|approved: .|approved_by:)' "$f"; done < "$GATE_NOTES")"
 check "gate: no gate case leaves status: approved, an approved date or approved_by in a note" "$APPROVED" ""
+
+fi
+
+if suite_case lock; then
+
+NEW_BUSY="another call holds this plan name or its note, nothing was written, run the same call again"
+NRP="$TOOLKIT/scripts/note-record.py"
+# hold <note|name> <target>: a process, PID HP, that holds the target's lock until the case touches $T/release$N.
+hold() {
+  python3 -I -c 'import importlib.util, os, sys, time
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1]); nr.ST = load("st", sys.argv[2])
+try:
+    (nr.lock_note if sys.argv[3] == "note" else nr.lock_plan_name)(sys.argv[4])
+except BaseException as e:
+    raise SystemExit("hold: %s: %s" % (type(e).__name__, e))
+open(sys.argv[5], "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(sys.argv[6]) and time.monotonic() < end:
+    time.sleep(0.05)' "$NRP" "$TOOLKIT/scripts/state.py" "$1" "$2" "$T/held$N" "$T/release$N" &
+  HP=$!
+  seen "$T/held$N" "$HP"
+}
+# release: lets the holder go, and once its process has exited touches $T/free$N, the signal a waiting writer's HELD seam blocks on.
+release() { touch "$T/release$N"; wait "$HP"; touch "$T/free$N"; }
+# seen <file> <pid>: waits until the file exists or the process has ended.
+seen() { until [ -e "$1" ] || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
+# spawn <out file> <command...>: starts the command in the background with its stdout in the file and its PID in SP_PID.
+spawn() { local o=$1; shift; "$@" > "$o" & SP_PID=$!; }
+# reap <pid> <out file>: waits for a spawned command and sets OUT, STATUS and CODE as run does.
+reap() { wait "$1"; CODE=$?; OUT="$(cat "$2")"; STATUS="${OUT%%$'\n'*}"; }
+# sk <name> <body>: a seam script whose body may call w <file>, a wait of at most 30 s for a signal file, printed as its command.
+sk() {
+  printf 'w() { i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }\n%s\n' "$2" > "$T/sk-$1-$N.sh"
+  printf 'bash %s' "$T/sk-$1-$N.sh"
+}
+yes_no() { [ -e "$1" ] && echo "$2" || echo "$3"; }
+
+# Two new calls of one plan name from two project folders: the second starts while the first holds its temp file.
+case_; S="$T/sig$N"; mkdir -p "$S"
+spawn "$S/a.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk a "touch '$S/a-paused'; w '$S/b-paused'")" \
+  python3 -I "$PN" new --repo example-repo --plan "$P" --date "$D"; A_PID=$SP_PID
+seen "$S/a-paused" "$A_PID"
+spawn "$S/b.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk bh "touch '$S/b-held$N' '$S/b-paused'; w '$S/a-done'")" TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk bb "touch '$S/b-paused'")" \
+  python3 -I "$PN" new --repo other-repo --plan "$P" --date "$D"; B_PID=$SP_PID
+reap "$A_PID" "$S/a.out"; A_STATUS="$STATUS"; touch "$S/a-done"
+reap "$B_PID" "$S/b.out"
+check "plan name: the second new waited on the name lock" "$(yes_no "$S/b-held$N" waited none)" waited
+check "plan name: two new calls of one name from two project folders leave one note" "$(find "$ROOT" -name "plan - $P.md" | grep -c .)" 1
+check "plan name: the first new prints CREATED and the second TAKEN naming the first one's note" "${A_STATUS%% *} $STATUS" \
+  "CREATED TAKEN $P $ROOT/Projects/example-repo/$D-$P/plan - $P.md"
+
+# Two new calls of different names at once both create, and the second never waits on the first.
+case_; S="$T/sig$N"; mkdir -p "$S"
+spawn "$S/a.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk a "touch '$S/a-paused'; w '$S/b-done'")" \
+  python3 -I "$PN" new --repo example-repo --plan "$P" --date "$D"; A_PID=$SP_PID
+seen "$S/a-paused" "$A_PID"
+run env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk bh "touch '$S/b-waited' '$S/b-done'")" python3 -I "$PN" new --repo other-repo --plan "$P-other" --date "$D"
+B_STATUS="${STATUS%% *}"; touch "$S/b-done"
+reap "$A_PID" "$S/a.out"
+check "plan name: two new calls of different names at once both print CREATED and the second does not wait" \
+  "${STATUS%% *} $B_STATUS $(yes_no "$S/b-waited" waited none)" "CREATED CREATED none"
+
+# A new that waits out the name lock wait, shortened through the wait seam, stops with ENV and the fixed detail, writes nothing, and the same call run again creates.
+case_; hold name "$P"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 pn new --repo example-repo --plan "$P" --date "$D"
+check "plan name: a new that waits past the name lock timeout prints ENV with the fixed detail" "$STATUS" "ENV $NEW_BUSY"
+check "plan name: the timed out new creates no folder and no file" "$(yes_no "$ROOT/Projects/example-repo/$D-$P" made none)" none
+release
+pn new --repo example-repo --plan "$P" --date "$D"
+code_ok "plan name: the same call run again after the release prints CREATED" CREATED
+
+# A new killed part-way leaves nothing that makes the next call fail.
+case_
+spawn "$T/k$N.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk k "echo \$PPID > '$T/kpid$N.tmp'; mv '$T/kpid$N.tmp' '$T/kpid$N'; w '$T/kgo$N'")" \
+  python3 -I "$PN" new --repo example-repo --plan "$P" --date "$D"; K_PID=$SP_PID
+seen "$T/kpid$N" "$K_PID"
+kill -9 "$(cat "$T/kpid$N")"; wait "$K_PID" 2>/dev/null; touch "$T/kgo$N"
+pn new --repo example-repo --plan "$P" --date "$D"
+code_ok "leftovers: a new after a new killed at its write prints CREATED" CREATED
+check "leftovers: that new leaves no tmp file beside the note" "$(ls "$ROOT/Projects/example-repo/$D-$P" | grep -c tmp)" 0
+
+# fill and gate read only after they hold the lock: the holder appends a line while each waits, so one that read first would stop or drop it.
+ready; fallback; hold note "$NOTE"
+spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" \
+  python3 -I "$PN" fill --note "$NOTE" --scratchpad "$PAD" --args "$ARGS" --repo-root "$W" --result "$RESF"; W_PID=$SP_PID
+seen "$T/waited$N" "$W_PID"
+check "callers: fill started while the note is locked waits on the lock" "$(yes_no "$T/waited$N" waited none)" waited
+printf 'Holder line %s\n' "$N" >> "$NOTE"
+release; reap "$W_PID" "$T/w$N.out"
+check "callers: fill lands once the lock is released and keeps the line the holder added" \
+  "${STATUS%% *} $(grep -c '^Objective text' "$NOTE") $(grep -cx "Holder line $N" "$NOTE")" "FILLED 1 1"
+ready '{"approveIf": null}'; fallback; fill_ --result "$RESF"; hold note "$NOTE"
+spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" \
+  python3 -I "$PN" gate --note "$NOTE" --scratchpad "$PAD" --args "$ARGS" --result "$RESF"; W_PID=$SP_PID
+seen "$T/waited$N" "$W_PID"
+check "callers: gate started while the note is locked waits on the lock" "$(yes_no "$T/waited$N" waited none)" waited
+printf 'Holder line %s\n' "$N" >> "$NOTE"
+release; reap "$W_PID" "$T/w$N.out"
+check "callers: gate moves the note to review once the lock is released and keeps the line the holder added" \
+  "${STATUS%% *} $(grep -c '^status: review$' "$NOTE") $(grep -cx "Holder line $N" "$NOTE")" "GATE_REVIEW 1 1"
+
+# A fill that waits out the lock wait, shortened through the wait seam, stops with NOTE_CHANGED and the fixed lock detail, and writes no byte of the note.
+ready; fallback; keep; hold note "$NOTE"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 fill_ --result "$RESF"
+check "lock stop: a fill that waits past the lock timeout prints NOTE_CHANGED with the fixed lock detail" "$STATUS" \
+  "NOTE_CHANGED another writer holds the note, nothing was written, run the same call again"
+want_code NOTE_CHANGED && ok "lock stop: that stop exits with fill's NOTE_CHANGED code" || no "lock stop: that stop exits with fill's NOTE_CHANGED code" "exit $CODE"
+kept "lock stop: the timed out fill leaves the note untouched"
+release
+
+# A state folder inside the vault gets no lock folder: fill stops with ENV and the fixed detail before it writes.
+ready; fallback; keep
+TOOLKIT_STATE_DIR="$T/vault/state$N" fill_ --result "$RESF"
+check "lock safety: fill with a state folder inside the vault prints ENV with the fixed detail" "$STATUS" "ENV the toolkit state folder sits inside the vault, nothing was written"
+code_ok "lock safety: that stop exits with fill's ENV code" ENV
+kept "lock safety: that fill leaves the note untouched"
+check "lock safety: that fill makes no folder inside the vault" "$(yes_no "$T/vault/state$N" made none)" none
 
 fi
 

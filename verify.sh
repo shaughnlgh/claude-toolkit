@@ -1115,13 +1115,14 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
 both_take "state behavior suite" state 379
-both_take "note-record behavior suite" note-record 211
-both_take "run-options behavior suite" run-options 137
+# The floor leaves out the letter-case lock key case, which skips on a case-sensitive volume.
+both_take "note-record behavior suite" note-record 238
+both_take "run-options behavior suite" run-options 146
 both_take "run-files behavior suite" run-files 67
 both_take "plan-naming behavior suite" plan-naming 73
-both_take "plan-note behavior suite" plan-note 268
+both_take "plan-note behavior suite" plan-note 288
 both_take "worktree-fact behavior suite" worktree-fact 142
-both_take "direct-steps behavior suite" direct-steps 156
+both_take "direct-steps behavior suite" direct-steps 166
 both_take "compact-state behavior suite" compact-state 39
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
@@ -1895,6 +1896,14 @@ seam="${seam# }"; [ -z "$seam" ] && ok "only scripts/lib/test-clock.sh and the t
 seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_NOTE_RECORD_TEST_BETWEEN' "$P")"; seam_rc=$?
 seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(note-record[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
 seam="${seam# }"; [ -z "$seam" ] && ok "only note-record.py and the tests name TOOLKIT_NOTE_RECORD_TEST_BETWEEN" || no "a shipped file names the note record test seam: $seam"
+# Permanent: the note lock test seam stays in note-record.py and the tests.
+seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_NOTE_RECORD_TEST_HELD' "$P")"; seam_rc=$?
+seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(note-record[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
+seam="${seam# }"; [ -z "$seam" ] && ok "only note-record.py and the tests name TOOLKIT_NOTE_RECORD_TEST_HELD" || no "a shipped file names the note lock test seam: $seam"
+# Permanent: the note lock wait test seam stays in note-record.py and the tests.
+seam="$(grep -rlF --exclude-dir=__pycache__ 'TOOLKIT_NOTE_RECORD_TEST_WAIT' "$P")"; seam_rc=$?
+seam="$(printf '%s\n' "$seam" | grep -vE "^$P/scripts/(note-record[.]py|tests/)" | sed "s|^$P/||" | tr '\n' ' ')"; [ "$seam_rc" -le 1 ] || seam="$seam (grep could not read the tree, exit $seam_rc)"
+seam="${seam# }"; [ -z "$seam" ] && ok "only note-record.py and the tests name TOOLKIT_NOTE_RECORD_TEST_WAIT" || no "a shipped file names the note lock wait test seam: $seam"
 # Permanent: grep -q exits at its first match, so under pipefail a writer piped into it can die of SIGPIPE and fail a green case.
 gq_cmd='((command|env|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)[[:space:]]+)*([^[:space:]|;&()]*/)?[ef]?grep([[:space:]]+-[-A-Za-z0-9]+)*[[:space:]]+(-[A-Za-z0-9]*q[A-Za-z0-9]*|--quiet|--silent)([[:space:]]|$)'
 gq_files=("$ROOT/verify.sh"); while IFS= read -r f; do gq_files+=("$f"); done < <(find "$P/hooks/tests" "$P/scripts/tests" "$P/workflows/tests" -name fixtures -prune -o -type f \( -name '*.sh' -o -path '*/stubs/*' \) -print | sort)

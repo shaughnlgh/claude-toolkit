@@ -16,7 +16,7 @@ suite_args "$@"
 SUITE_SCRIPT="$NR"
 suite_tmp
 T="$(cd "$SUITE_TMP" && pwd -P)"
-unset CLAUDE_CODE_SESSION_ID TOOLKIT_TEST_SEAMS TOOLKIT_STATE_TEST_KINDS TOOLKIT_STATE_TEST_STAMP TOOLKIT_NOTE_RECORD_TEST_BETWEEN TZ
+unset CLAUDE_CODE_SESSION_ID TOOLKIT_TEST_SEAMS TOOLKIT_STATE_TEST_KINDS TOOLKIT_STATE_TEST_STAMP TOOLKIT_NOTE_RECORD_TEST_BETWEEN TOOLKIT_NOTE_RECORD_TEST_HELD TOOLKIT_NOTE_RECORD_TEST_WAIT TZ
 export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/config" TOOLKIT_STATE_DIR="$T/unused-state"
 ROOT="$T/vault/AI"
 mkdir -p "$HOME/.claude" "$CLAUDE_CONFIG_DIR" "$ROOT" "$T/projects"
@@ -504,12 +504,13 @@ if suite_case create; then
 # wn_create <rel>: write_note in create mode on <rel> under the root folder, printing WROTE or the refusal code and detail.
 wn_create() {
   run python3 -I - "$NR" "$STATE" "$VP" "$1" <<'PY'
-import importlib.util, sys
+import importlib.util, os, sys
 def load(n, p):
     s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 nr = load("nr", sys.argv[1])
 nr.ST, nr.VP = load("st", sys.argv[2]), load("vp", sys.argv[3])
 try:
+    nr.lock_note(os.path.join(nr.notes_root(), sys.argv[4]))
     nr.write_note({"rel": sys.argv[4], "sha": None}, "created text\n")
     print("WROTE")
 except nr.Stop as e:
@@ -530,6 +531,204 @@ printf '%s\n' 'printf "made by hand\n" > "$NEW_NOTE"' > "$T/make.sh"
 NEW_NOTE="$NEW" TOOLKIT_NOTE_RECORD_TEST_BETWEEN="bash $T/make.sh" wn_create "c$N/plan - new-plan.md"
 starts "create: a file made between the check and the move prints NOTE_EXISTS" "$STATUS" "NOTE_EXISTS "
 check "create: the file made between the check and the move keeps its text and no tmp file stays" "$(cat "$NEW") $(ls "$ROOT/c$N" | grep -c 'tmp')" "made by hand 0"
+
+fi
+
+# Note lock cases. Every interleave comes from a seam and a signal file, and each wait on a signal file is bounded only as a safety net.
+
+if suite_case lock; then
+
+BUSY="another writer holds the note, nothing was written, run the same call again"
+# nr_py <code> [args]: runs the python code with nr, the loaded note-record.py with its state module, and the arguments in A.
+nr_py() {
+  local code=$1; shift
+  python3 -I -c 'import importlib.util, sys
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1]); nr.ST, nr.VP = load("st", sys.argv[2]), load("vp", sys.argv[3])
+A = sys.argv[5:]
+exec(sys.argv[4])' "$NR" "$STATE" "$VP" "$code" "$@"
+}
+# hold <note|name> <target>: a process, PID HP, that holds the target's lock until the case touches $T/release$N.
+hold() {
+  nr_py 'import os, time
+try:
+    (nr.lock_note if A[0] == "note" else nr.lock_plan_name)(A[1])
+except BaseException as e:
+    raise SystemExit("hold: %s: %s" % (type(e).__name__, e))
+open(A[2], "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(A[3]) and time.monotonic() < end:
+    time.sleep(0.05)' "$1" "$2" "$T/held$N" "$T/release$N" &
+  HP=$!
+  seen "$T/held$N" "$HP"
+}
+# release: lets the holder go, and once its process has exited touches $T/free$N, the signal a waiting writer's HELD seam blocks on.
+release() { touch "$T/release$N"; wait "$HP"; touch "$T/free$N"; }
+# seen <file> <pid>: waits until the file exists or the process has ended.
+seen() { until [ -e "$1" ] || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
+# spawn <out file> <command...>: starts the command in the background with its stdout in the file and its PID in SP_PID.
+spawn() { local o=$1; shift; "$@" > "$o" & SP_PID=$!; }
+# reap <pid> <out file>: waits for a spawned command and sets OUT, STATUS and CODE as run does.
+reap() { wait "$1"; CODE=$?; OUT="$(cat "$2")"; STATUS="${OUT%%$'\n'*}"; }
+# sk <name> <body>: a seam script whose body may call w <file>, a wait of at most 30 s for a signal file, printed as its command.
+sk() {
+  printf 'w() { i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }\n%s\n' "$2" > "$T/sk-$1-$N.sh"
+  printf 'bash %s' "$T/sk-$1-$N.sh"
+}
+yes_no() { [ -e "$1" ] && echo "$2" || echo "$3"; }
+DOCS="$TOOLKIT/../../docs/scripts.md"
+lock_name() { nr_py 'print(nr.note_lock_name(A[0]))' "$1" 2>/dev/null; }
+
+# Two records on one note: B starts while A holds its temp file, and A goes on only once B is waiting or paused.
+mk; S="$T/sig$N"; mkdir -p "$S"
+spawn "$S/a.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk a "touch '$S/a-paused'; w '$S/b-paused'")" \
+  python3 -I "$NR" record --note "$NOTE" --plan "$P" --summary 'execute-flow run started' --session s-a; A_PID=$SP_PID
+seen "$S/a-paused" "$A_PID"
+spawn "$S/b.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk bh "touch '$S/b-held$N' '$S/b-paused'; w '$S/a-done'")" \
+  TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk bb "touch '$S/b-paused'; w '$S/a-done'")" \
+  python3 -I "$NR" record --note "$NOTE" --plan "$P" --summary 'seat-run started' --session s-b; B_PID=$SP_PID
+reap "$A_PID" "$S/a.out"; A_STATUS="${STATUS%% *}"; touch "$S/a-done"
+reap "$B_PID" "$S/b.out"
+check "lock: a record that reports RECORDED while a second record waits keeps its own entry in the note" \
+  "$A_STATUS $(sessions | grep -c '^s-a||execute-flow run started$')" "RECORDED 1"
+check "lock: the second record waited on the lock" "$(yes_no "$S/b-held$N" waited none)" waited
+check "lock: the second record lands its entry once the first one is done" "${STATUS%% *} $(sessions | grep -c '^s-b||seat-run started$')" "RECORDED 1"
+
+# A record that waits out the real lock wait, the one case on the real bound, stops with NOTE_CHANGED and writes nothing, and the same call run again lands once.
+mk; before="$(sha "$NOTE")"
+hold note "$NOTE"
+rec 'execute-flow run started'
+check "lock: a record that waits past the lock timeout prints NOTE_CHANGED with the fixed lock detail" "$STATUS" "NOTE_CHANGED $BUSY"
+want_code NOTE_CHANGED && ok "lock: that stop exits with the NOTE_CHANGED code" || no "lock: that stop exits with the NOTE_CHANGED code" "exit $CODE"
+check "lock: the timed out record leaves the note untouched and writes no fact" "$(sha "$NOTE") $(facts_n)" "$before 0"
+release
+rec 'execute-flow run started'
+check "lock: the same call run again after the release lands its entry and its fact once" \
+  "${STATUS%% *} $(sessions | grep -c '^s-1||execute-flow run started$') $(facts_n)" "RECORDED 1 1"
+
+# The wait the Note lock paragraph states is the constant note-record.py waits by.
+check "docs: the Note lock paragraph states the lock wait that note-record.py holds" \
+  "$(grep -E '^Note lock\. ' "$DOCS" | grep -oE 'within [0-9]+ seconds')" "within $(nr_py 'print(nr.LOCK_WAIT_MS // 1000)' 2>&1) seconds"
+
+# One process that locks one note twice does not wait on itself: a wait would run the HELD seam and end in a stop.
+mk
+check "lock: one process that locks one note twice does not wait on itself" \
+  "$(TOOLKIT_NOTE_RECORD_TEST_HELD="touch $T/reentry$N" nr_py 'nr.lock_note(A[0]); nr.lock_note(A[0]); print("locked twice")' "$NOTE" 2>&1) $(yes_no "$T/reentry$N" waited none)" \
+  "locked twice none"
+
+# A writer that never took the note's lock is refused, so a caller that skips the lock fails rather than races.
+mk; before="$(sha "$NOTE")"
+check "lock: write_note from a process that holds no lock on the note refuses with ENV and leaves the note as it was" \
+  "$(nr_py 'try:
+    nr.write_note(nr.read_note(A[0], A[1]), "replaced\n")
+    print("WROTE")
+except nr.Stop as e:
+    print(e.code, e.detail)' "$NOTE" "$P" 2>&1) $(sha "$NOTE")" "ENV this process holds no lock on the note c$N/plan - $P.md, nothing was written $before"
+
+# Two spellings of one note contend for one lock.
+mk; ln -s "$C" "$ROOT/link$N"
+hold note "$NOTE"
+spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" \
+  python3 -I "$NR" record --note "$ROOT/link$N/plan - $P.md" --plan "$P" --summary 'execute-flow run started' --session s-1; W_PID=$SP_PID
+seen "$T/waited$N" "$W_PID"
+check "lock key: a note reached through a symlinked folder waits on the lock its real path holds" "$(yes_no "$T/waited$N" waited none)" waited
+release; reap "$W_PID" "$T/w$N.out"
+code_ok "lock key: the symlinked spelling records once the lock is released" RECORDED
+mk
+if [ -d "$ROOT/C$N" ]; then
+  hold note "$NOTE"
+  spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" \
+    python3 -I "$NR" record --note "$ROOT/C$N/plan - $P.md" --plan "$P" --summary 'execute-flow run started' --session s-1; W_PID=$SP_PID
+  seen "$T/waited$N" "$W_PID"
+  check "lock key: on a case-insensitive volume a folder spelled in other letter case waits on the same lock" "$(yes_no "$T/waited$N" waited none)" waited
+  release; reap "$W_PID" "$T/w$N.out"
+else
+  skip "lock key: on a case-insensitive volume a folder spelled in other letter case waits on the same lock" "the volume is case-sensitive"
+fi
+# The key folds the file name's letter case and Unicode form, and another note in the same folder gets its own key.
+mk
+check "lock key: a file name in other letter case and in decomposed form shares one key in one folder, and another note there gets its own" \
+  "$(nr_py 'import unicodedata
+k = [nr.note_lock_name(A[0] + "/" + n) for n in ("plan - café.md", unicodedata.normalize("NFD", "PLAN - CAFÉ.md"), "plan - other.md")]
+print("same" if k[0] and k[0] == k[1] else "split", "differs" if k[2] and k[2] != k[0] else "same")' "$C" 2>&1)" "same differs"
+
+# A state folder inside the vault gets no lock folder: record stops with the STATE_REFUSED it printed before the lock, print with ENV.
+mk; before="$(sha "$NOTE")"; export TOOLKIT_STATE_DIR="$T/vault/state$N"
+rec 'execute-flow run started'
+if [ "$STATUS" = "STATE_REFUSED REFUSED_LOCATION state folder $T/vault/state$N is inside the vault $T/vault" ] && want_code STATE_REFUSED; then
+  ok "lock safety: record with a state folder inside the vault prints STATE_REFUSED with REFUSED_LOCATION"
+else
+  no "lock safety: record with a state folder inside the vault prints STATE_REFUSED with REFUSED_LOCATION" "$STATUS (exit $CODE)"
+fi
+check "lock safety: that record leaves the note untouched and makes no folder there" "$(sha "$NOTE") $(yes_no "$T/vault/state$N" made none)" "$before none"
+mk; before="$(sha "$NOTE")"; export TOOLKIT_STATE_DIR="$T/vault/state$N"
+print_
+if [ "$STATUS" = "ENV the toolkit state folder sits inside the vault, nothing was written" ] && want_code ENV; then
+  ok "lock safety: print with a state folder inside the vault prints ENV with the fixed detail"
+else
+  no "lock safety: print with a state folder inside the vault prints ENV with the fixed detail" "$STATUS (exit $CODE)"
+fi
+check "lock safety: that print leaves the note untouched and makes no folder there" "$(sha "$NOTE") $(yes_no "$T/vault/state$N" made none)" "$before none"
+
+# The lock folder and the lock file must be real: a symlink at either stops with ENV and writes nothing.
+mk; mkdir -p "$TOOLKIT_STATE_DIR" "$T/elsewhere$N"; ln -s "$T/elsewhere$N" "$TOOLKIT_STATE_DIR/note-locks"; before="$(sha "$NOTE")"
+rec 'execute-flow run started'
+code_ok "lock safety: a symlink at the lock folder prints ENV" ENV
+check "lock safety: the symlinked lock folder leaves the note untouched, writes no fact and puts nothing behind the link" \
+  "$(sha "$NOTE") $(facts_n) $(ls -A "$T/elsewhere$N" | grep -c .)" "$before 0 0"
+mk; name="$(lock_name "$NOTE")"; mkdir -p "$TOOLKIT_STATE_DIR/note-locks"; ln -s "$T/target$N" "$TOOLKIT_STATE_DIR/note-locks/${name:-none}"
+before="$(sha "$NOTE")"
+rec 'execute-flow run started'
+code_ok "lock safety: a symlink at the lock file prints ENV" ENV
+check "lock safety: the symlinked lock file leaves the note untouched, writes no fact and creates nothing at the link target" \
+  "$(sha "$NOTE") $(facts_n) $(yes_no "$T/target$N" made none)" "$before 0 none"
+
+# The lock fd stays out of every child: a process the BETWEEN seam starts finds no fd on the lock file.
+mk; LOCKF="$TOOLKIT_STATE_DIR/note-locks/$(lock_name "$NOTE")"
+cat > "$T/fds$N.py" <<'PY'
+import os, sys
+try:
+    lock = os.stat(sys.argv[1])
+except OSError as e:
+    raise SystemExit(print("no lock file: %s" % e.strerror))
+held = []
+for fd in range(3, 256):
+    try:
+        s = os.fstat(fd)
+    except OSError:
+        continue
+    if (s.st_dev, s.st_ino) == (lock.st_dev, lock.st_ino):
+        held.append(fd)
+print("lock fds %s" % (held or "none"))
+PY
+run env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk fd "python3 -I '$T/fds$N.py' '$LOCKF' > '$T/fds$N.out'")" \
+  python3 -I "$NR" record --note "$NOTE" --plan "$P" --summary 'execute-flow run started' --session s-1
+check "fd: a child of the writer holds no fd on the note's lock file" "$(cat "$T/fds$N.out" 2>&1)" "lock fds none"
+starts "fd: the same probe sees a lock file fd handed to a child on purpose" "$(python3 -I -c 'import os, subprocess, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+subprocess.run([sys.executable, "-I", sys.argv[2], sys.argv[1]], pass_fds=(fd,))' "$LOCKF" "$T/fds$N.py" 2>&1)" "lock fds ["
+
+# A writer killed part-way leaves nothing that makes the next call fail.
+mk
+spawn "$T/k$N.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk k "echo \$PPID > '$T/kpid$N.tmp'; mv '$T/kpid$N.tmp' '$T/kpid$N'; w '$T/kgo$N'")" \
+  python3 -I "$NR" record --note "$NOTE" --plan "$P" --summary 'execute-flow run started' --session s-1; K_PID=$SP_PID
+seen "$T/kpid$N" "$K_PID"
+kill -9 "$(cat "$T/kpid$N")"; wait "$K_PID" 2>/dev/null; touch "$T/kgo$N"
+rec 'execute-flow run started'
+code_ok "leftovers: a record after a writer killed at its write prints RECORDED" RECORDED
+check "leftovers: that record leaves no tmp file beside the note" "$(ls "$C" | grep -c tmp)" 0
+
+# print reads only after it holds the lock: the holder appends a line while print waits, so a print that read first would stop or drop it.
+mk; fo execute-started
+hold note "$NOTE"
+spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" python3 -I "$NR" print --note "$NOTE" --plan "$P"; W_PID=$SP_PID
+seen "$T/waited$N" "$W_PID"
+check "callers: print started while the note is locked waits on the lock" "$(yes_no "$T/waited$N" waited none)" waited
+printf 'Holder line %s\n' "$N" >> "$NOTE"
+release; reap "$W_PID" "$T/w$N.out"
+check "callers: print lands its block once the lock is released and keeps the line the holder added" \
+  "${STATUS%% *} $(heads) $(grep -cx "Holder line $N" "$NOTE")" "PRINTED 1 1"
 
 fi
 

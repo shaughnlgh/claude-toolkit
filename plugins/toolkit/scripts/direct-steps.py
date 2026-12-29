@@ -222,6 +222,7 @@ def put_args(args):
 
 def cmd_put(args):
     put_args(args)
+    NR.lock_note(args.note, "STATE_REFUSED")
     note = straight(args)
     if args.paths:
         facts = [{"kind": PATH_KIND, "value": {"path": p}} for p in path_list(scratch_file(args.scratchpad, "paths", args.plan))]
