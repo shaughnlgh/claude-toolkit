@@ -118,6 +118,18 @@ stopped() {
   if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && ! grep -qE '^(run|install): ' <<<"$OUT" && [ "$(snap ${4+"$4"})" = "$3" ]; then ok "$1"
   else no "$1" "$OUT (exit $CODE)"; fi
 }
+# inv <name> <status> <before> <records>: the status line and its exit match, snap matches the one taken before the call,
+# and the checkout:, local:, commits:, commit:, unlisted: and detached records are exactly the records given, in order.
+inv() {
+  local got; got="$(grep -E '^(checkout|local|commits|commit|unlisted|detached|detached-commits|detached-commit|detached-unlisted): ' <<<"$OUT")"
+  if [ "$STATUS" = "$2" ] && want_code "${2%% *}" && [ "$got" = "$4" ] && [ "$(snap)" = "$3" ]; then ok "$1"; else no "$1" "$OUT (exit $CODE)"; fi
+}
+# ahead <count>: branch feat/r off main in MR with that many empty commits named r 1 to r <count>, and MR back on main.
+ahead() {
+  local i=1; g -C "$MR" switch -q -c feat/r || return 1
+  while [ "$i" -le "$1" ]; do g -C "$MR" commit -q --allow-empty --no-verify -m "r $i" || return 1; i=$((i + 1)); done
+  g -C "$MR" switch -q main
+}
 
 if suite_case record; then
 
@@ -447,11 +459,11 @@ case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
 "; REALGIT="$(command -v git)"; mkdir -p "$C/bin"
 cat > "$C/bin/git" <<EOF
 #!/bin/bash
-case " \$* " in *" rev-parse --verify --quiet refs/heads/feat/r "*) echo "fatal: bad object" >&2; exit 128 ;; esac
+case " \$* " in *" show-ref --verify --hash refs/heads/feat/r "*) echo "fatal: bad object" >&2; exit 128 ;; esac
 exec '$REALGIT' "\$@"
 EOF
 chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
-case "$STATUS" in "READ_FAILED git rev-parse exited 128: "*)
+case "$STATUS" in "READ_FAILED git show-ref exited 128: fatal: bad object")
   stopped "ready close: a failed local branch tip read stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
   *) no "ready close: a failed local branch tip read stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
 case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; rnote "branch: feat/r
@@ -499,6 +511,314 @@ case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WT
 "; rd --for close
 ready_ok "ready close: a detached plan folder while the main checkout holds the plan branch gives REUSE with branch and checkout records" REUSE "REUSE $WTR" \
   "branch: feat/r" "checkout: $MR"
+case_; orepo; ahead 1; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a local plan branch no worktree or checkout holds lists its tip and the commit origin/main lacks" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip r 1"
+case_; orepo; ahead 1; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; mkdir -p "$C/bin"
+printf '#!/bin/bash\ncase " $* " in *" log "*) echo "fatal: log refused" >&2; exit 128 ;; esac\nexec %q "$@"\n' "$(command -v git)" > "$C/bin/git"
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+inv "ready close: a failed log read keeps the lane and records the commits as unread with its exit and error" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git log exited 128: fatal: log refused"
+case_; orepo; rnote "branch: feat/r
+"; before="$(snap)"; rd --for close
+inv "ready close: a plan branch that never existed locally records local: absent and no commits" "NO_LINKED_WORKTREE $WTR" "$before" "local: absent"
+case_; orepo; g -C "$MR" switch -q -c feat/r; g -C "$MR" commit -q --allow-empty --no-verify -m "r main"; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: the main checkout on the plan branch keeps its checkout record and lists the commit origin/main lacks" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "checkout: $MR
+local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip r main"
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$WTR" main; g -C "$WTR" commit -q --allow-empty --no-verify -m "r wt"; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a plan worktree on the plan branch gives REUSE and lists the commit origin/main lacks" "REUSE $WTR" "$before" \
+  "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip r wt"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$MR" branch -D feat/r; rnote "branch: feat/r
+"; head="$(git -C "$WTR" rev-parse HEAD)"; before="$(snap)"; rd --for close
+inv "ready close: a detached plan folder whose local branch was deleted gives REUSE with local: absent" "REUSE $WTR" "$before" "local: absent
+detached: $head
+detached-commits: 0 at the detached HEAD that origin/main lacks"
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$WTR" main; rnote "branch: feat/r
+"; mkdir -p "$C/bin"
+printf '#!/bin/bash\ncase " $* " in *" show-ref --verify --hash refs/heads/feat/r "*) echo "fatal: bad object" >&2; exit 128 ;; esac\nexec %q "$@"\n' \
+  "$(command -v git)" > "$C/bin/git"
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+case "$STATUS" in "READ_FAILED git show-ref exited 128: fatal: bad object")
+  stopped "ready close: a failed local branch tip read on the REUSE lane stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
+  *) no "ready close: a failed local branch tip read on the REUSE lane stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
+case_; orepo; g -C "$MR" branch feat/r; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a plan branch level with origin/main records 0 commits and lists none" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 0 on feat/r that origin/main lacks"
+case_; plain; ahead 1; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: no origin and no base branch records the commits as unread because the base is unset" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, the base branch is unset"
+case_; orepo; g -C "$MR" switch -q -c "worktree-$RP"; g -C "$MR" commit -q --allow-empty --no-verify -m "r blank"; g -C "$MR" switch -q main; rnote ""
+before="$(snap)"; rd --for close
+inv "ready close: a blank branch key prints no local:, commits:, commit: or unlisted: record" "NO_LINKED_WORKTREE $WTR" "$before" ""
+# The subject holds ESC, a vertical tab, U+0085, U+2028 and U+202E between record-like words, then 120 y characters.
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q "$C/k" feat/r
+printf 'x\033fake\vcommits: 0\302\205local: absent\342\200\250run: z\342\200\256%s\n\nbody\n' "$(printf 'y%.0s' $(seq 120))" > "$C/msg"
+g -C "$C/k" commit -q --allow-empty --no-verify -F "$C/msg"; g -C "$MR" worktree remove "$C/k"; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; want="x fake commits: 0 local: absent run: z $(printf 'y%.0s' $(seq 58))..."
+before="$(snap)"; rd --for close; line="$(grep '^commit: ' <<<"$OUT")"; sub="${line#commit: $tip }"
+if [ "$STATUS" = "NO_LINKED_WORKTREE $WTR" ] && [ "$(grep -c '^commit: ' <<<"$OUT")" = 1 ] && [ "$sub" = "$want" ] && [ "${#sub}" -le 100 ] \
+  && ! LC_ALL=C grep -q $'[\x01-\x1f\x7f]' <<<"$line" && ! grep -qF -e $'\xc2\x85' -e $'\xe2\x80\xa8' -e $'\xe2\x80\xae' <<<"$line" \
+  && [ "$(grep -c '^local: ' <<<"$OUT")" = 1 ] && [ "$(grep -c '^commits: ' <<<"$OUT")" = 1 ] && ! grep -q '^run: ' <<<"$OUT" \
+  && [ "$(wc -l <<<"$OUT" | tr -d ' ')" = 7 ] && [ "$(snap)" = "$before" ]; then
+  ok "ready close: an untrusted commit subject prints on one commit: line with control and separator characters spaced out and its text cut to 100"
+else no "ready close: an untrusted commit subject prints on one commit: line with control and separator characters spaced out and its text cut to 100" "$OUT (exit $CODE)"; fi
+case_; orepo; ahead 55; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; listed="$(git -C "$MR" log -50 --format='commit: %H %s' feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: 55 commits origin/main lacks list the newest 50 and an unlisted record for the other 5" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 55 on feat/r that origin/main lacks
+$listed
+unlisted: 5 commits are not listed"
+case_; orepo; g -C "$MR" worktree add -q -b feat/r "$WTR" main; g -C "$WTR" commit -q --allow-empty --no-verify -m "r wt"; rnote "branch: feat/r
+"; before="$(snap)"; rd --for lead; lead_out="$OUT" lead_status="$STATUS"; rd --for run --run rerun --self "$S"
+if [ "${lead_status%% *}" = REUSE ] && [ "${STATUS%% *}" = REUSE ] && ! grep -qE '^(local|commits|commit|unlisted): ' <<<"$lead_out
+$OUT" && [ "$(snap)" = "$before" ]; then
+  ok "ready: --for lead and --for run on a plan worktree with commits origin/main lacks print no local:, commits:, commit: or unlisted: record"
+else no "ready: --for lead and --for run on a plan worktree with commits origin/main lacks print no local:, commits:, commit: or unlisted: record" "$lead_out | $OUT"; fi
+case_; orepo; ahead 1; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; mkdir -p "$C/bin"
+printf '#!/bin/bash\ncase " $* " in *" log "*) printf "junk\\0"; exit 0 ;; esac\nexec %q "$@"\n' "$(command -v git)" > "$C/bin/git"
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+inv "ready close: a log entry that is no commit line records the commits as unread" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git log printed an entry that is no commit line"
+case_; orepo; g -C "$MR" worktree add -q -b "worktree-$RP" "$WTR" main; g -C "$WTR" commit -q --allow-empty --no-verify -m "r blank"; rnote ""
+before="$(snap)"; rd --for close
+inv "ready close: a blank branch key on the REUSE lane prints no local:, commits:, commit: or unlisted: record" "REUSE $WTR" "$before" ""
+case_; orepo; ahead 50; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; listed="$(git -C "$MR" log -50 --format='commit: %H %s' feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: exactly 50 commits origin/main lacks list all 50 and no unlisted record" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 50 on feat/r that origin/main lacks
+$listed"
+case_; orepo; ahead 51; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; listed="$(git -C "$MR" log -50 --format='commit: %H %s' feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: 51 commits origin/main lacks list the newest 50 and say 1 commit is not listed" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 51 on feat/r that origin/main lacks
+$listed
+unlisted: 1 commit is not listed"
+case_; orepo; g -C "$MR" switch -q -c feat/r; g -C "$MR" commit -q --allow-empty --no-verify -m "$(printf 'a%.0s' $(seq 100))"
+g -C "$MR" commit -q --allow-empty --no-verify -m "$(printf 'b%.0s' $(seq 101))"; g -C "$MR" switch -q main; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; first="$(git -C "$MR" rev-parse feat/r~1)"; before="$(snap)"; rd --for close
+inv "ready close: a subject of exactly 100 characters prints whole and one of 101 is cut to 97 and ..." "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 2 on feat/r that origin/main lacks
+commit: $tip $(printf 'b%.0s' $(seq 97))...
+commit: $first $(printf 'a%.0s' $(seq 100))"
+# The subject holds U+E000, U+0378, U+FE0F, U+E0100, U+115F, U+1160, U+3164, U+FFA0, U+034F, U+FE00 and U+E01EF between letters, then e with U+0301.
+case_; orepo; g -C "$MR" switch -q -c feat/r
+printf 'a\356\200\200b\315\270c\357\270\217d\363\240\204\200e\341\205\237f\341\205\240g\343\205\244h\357\276\240i\315\217j\357\270\200k\363\240\207\257l e\314\201\n' > "$C/msg"
+g -C "$MR" commit -q --allow-empty --no-verify -F "$C/msg"; g -C "$MR" switch -q main; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: private use, unassigned, variation selector and filler characters in a subject become spaces and a combining accent stays" \
+  "NO_LINKED_WORKTREE $WTR" "$before" "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip a b c d e f g h i j k l $(printf 'e\314\201')"
+case_; orepo; g -C "$MR" switch -q -c feat/r; printf '\001\002\003\033\177\n' > "$C/msg"
+g -C "$MR" commit -q --allow-empty --no-verify --cleanup=verbatim -F "$C/msg"; g -C "$MR" switch -q main; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a subject made only of stripped characters prints the commit sha with no trailing space" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip"
+case_; orepo; ahead 1; rnote "branch: feat/r
+base_branch: develop
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: an origin that lacks the base branch records the commits as unread with git's exit 128 and error" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git show-ref exited 128: fatal: 'refs/remotes/origin/develop' - not a valid ref"
+# The harness loads worktree-fact.py and its files as main() does and makes only the git log read raise the timeout refusal that observe.py's read() raises.
+case_; orepo; ahead 1; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; cat > "$C/harness.py" <<'PY'
+import importlib.util
+import sys
+
+spec = importlib.util.spec_from_file_location("worktree_fact", sys.argv[1])
+wf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wf)
+real_load = wf.load
+
+
+def load(name, rel):
+    mod = real_load(name, rel)
+    if name == "toolkit_observe":
+        real_read = mod.read
+
+        def read(tool, cwd, args, timeout=mod.TIMEOUT):
+            if tool == "git" and tuple(args)[:2] == ("--no-replace-objects", "log"):
+                raise mod.Refusal("HOST_READ_FAILED", "git --no-replace-objects timed out after 60 seconds")
+            return real_read(tool, cwd, args, timeout)
+        mod.read = read
+    return mod
+
+
+wf.load = load
+wf.main(sys.argv[2:])
+PY
+before="$(snap)"; run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$C/harness.py" "$WF" ready --note "$RN" --cwd "$MR" --for close
+inv "ready close: a log read that times out records the commits as unread with the timeout" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git log timed out after 60 seconds"
+case_; orepo; ahead 1; g -C "$MR" update-ref refs/tags/refs/remotes/origin/develop main; rnote "branch: feat/r
+base_branch: develop
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a tag named refs/remotes/origin/<base> never stands in for a base origin lacks and the commits stay unread" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git show-ref exited 128: fatal: 'refs/remotes/origin/develop' - not a valid ref"
+case_; orepo; ahead 1; g -C "$MR" update-ref refs/heads/refs/remotes/origin/develop main; rnote "branch: feat/r
+base_branch: develop
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a branch named refs/remotes/origin/<base> never stands in for a base origin lacks and the commits stay unread" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: unread, git show-ref exited 128: fatal: 'refs/remotes/origin/develop' - not a valid ref"
+case_; orepo; g -C "$MR" update-ref refs/tags/refs/heads/feat/r main; rnote "branch: feat/r
+"; before="$(snap)"; rd --for close
+inv "ready close: a tag named refs/heads/<branch> while no such branch exists records local: absent" "NO_LINKED_WORKTREE $WTR" "$before" "local: absent"
+case_; orepo; rnote "branch: feat/r
+"; mkdir -p "$C/bin"
+printf '#!/bin/bash\ncase " $* " in *" rev-parse --verify --quiet refs/heads/feat/r "*) echo "fatal: bad object" >&2; exit 128 ;; esac\nexec %q "$@"\n' \
+  "$(command -v git)" > "$C/bin/git"; chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+case "$STATUS" in "READ_FAILED git rev-parse exited 128: fatal: bad object")
+  stopped "ready close: a failed check of a local branch show-ref calls not valid stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
+  *) no "ready close: a failed check of a local branch show-ref calls not valid stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
+case_; orepo; ahead 2; tip="$(git -C "$MR" rev-parse feat/r)"; first="$(git -C "$MR" rev-parse feat/r~1)"
+fake="$(git -c user.name=t -c user.email=t@t.invalid -C "$MR" commit-tree -p main -m fake "$(git -C "$MR" rev-parse 'main^{tree}')")"
+g -C "$MR" replace "$tip" "$fake"; rnote "branch: feat/r
+"; before="$(snap)"; rd --for close
+inv "ready close: a replace ref on the branch tip neither shortens the count nor changes a subject" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 2 on feat/r that origin/main lacks
+commit: $tip r 2
+commit: $first r 1"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$WTR" commit -q --allow-empty --no-verify -m "d 1"
+rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; head="$(git -C "$WTR" rev-parse HEAD)"; before="$(snap)"; rd --for close
+inv "ready close: a detached plan worktree prints its HEAD and the commit at it that origin/main lacks after the branch inventory" "REUSE $WTR" "$before" \
+  "local: $tip
+commits: 0 on feat/r that origin/main lacks
+detached: $head
+detached-commits: 1 at the detached HEAD that origin/main lacks
+detached-commit: $head d 1"
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; g -C "$WTR" commit -q --allow-empty --no-verify -m "d blank"; rnote ""
+head="$(git -C "$WTR" rev-parse HEAD)"; before="$(snap)"; rd --for close
+inv "ready close: a detached plan worktree on a blank branch key lists the commit at its HEAD and no branch inventory" "REUSE $WTR" "$before" \
+  "detached: $head
+detached-commits: 1 at the detached HEAD that origin/main lacks
+detached-commit: $head d blank"
+case_; plain; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$WTR" commit -q --allow-empty --no-verify -m "d 1"
+rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; head="$(git -C "$WTR" rev-parse HEAD)"; before="$(snap)"; rd --for close
+inv "ready close: a detached plan worktree with no base branch records both inventories as unread because the base is unset" "REUSE $WTR" "$before" \
+  "local: $tip
+commits: unread, the base branch is unset
+detached: $head
+detached-commits: unread, the base branch is unset"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; mkdir -p "$C/bin"
+printf '#!/bin/bash\ncase " $* " in *" rev-parse HEAD "*) echo "fatal: bad HEAD" >&2; exit 128 ;; esac\nexec %q "$@"\n' "$(command -v git)" > "$C/bin/git"
+chmod +x "$C/bin/git"; before="$(snap)"; PATH="$C/bin:$PATH" rd --for close
+inv "ready close: a failed HEAD read of a detached plan worktree records its commits as unread with the read's exit and error" "REUSE $WTR" "$before" \
+  "local: $tip
+commits: 0 on feat/r that origin/main lacks
+detached-commits: unread, git rev-parse HEAD exited 128: fatal: bad HEAD"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; i=1
+while [ "$i" -le 51 ]; do g -C "$WTR" commit -q --allow-empty --no-verify -m "d $i"; i=$((i + 1)); done
+rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; head="$(git -C "$WTR" rev-parse HEAD)"; listed="$(git -C "$WTR" log -50 --format='detached-commit: %H %s' HEAD)"
+before="$(snap)"; rd --for close
+inv "ready close: 51 commits at a detached HEAD list the newest 50 and say 1 commit is not listed" "REUSE $WTR" "$before" \
+  "local: $tip
+commits: 0 on feat/r that origin/main lacks
+detached: $head
+detached-commits: 51 at the detached HEAD that origin/main lacks
+$listed
+detached-unlisted: 1 commit is not listed"
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$WTR" commit -q --allow-empty --no-verify -m "d 1"
+rnote "branch: feat/r
+"; before="$(snap)"; rd --for lead --detached; lead_out="$OUT" lead_status="$STATUS"; rd --for run --run rerun --self "$S" --detached
+if [ "${lead_status%% *}" = REUSE ] && [ "${STATUS%% *}" = REUSE ] && ! grep -qE '^detached' <<<"$lead_out
+$OUT" && [ "$(snap)" = "$before" ]; then
+  ok "ready: --for lead and --for run on a detached plan worktree with commits origin/main lacks print no detached record"
+else no "ready: --for lead and --for run on a detached plan worktree with commits origin/main lacks print no detached record" "$lead_out | $OUT"; fi
+case_; orepo; g -C "$MR" branch feat/r; g -C "$MR" worktree add -q --detach "$WTR" feat/r; g -C "$MR" switch -q feat/r; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: a detached plan folder while the main checkout holds the plan branch prints checkout: before local: and the detached records last" \
+  "REUSE $WTR" "$before" "checkout: $MR
+local: $tip
+commits: 0 on feat/r that origin/main lacks
+detached: $tip
+detached-commits: 0 at the detached HEAD that origin/main lacks"
+# The subject holds the Mongolian free variation selectors U+180B, U+180C, U+180D and U+180F and the Khmer inherent vowels U+17B4 and U+17B5.
+case_; orepo; g -C "$MR" switch -q -c feat/r
+printf 'a\341\240\213b\341\240\214c\341\240\215d\341\240\217e\341\236\264f\341\236\265g\n' > "$C/msg"
+g -C "$MR" commit -q --allow-empty --no-verify -F "$C/msg"; g -C "$MR" switch -q main; rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+inv "ready close: Mongolian variation selectors and Khmer inherent vowels in a subject become spaces" "NO_LINKED_WORKTREE $WTR" "$before" \
+  "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip a b c d e f g"
+case_
+if g init -q --object-format=sha256 "$C/probe"; then
+  MR="$C/p/shop" RP="rp-$N"; WTR="$MR/.claude/worktrees/$RP"
+  { g init -q -b main --object-format=sha256 "$MR" && g -C "$MR" commit -q --allow-empty --no-verify -m init \
+    && g init -q --bare -b main --object-format=sha256 "$C/origin.git" && g -C "$MR" remote add origin "$C/origin.git" \
+    && g -C "$MR" push -q origin main && g -C "$MR" remote set-head origin --auto && ahead 1; } || { echo "FATAL: sha256 fixture failed" >&2; exit 3; }
+  rnote "branch: feat/r
+"; tip="$(git -C "$MR" rev-parse feat/r)"; before="$(snap)"; rd --for close
+  inv "ready close: a sha256 repo lists its 64 character tip and the commit origin/main lacks" "NO_LINKED_WORKTREE $WTR" "$before" \
+    "local: $tip
+commits: 1 on feat/r that origin/main lacks
+commit: $tip r 1"
+else skip "ready close: a sha256 repo lists its 64 character tip and the commit origin/main lacks" "the local git cannot make a sha256 repo"; fi
+# On a case-insensitive filesystem git show-ref answers a read of the packed refs/heads/feat/r with the loose refs/heads/Feat/r.
+case_; orepo; ahead 1; g -C "$MR" pack-refs --all; mkdir -p "$MR/.git/refs/heads/Feat"; git -C "$MR" rev-parse main > "$MR/.git/refs/heads/Feat/r"
+rnote "branch: feat/r
+"
+if [ -e "$MR/.git/refs/heads/feat/r" ]; then
+  before="$(snap)"; rd --for close
+  case "$STATUS" in "READ_FAILED git for-each-ref does not list refs/heads/feat/r alone at the commit git show-ref printed")
+    stopped "ready close: a packed plan branch with a loose case-variant ref stops with READ_FAILED and hands no delete" READ_FAILED "$before" ;;
+    *) no "ready close: a packed plan branch with a loose case-variant ref stops with READ_FAILED and hands no delete" "$OUT (exit $CODE)" ;; esac
+else skip "ready close: a packed plan branch with a loose case-variant ref stops with READ_FAILED and hands no delete" "the filesystem tells ref names apart by case"; fi
+case_; orepo; ahead 1; g -C "$MR" pack-refs --all; tip="$(git -C "$MR" rev-parse feat/r)"; printf '%s\n' "$tip" > "$MR/.git/refs/remotes/origin/Main"
+rnote "branch: feat/r
+"
+if [ -e "$MR/.git/refs/remotes/origin/main" ]; then
+  before="$(snap)"; rd --for close
+  inv "ready close: a packed base with a loose case-variant ref records the commits as unread and hands no delete" "NO_LINKED_WORKTREE $WTR" "$before" \
+    "local: $tip
+commits: unread, git for-each-ref does not list refs/remotes/origin/main alone at the commit git show-ref printed"
+else skip "ready close: a packed base with a loose case-variant ref records the commits as unread and hands no delete" "the filesystem tells ref names apart by case"; fi
+case_; orepo; g -C "$MR" worktree add -q --detach "$WTR" main; rnote "branch: main
+"; tip="$(git -C "$MR" rev-parse main)"; before="$(snap)"; rd --for close
+inv "ready close: a base branch equal to the plan branch records both inventories as unread for that reason" "REUSE $WTR" "$before" \
+  "checkout: $MR
+local: $tip
+commits: unread, the base branch is the plan branch
+detached: $tip
+detached-commits: unread, the base branch is the plan branch"
+case_; orepo; mkdir -p "$MR/.git/refs/heads/feat"; printf 'not a sha\n' > "$MR/.git/refs/heads/feat/r"; rnote "branch: feat/r
+"; before="$(snap)"; rd --for lead
+case "$STATUS" in "READ_FAILED git rev-parse exited 1: warning: ignoring broken ref refs/heads/feat/r")
+  stopped "ready lead: a broken loose ref of the plan branch stops with READ_FAILED and changes nothing" READ_FAILED "$before" ;;
+  *) no "ready lead: a broken loose ref of the plan branch stops with READ_FAILED and changes nothing" "$OUT (exit $CODE)" ;; esac
 
 case_; mkdir -p "$TOOLKIT_STATE_DIR"; orepo; rnote ""; rd --for run --run fresh --self "$S"
 if [ "${STATUS%% *}" = ADD ] && [ -z "$(ls -A "$TOOLKIT_STATE_DIR")" ]; then ok "ready: a ready run leaves an empty state folder empty"; else no "ready state" "$STATUS: $(ls -A "$TOOLKIT_STATE_DIR")"; fi

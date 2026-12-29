@@ -13,6 +13,7 @@ STATE_PY = os.path.join(os.path.dirname(HERE), "state.py")
 # Placeholder slots, each checked by its pattern before a call names the value. No slot admits a leading '-'.
 SLOTS = {'<branch>': r'[A-Za-z0-9._/][A-Za-z0-9._/-]*', '<ref>': r'[A-Za-z0-9._/][A-Za-z0-9._/:-]*', '<tag>': r'v[0-9]+[.][0-9]+[.][0-9]+',
          '<slug>': r'[a-z0-9][a-z0-9-]*', '<sha>': r'[0-9a-f]{7,40}',
+         '<sha-range>': r'(?:[0-9a-f]{40}|[0-9a-f]{64})[.][.](?:[0-9a-f]{40}|[0-9a-f]{64})',
          '<name>': r'[A-Za-z0-9][A-Za-z0-9._-]*(/[a-z0-9][a-z0-9_.-]*)?', '<rev-path>': None, '<abs>': None, '<git-dir-opt>': None}
 # <rev-path>: a <ref>, a ':', then a path with no quote, backslash or line break. <abs>: os.path.isabs with no quote or line break. <git-dir-opt>: '--git-dir=' and an <abs>.
 WORKTREES_DIR = '.claude/worktrees'
@@ -27,7 +28,8 @@ READS = {
             ('ls-remote', 'origin', '<ref>'), ('ls-remote', '--tags', 'origin'), ('worktree', 'list', '--porcelain'),
             ('status', '--porcelain', '-uall', '-z', '--', '<pathspecs>'), ('ls-tree', '-r', '--name-only', '<ref>', '--', '<paths>'),
             ('ls-tree', '--name-only', '<ref>', '--') + TEMPLATE_DIRS,
-            ('show', '<rev-path>'),
+            ('show', '<rev-path>'), ('show-ref', '--verify', '--hash', '<ref>'), ('for-each-ref', '--format=%(objectname) %(refname)', '<ref>'),
+            ('--no-replace-objects', 'log', '-z', '--no-decorate', '--no-show-signature', '--format=%H %s', '<sha-range>', '--'),
             ('for-each-ref', '--sort=-committerdate', '--sort=-symref', '--count=2',
              '--format=%(refname:lstrip=3) %(symref:lstrip=3) %(objectname) %(committerdate:relative)', 'refs/remotes/origin')),
     'gh': (('pr', 'view', '<branch>', '--json', 'number,url,state,mergeCommit,headRefOid'), ('release', 'view', '<tag>')),
