@@ -37,7 +37,9 @@ UNPRINTED = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
 HIDDEN_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164\uffa0\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 COMMIT_RE = re.compile(SHA_RE.pattern + " ")
-LOG = ("--no-replace-objects", "log", "-z", "--no-decorate", "--no-show-signature", "--format=%H %s")
+LOG = ("--no-replace-objects", "log", "-z", "--max-count=%d" % LISTED, "--no-decorate", "--no-show-signature", "--format=%H %s")
+COUNT = ("--no-replace-objects", "rev-list", "--count")
+COUNT_RE = re.compile(r"[0-9]+\n")
 ST = WR = SO = OBS = VP = TR = None
 
 
@@ -547,16 +549,23 @@ def commit_records(main, start, why, end, prefix, where) -> list:
     """The count of commits at end that start lacks, the newest 50 and the unlisted number, or why they stay unread."""
     if not start:
         return [(prefix + "commits", "unread, " + why)]
-    code, out, err = soft_read(main, LOG + ("%s..%s" % (start, end), "--"))
+    span = "%s..%s" % (start, end)
+    code, out, err = soft_read(main, COUNT + (span, "--"))
+    if code != 0:
+        return [(prefix + "commits", "unread, " + failed("git rev-list --count", code, err))]
+    if not COUNT_RE.fullmatch(out):
+        return [(prefix + "commits", "unread, git rev-list --count printed no count")]
+    total = int(out)
+    code, out, err = soft_read(main, LOG + (span, "--"))
     if code != 0:
         return [(prefix + "commits", "unread, " + failed("git log", code, err))]
     entries = [x for x in out.split("\0") if x]
     if not all(COMMIT_RE.match(x) for x in entries):
         return [(prefix + "commits", "unread, git log printed an entry that is no commit line")]
-    recs = [(prefix + "commits", "%d %s" % (len(entries), where))]
-    for sha, _, text in (x.partition(" ") for x in entries[:LISTED]):
+    recs = [(prefix + "commits", "%d %s" % (total, where))]
+    for sha, _, text in (x.partition(" ") for x in entries):
         recs.append((prefix + "commit", " ".join(filter(None, (sha, subject(text))))))
-    left = len(entries) - LISTED
+    left = total - LISTED
     return recs + ([(prefix + "unlisted", "1 commit is not listed" if left == 1 else "%d commits are not listed" % left)] if left > 0 else [])
 
 
