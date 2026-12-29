@@ -1,4 +1,5 @@
 // The script body uses top-level await and return, so it compiles inside an AsyncFunction.
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
@@ -204,7 +205,7 @@ const GH_CHECKS = 'gh pr checks 7 --json name,bucket'
 const reasons = (r) => r.threads.pushedBackNeeded.map((t) => t.reason)
 const before = (order, first, second) => order.indexOf(first) + 1 === order.indexOf(second)
 
-// Runs the flow with per-label overrides. A null override is a dead stage.
+// Runs the flow with per-label overrides. A null override is a dead stage, and a function override answers from the prompt.
 async function run(overrides = {}, args = ARGS) {
   const script = { ...DEFAULTS, ...overrides }
   const prompts = {}
@@ -215,7 +216,8 @@ async function run(overrides = {}, args = ARGS) {
     calls.push(opts.label)
     prompts[opts.label] = prompt
     agents[opts.label] = { agentType: opts.agentType, phase: opts.phase, schema: opts.schema, model: opts.model, effort: opts.effort }
-    return script[opts.label] ?? null
+    const v = script[opts.label]
+    return (typeof v === 'function' ? v(prompt) : v) ?? null
   }
   const workflow = async () => { throw new Error('ship-runner launches no child workflow') }
   try {
@@ -351,6 +353,39 @@ const GH_REQUESTED = `${GH_REVIEW} --bot "${REVIEW_BOT}" --requested`
 const REQUEST_READS = 'gh api repos/o/r/pulls/7/reviews --paginate, gh api repos/o/r/issues/7/comments --paginate'
 const REQUEST_POST = "gh pr comment 7 --body-file '/scratch/ship-review-request.md'"
 const requestOf = (active, posted) => ({ 'review:request': { active, posted, ...ok } })
+const HOST_READS = { reviews: /gh api repos\/o\/r\/pulls\/7\/reviews --paginate --jq '([^']*)'/, comments: /gh api repos\/o\/r\/issues\/7\/comments --paginate --jq '([^']*)'/ }
+// gh api --jq runs gojq on Go RE2, which rejects lookaround, backreferences, atomic groups, possessive quantifiers and \Z that system jq accepts.
+const RE2_REJECTS = /\(\?<?[=!]|\(\?>|\\[1-9]|\\Z|[*+?}]\+/
+const landedReads = (prompt) => Object.entries(HOST_READS).map(([key, re]) => [key, re.exec(prompt)]).filter(([, m]) => m)
+const TOKEN_RULE = 'at least one line that begins with `REVIEW_LANDED `'
+const BLOCKER_CLAUSE = 'record a blocker sentence that carries its stderr text'
+// Runs the real jq on each host read the review:landed prompt names, over that read's fixture array, and answers by the verdict rules the prompt states. A prompt with neither read is a dead stage.
+// jq -r prints strings raw as gh api --jq does. fixtures.stderr appends text to a read's merged output, and fixtures.exit gives a read a non-zero exit.
+const hostRead = (fixtures) => (prompt) => {
+  const found = landedReads(prompt)
+  if (!found.length) return null
+  const bad = found.find(([, m]) => RE2_REJECTS.test(m[1]))
+  if (bad) throw new Error(`the ${bad[0]} filter holds regex syntax RE2 rejects`)
+  const reads = found.map(([key, m]) => ({ key, exit: (fixtures.exit || {})[key] || 0, stderr: (fixtures.stderr || {})[key] || '', out: execFileSync('jq', ['-r', m[1]], { input: JSON.stringify(fixtures[key] || []), encoding: 'utf8' }) }))
+  const counts = (line) => (prompt.includes(TOKEN_RULE) ? line.startsWith('REVIEW_LANDED ') : line.trim() !== '')
+  const landed = reads.some((r) => `${r.out}${r.stderr}`.split('\n').some(counts))
+  const blockers = prompt.includes(BLOCKER_CLAUSE) ? reads.filter((r) => r.exit !== 0).map((r) => `The ${r.key} read exited ${r.exit}: ${r.stderr.trim()}`) : []
+  return { landed, blockers, deniedCommand: '' }
+}
+// The hint gh prints on stderr after a pulls/<n>/reviews call.
+const GH_HINT = `hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource ${PR_URL} --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1\n  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.\n  - Add \`--timeout\` to stop waiting after a while, for example \`--timeout 30m\`; it then exits with status 8.\n  - Events carry no details; read the pull request to see what changed.\n  - It misses changes made before it starts, so read the pull request once it is running.\n  - See \`gh event listen --help\` for other event types.\n`
+const CODEX_USER = { login: REVIEW_BOT, type: 'Bot' }
+const SUMMARY_BODY = `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"security_review":{"commit_sha":"${C}","status":"in_progress"}} -->\n<details>\n<summary>Codex Review Summary: In progress</summary>\n\n| Commit | Status |\n| --- | --- |\n| \`${C}\` | In progress |\n\n</details>`
+const receiptBody = (sha) => `<!-- codex-review-receipt:v1 -->\n\n### Codex Security Review\n\nSecurity review completed. No security issues were found in this pull request.\n\n**Reviewed commit:** \`${sha.slice(0, 10)}\``
+const receiptBy = (user, sha = C) => ({ 'review:landed': hostRead({ reviews: [], comments: [{ user, body: receiptBody(sha) }] }) })
+const NO_REVIEW = { 'review:landed': hostRead({ reviews: [], comments: [] }) }
+const notLanded = (login) => `The merge was refused because the review requested from ${login} has not landed on ${PR_URL}, and the merge command is ${MERGE_CMD(C)}.`
+const BOT_NOT_LANDED = notLanded(REVIEW_BOT)
+const PLAIN_RECEIPT = `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues. Keep them coming!\n\n**Reviewed commit:** \`${C.slice(0, 10)}\`\n\nIf Codex has suggestions, it will comment; otherwise it will react with 👍.`
+const HIDDEN_ONLY = `<!-- codex-review-receipt:v1 -->\n<!-- codex-review-state:v1 {"commit_sha":"${C}"} -->\n\nCodex Review: Didn't find any major issues.\n\n| Commit | Status |\n| --- | --- |\n| \`${C}\` | Done |`
+const reviewBy = (user, fields = {}) => ({ 'review:landed': hostRead({ reviews: [{ user, state: 'COMMENTED', commit_id: C, body: '', ...fields }], comments: [] }) })
+const commentBy = (user, body) => ({ 'review:landed': hostRead({ reviews: [], comments: [{ user, body }] }) })
+const COPILOT_REQUEST = { ...ARGS, reviewComment: REVIEW_COMMENT, reviewBot: COPILOT }
 const MERGE_CHECK = { ...ARGS, ceiling: 'mr', mergeCheck: true }
 const FINDING = { file: 'src/a.js', title: 'Null widget', detail: 'The exporter dereferences a null widget.' }
 const FINDING_NAME = 'src/a.js: Null widget'
@@ -2932,10 +2967,11 @@ const cases = [
     const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, { ...REQUEST, ceiling: 'mr', mergeCheck: true })
     return same({ ready: result.mergeReady, refusal: result.mergeRefusal, merge: 'merge:mr' in prompts }, { ready: false, refusal: `The merge would be refused because the review requested from ${REVIEW_BOT} has not landed on ${PR_URL}.`, merge: false })
   }],
-  ['a requested wait that exits LANDED from the reviewBot merges and runs no review:landed read', async () => {
+  ['a requested wait that exits LANDED from the reviewBot merges after a review:landed read', async () => {
     const { result, prompts } = await run({ 'threads:settle': settleOf('landed', REVIEW_BOT) }, REQUEST)
     const bare = await run({ 'threads:settle': settleOf('landed', 'chatgpt-codex-connector') }, REQUEST)
-    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts, bare: [bare.result.blocked, 'review:landed' in bare.prompts] }, { merged: M, blocked: [], read: false, bare: [[], false] })
+    const unread = await Promise.all([REVIEW_BOT, 'chatgpt-codex-connector'].map((login) => run({ 'threads:settle': settleOf('landed', login), ...NO_REVIEW }, REQUEST)))
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts, bare: [bare.result.blocked, 'review:landed' in bare.prompts], unread: unread.map((u) => [u.result.blocked, 'merge:mr' in u.prompts]) }, { merged: M, blocked: [], read: true, bare: [[], true], unread: [[[BOT_NOT_LANDED], false], [[BOT_NOT_LANDED], false]] })
   }],
   ['a QUIET wait followed by a review:landed read of true still merges', async () => {
     const { result, prompts } = await run({}, REQUEST)
@@ -2945,9 +2981,9 @@ const cases = [
     const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'coderabbitai'), 'review:landed': { landed: false, ...ok } }, REQUEST)
     return same({ read: 'review:landed' in prompts, merge: 'merge:mr' in prompts, blocked: result.blocked.length }, { read: true, merge: false, blocked: 1 })
   }],
-  ['a round-1 wait that exits LANDED from the requested reviewer runs no review:landed read', async () => {
+  ['a round-1 wait that exits LANDED from the requested reviewer still runs a review:landed read', async () => {
     const { result, prompts } = await run({ 'threads:wait': { landed: true, login: 'bob', ...ok } }, { ...ARGS, reviewer: 'bob', botAuthors: ['coderabbitai', 'bob'] })
-    return same({ merged: result.merged && result.merged.sha, wait: 'threads:wait' in prompts, read: 'review:landed' in prompts }, { merged: M, wait: true, read: false })
+    return same({ merged: result.merged && result.merged.sha, wait: 'threads:wait' in prompts, read: 'review:landed' in prompts }, { merged: M, wait: true, read: true })
   }],
   ['a round-1 wait that exits LANDED from another account in botAuthors does not satisfy the requested review', async () => {
     const { prompts } = await run({ 'threads:wait': { landed: true, login: 'coderabbitai', ...ok }, 'review:landed': { landed: false, ...ok } }, { ...ARGS, reviewer: 'bob', botAuthors: ['coderabbitai', 'bob'] })
@@ -2957,9 +2993,9 @@ const cases = [
     const { prompts } = await run({ ...mergeStartPrep }, { ...MERGE_START, reviewer: 'bob', knownShas: [A, C] })
     return same({ listed: prompts['review:landed'].split('COMMITS:\n')[1].split('\n\n')[0].split('\n').includes(A) }, { listed: true })
   }],
-  ['a run with a reviewer and no reviewBot merges after a LANDED from that reviewer', async () => {
+  ['a run with a reviewer and no reviewBot merges after a LANDED from that reviewer and a review:landed read', async () => {
     const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'bob') }, { ...ARGS, reviewer: 'bob' })
-    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: true })
   }],
   ['a reviewer-only QUIET with no review blocks with a reason that names the reviewer login', async () => {
     const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, { ...ARGS, reviewer: 'bob' })
@@ -2984,6 +3020,140 @@ const cases = [
     const listed = prompts['review:landed'].split('COMMITS:\n')[1].split('\n\n')[0].split('\n')
     return same({ first: listed.includes(C), fix: listed.includes(E) }, { first: true, fix: true })
   }],
+  ['a relaunch at merge with a reviewBot and no reviewComment whose read finds no review runs no merge and names the reviewBot', async () => {
+    const { result, prompts } = await run({ ...mergeStartPrep, ...NO_REVIEW }, { ...MERGE_START, reviewBot: REVIEW_BOT, knownShas: [A, C] })
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a first launch with a reviewBot and no reviewComment whose read finds no review stops below merge and names the reviewBot', async () => {
+    const { result, prompts } = await run(NO_REVIEW, { ...ARGS, reviewBot: REVIEW_BOT })
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['an in-progress summary comment from the reviewBot that names the head does not count as a landed review', async () => {
+    const { result, prompts } = await run({ 'review:landed': hostRead({ reviews: [], comments: [{ user: CODEX_USER, body: SUMMARY_BODY }] }) }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt on the head from another bot account does not count as a landed review', async () => {
+    const { result, prompts } = await run(receiptBy({ login: 'someone-else[bot]', type: 'Bot' }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt from the reviewBot that names a commit outside the run does not count as a landed review', async () => {
+    const { result, prompts } = await run(receiptBy(CODEX_USER, F), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt on the head from a User account with the plain reviewBot login does not count for a [bot] reviewBot', async () => {
+    const { result, prompts } = await run(receiptBy({ login: 'chatgpt-codex-connector', type: 'User' }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt on the head from the [bot] login with type Bot counts for a [bot] reviewBot', async () => {
+    const { result } = await run(receiptBy(CODEX_USER), REQUEST)
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked }, { merged: M, blocked: [] })
+  }],
+  ['a receipt on the head from the [bot] login with no type does not count for a [bot] reviewBot', async () => {
+    const { result, prompts } = await run(receiptBy({ login: REVIEW_BOT }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a code review receipt from the reviewBot on the head lets the merge pass beside an in-progress summary comment', async () => {
+    const { result, prompts } = await run({ 'review:landed': hostRead({ reviews: [], comments: [{ user: CODEX_USER, body: SUMMARY_BODY }, { user: CODEX_USER, body: PLAIN_RECEIPT }] }) }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, merged: result.merged && result.merged.sha }, { merge: true, merged: M })
+  }],
+  ['a finished review object from the reviewBot on the head lets the merge pass', async () => {
+    const { result, prompts } = await run({ 'review:landed': hostRead({ reviews: [{ user: CODEX_USER, state: 'COMMENTED', commit_id: C, body: receiptBody(C) }], comments: [] }) }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, merged: result.merged && result.merged.sha }, { merge: true, merged: M })
+  }],
+  ['after a thread fix moves the head a receipt on the first pushed commit lets the merge pass', async () => {
+    const { result, prompts } = await run({ ...BOT_THREAD, ...receiptBy(CODEX_USER, C) }, REQUEST)
+    return same({ head: result.headSha, merge: 'merge:mr' in prompts, merged: result.merged && result.merged.sha }, { head: E, merge: true, merged: M })
+  }],
+  ['a review from the reviewer on the head lands when the login differs only in case', async () => {
+    const { result } = await run(reviewBy({ login: 'Bob', type: 'User' }), { ...ARGS, reviewer: 'bob' })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked }, { merged: M, blocked: [] })
+  }],
+  ['a review from a plain reviewer login on the head lands with no account type check', async () => {
+    const { result } = await run(reviewBy({ login: 'bob', type: 'User' }), { ...ARGS, reviewer: 'bob' })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked }, { merged: M, blocked: [] })
+  }],
+  ['a reviewBot comment that names the head with no receipt marker does not count as a landed review', async () => {
+    const { result, prompts } = await run(commentBy(CODEX_USER, `Codex Review: Didn't find any major issues.\n\n**Reviewed commit:** \`${C.slice(0, 10)}\``), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt whose head sha sits only in a hidden marker or a table row does not count as a landed review', async () => {
+    const { result, prompts } = await run(commentBy(CODEX_USER, HIDDEN_ONLY), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a pending review from the reviewBot on the head does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy(CODEX_USER, { state: 'PENDING' }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a dismissed review from the reviewBot on the head does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy(CODEX_USER, { state: 'DISMISSED' }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a refusal review from the requested account on the head does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy({ login: COPILOT, type: 'Bot' }, { body: REFUSAL }), COPILOT_REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [notLanded(COPILOT)] })
+  }],
+  ['a review from the reviewBot on a commit outside the run does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy(CODEX_USER, { commit_id: F }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a review on the head from another bot account does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy({ login: 'someone-else[bot]', type: 'Bot' }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a GitLab landed wait from the requested reviewer merges with no review:landed read', async () => {
+    const { result, prompts } = await run({ ...GL, 'threads:settle': settleOf('landed', 'bob') }, { ...GL_ARGS, reviewer: 'bob' })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+  }],
+  ['a receipt that names the head by a 6-character prefix does not count as a landed review', async () => {
+    const { result, prompts } = await run(receiptBy(CODEX_USER, C.slice(0, 6)), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a receipt that names the head by a 7-character prefix lets the merge pass', async () => {
+    const { result } = await run(receiptBy(CODEX_USER, C.slice(0, 7)), REQUEST)
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked }, { merged: M, blocked: [] })
+  }],
+  ['a run commit given as a short sha matches a review on its full sha', async () => {
+    const { result } = await run(reviewBy(CODEX_USER, { commit_id: A }), { ...REQUEST, knownShas: [A.slice(0, 7)] })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked }, { merged: M, blocked: [] })
+  }],
+  ['the review:landed filters hold no lookaround, backreference, atomic group, possessive quantifier or end-of-text anchor, and the guard flags each of those', async () => {
+    const { prompts } = await run({}, REQUEST)
+    const found = landedReads(prompts['review:landed'])
+    const samples = ['(?=a)', '(?!a)', '(?<=a)', '(?<!a)', '(a)\\\\1', '(?>a)', 'a*+', 'a++', 'a?+', 'a{2}+', 'a\\\\Z']
+    return same({ reads: found.length, rejected: found.filter(([, m]) => RE2_REJECTS.test(m[1])).map(([key]) => key), unflagged: samples.filter((x) => !RE2_REJECTS.test(x)) }, { reads: 2, rejected: [], unflagged: [] })
+  }],
+  ['a rate-limit note from the requested CodeRabbit account on the head does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy({ login: 'coderabbitai[bot]', type: 'Bot' }, { body: 'Review skipped. This pull request was rate limited by coderabbit.ai, so no review ran.' }), { ...ARGS, reviewComment: REVIEW_COMMENT, reviewBot: 'coderabbitai[bot]' })
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [notLanded('coderabbitai[bot]')] })
+  }],
+  ['a review from the reviewBot with no commit_id does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy(CODEX_USER, { commit_id: null }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a review from the reviewBot whose commit_id is a 6-character prefix of the head does not count as a landed review', async () => {
+    const { result, prompts } = await run(reviewBy(CODEX_USER, { commit_id: C.slice(0, 6) }), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a GitLab landed wait from the [bot] form of the requested reviewer login merges with no review:landed read', async () => {
+    const { result, prompts } = await run({ ...GL, 'threads:settle': settleOf('landed', 'x[bot]') }, { ...GL_ARGS, reviewer: 'x' })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+  }],
+  ['a receipt whose head sha sits only after an unclosed trailing comment opener does not count as a landed review', async () => {
+    const { result, prompts } = await run(commentBy(CODEX_USER, `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues.\n\n<!-- note\n**Reviewed commit:** \`${C.slice(0, 10)}\``), REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a GitLab named-bot wait that lands from the requested reviewer merges with no review:landed read', async () => {
+    const { result, prompts } = await run({ ...GL, 'threads:wait': { landed: true, login: 'bob', ...ok } }, { ...GL_ARGS, reviewer: 'bob', botAuthors: ['coderabbitai', 'bob'] })
+    return same({ merged: result.merged && result.merged.sha, wait: 'threads:wait' in prompts, read: 'review:landed' in prompts }, { merged: M, wait: true, read: false })
+  }],
+  ['a review read whose output holds only the gh hint reads not landed', async () => {
+    const { result, prompts } = await run({ 'review:landed': hostRead({ reviews: [], comments: [], stderr: { reviews: GH_HINT } }) }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: [BOT_NOT_LANDED] })
+  }],
+  ['a review read that exits non-zero records its stderr as a blocker and does not merge', async () => {
+    const { result, prompts } = await run({ 'review:landed': hostRead({ reviews: [], comments: [], stderr: { reviews: 'gh: Not Found (HTTP 404)\n' }, exit: { reviews: 1 } }) }, REQUEST)
+    return same({ merge: 'merge:mr' in prompts, blocked: result.blocked }, { merge: false, blocked: ['The verifier review:landed reported blockers: The reviews read exited 1: gh: Not Found (HTTP 404)'] })
+  }],
   ['a draft run with a reviewer reads review:landed for that reviewer before the merge', async () => {
     const { prompts } = await run({}, DRAFT)
     return same({ account: prompts['review:landed'].includes('REQUESTED ACCOUNT:\nbob\n'), merge: 'merge:mr' in prompts }, { account: true, merge: true })
@@ -2992,14 +3162,15 @@ const cases = [
     const { result, prompts } = await run({ 'review:landed': { landed: false, ...ok } }, DRAFT)
     return same({ reviewer: 'mr:reviewer' in prompts, merge: 'merge:mr' in prompts, blocked: result.blocked }, { reviewer: true, merge: false, blocked: [`The merge was refused because the review requested from bob has not landed on ${PR_URL}, and the merge command is ${MERGE_CMD(C)}.`] })
   }],
-  ['a draft run whose requested reviewer reviews merges once a LANDED from that reviewer arrives', async () => {
+  ['a draft run whose requested reviewer reviews merges once a LANDED from that reviewer arrives and the review:landed read finds it', async () => {
     const { result, prompts } = await run({ 'threads:settle': settleOf('landed', 'bob') }, DRAFT)
-    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: false })
+    return same({ merged: result.merged && result.merged.sha, blocked: result.blocked, read: 'review:landed' in prompts }, { merged: M, blocked: [], read: true })
   }],
   ['the review:landed prompt names the requested account, runs as a verifier in the Merge phase and carries the git rule', async () => {
     const { prompts, agents } = await run({}, REQUEST)
     const p = prompts['review:landed']
-    return same({ who: agents['review:landed'].agentType, phase: agents['review:landed'].phase, account: p.includes(`REQUESTED ACCOUNT:\n${REVIEW_BOT}\n`), rule: p.includes(rule(`${REQUEST_READS}`)) }, { who: V, phase: 'Merge', account: true, rule: true })
+    const [reviews, comments] = [HOST_READS.reviews.exec(p), HOST_READS.comments.exec(p)].map((m) => (m ? m[0] : 'missing'))
+    return same({ who: agents['review:landed'].agentType, phase: agents['review:landed'].phase, account: p.includes(`REQUESTED ACCOUNT:\n${REVIEW_BOT}\n`), rule: p.includes(rule(`${reviews}, ${comments}`)) }, { who: V, phase: 'Merge', account: true, rule: true })
   }],
   ['the merge command each host prompt names matches the pinned regex of merge-guard.sh and the allow rule of setup check 13', async () => {
     const guard = readFileSync(new URL('../../../hooks/merge-guard.sh', import.meta.url), 'utf8')

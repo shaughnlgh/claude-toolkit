@@ -1091,7 +1091,7 @@ fi
 
 echo "== ship-runner control flow =="
 if [ -n "$HAVE_NODE" ]; then
-  take "ship-runner control-flow suite" ship-runner 809
+  take "ship-runner control-flow suite" ship-runner 842
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
