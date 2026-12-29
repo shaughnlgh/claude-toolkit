@@ -242,8 +242,14 @@ step docs skipped "none needed"; [ "${STATUS%% *}" = WROTE ] || bad="$bad docs:$
 put_ --step tests --state deferred; [ "${STATUS%% *}" = WROTE ] || bad="$bad tests:$STATUS"
 paths a.sh; [ "${STATUS%% *}" = WROTE ] || bad="$bad paths:$STATUS"
 put_ --reopen; [ "${STATUS%% *}" = WROTE ] || bad="$bad reopen:$STATUS"
+rs="$STATUS"
 check "frontmatter: every put in the chain prints WROTE" "$bad" ""
 check "frontmatter: puts leave every frontmatter byte unchanged" "$(frontmatter)" "$before"
+check "frontmatter: the reopen status names build and the docs step it kept skipped" "$rs" "WROTE reopened build (kept skipped: docs)"
+rd
+check "frontmatter: after the reopen docs stays skipped and is marked as skipped before the seat fix" "$(line_of Done:)" "Done: docs (skipped before the seat fix)"
+check "frontmatter: after the reopen build, red team, check and remember are owed" "$(line_of Owed:)" "Owed: build, red team, check, remember"
+check "frontmatter: after the reopen tests stays deferred to the seat" "$(line_of Deferred)" "Deferred to the seat: tests"
 fi
 
 if suite_case argv; then
@@ -296,9 +302,10 @@ has "reopen: the skipped docs step sits on the Done line" "$(line_of Done:)" "do
 mk; for s in build tests "red team" check docs remember; do step "$s" done "evidence"; done; put_ --reopen
 for s in build tests docs; do step "$s" done "again"; done; step "red team" later "after lunch"; rd
 code_ok "reopen: a later fact for red team and done facts for the others read LATER" LATER
-mk; for s in build "red team" check docs remember; do step "$s" done "evidence"; done; put_ --step tests --state deferred; put_ --reopen; rd
+mk; for s in build "red team" check docs remember; do step "$s" done "evidence"; done; put_ --step tests --state deferred; put_ --reopen; rs="$STATUS"; rd
 check "reopen: with tests deferred --reopen leaves tests deferred" "$(line_of Deferred)" "Deferred to the seat: tests"
 check "reopen: with tests deferred tests is not owed" "$(line_of Owed:)" "Owed: build, red team, docs"
+check "reopen: with tests deferred the status line names build, red team and docs" "$rs" "WROTE reopened build, red team, docs"
 mk; paths old.sh; step build done "x"; put_ --reopen; paths new.sh; capture old.sh new.sh
 rd --scratchpad "$SP" --capture --since-reopen
 code_ok "reopen: --capture --since-reopen with a path recorded before the reopen prints UNRECORDED" UNRECORDED
@@ -316,6 +323,102 @@ if suite_case reopen-one; then
 mk; for s in build tests "red team" check docs remember; do step "$s" done "evidence"; done; put_ --reopen; step build done "fixed"; rd
 lacks "reopen-one: a done fact closes the reopened build step" "$(line_of Owed:)" "build"
 check "reopen-one: the other reopened steps stay owed" "$(line_of Owed:)" "Owed: tests, red team, docs"
+fi
+
+if suite_case reopen-keeps-skips; then
+mk; step build done "x"; step tests done "x"; step "red team" skipped "no panel"; step check done "x"; step docs skipped "no docs"
+step remember done "x"; put_ --reopen
+check "reopen-keeps-skips: the status line names the reopened steps and the steps kept skipped" "$STATUS" \
+  "WROTE reopened build, tests (kept skipped: red team, docs)"
+rd
+check "reopen-keeps-skips: skipped red team and docs stay off the Owed line" "$(line_of Owed:)" "Owed: build, tests"
+check "reopen-keeps-skips: the next step is build" "$STATUS" "OWED next build"
+has "reopen-keeps-skips: the Done line marks red team as skipped before the seat fix" "$(line_of Done:)" "red team (skipped before the seat fix)"
+has "reopen-keeps-skips: the Done line marks docs as skipped before the seat fix" "$(line_of Done:)" "docs (skipped before the seat fix)"
+fi
+
+if suite_case reopen-skipped-build; then
+mk; step build skipped "no code"; step tests done "x"; step "red team" skipped "no panel"; step docs skipped "no docs"
+step check done "x"; step remember done "x"; put_ --reopen
+check "reopen-skipped-build: the status line names build as was skipped and the steps kept skipped" "$STATUS" \
+  "WROTE reopened build (was skipped), tests (kept skipped: red team, docs)"
+rd
+check "reopen-skipped-build: the next step is build" "$STATUS" "OWED next build"
+check "reopen-skipped-build: a skipped build is owed again" "$(line_of Owed:)" "Owed: build, tests"
+check "reopen-skipped-build: the Done line holds the earlier skips and the done steps the reopen left" "$(line_of Done:)" \
+  "Done: red team (skipped before the seat fix), check, docs (skipped before the seat fix), remember"
+fi
+
+if suite_case reopen-later-build; then
+mk; step build later "after lunch"; step tests done "x"; put_ --reopen
+check "reopen-later-build: a later build gets no was skipped mark" "$STATUS" "WROTE reopened build, tests"
+fi
+
+if suite_case reopen-done-owed; then
+mk; for s in build tests "red team" check docs remember; do step "$s" done "evidence"; done; put_ --reopen
+check "reopen-done-owed: the status line names build, tests, red team and docs" "$STATUS" "WROTE reopened build, tests, red team, docs"
+fi
+
+if suite_case reopen-keeps-later; then
+mk; step build done "x"; step tests done "x"; step "red team" later "after lunch"; step docs done "x"; step check done "x"
+step remember done "x"; put_ --reopen
+check "reopen-keeps-later: the status line leaves out the later red team step" "$STATUS" "WROTE reopened build, tests, docs"
+rd
+check "reopen-keeps-later: the Owed line lists the reopened steps and red team as later" "$(line_of Owed:)" "Owed: build, tests, red team (later), docs"
+check "reopen-keeps-later: the Done line holds only the steps the reopen left done" "$(line_of Done:)" "Done: check, remember"
+check "reopen-keeps-later: the read stays OWED with build next" "$STATUS" "OWED next build"
+fi
+
+if suite_case reopen-rerun; then
+mk; for s in build tests "red team" check docs remember; do step "$s" done "evidence"; done
+run env EDIT_NOTE="$NOTE" TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(seam 'printf "x\n" >> "$EDIT_NOTE"')" \
+  python3 -I "$DS" put --note "$NOTE" --plan "$P" --scratchpad "$SP" --reopen
+printf 'put %s\n' "${STATUS%% *}" >> "$SEEN"
+code_ok "reopen-rerun: a note changed during the reopen's note write prints NOTE_CHANGED" NOTE_CHANGED
+has "reopen-rerun: that refusal says the facts are written" "$STATUS" "the fact is written and the status block is not refreshed"
+put_ --reopen
+check "reopen-rerun: the same call again names every step the first call reopened" "$STATUS" "WROTE reopened build, tests, red team, docs"
+fi
+
+if suite_case reopen-rerun-skipped-build; then
+mk; step build skipped "no code"; for s in tests "red team" check docs remember; do step "$s" done "evidence"; done
+run env EDIT_NOTE="$NOTE" TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(seam 'printf "x\n" >> "$EDIT_NOTE"')" \
+  python3 -I "$DS" put --note "$NOTE" --plan "$P" --scratchpad "$SP" --reopen
+printf 'put %s\n' "${STATUS%% *}" >> "$SEEN"
+put_ --reopen
+check "reopen-rerun-skipped-build: the same call again still marks build as was skipped" "$STATUS" \
+  "WROTE reopened build (was skipped), tests, red team, docs"
+mk; step build skipped "no code"; put_ --reopen; step build done "fixed"; put_ --reopen
+check "reopen-rerun-skipped-build: a build done after a reopen gets no was skipped mark on the next reopen" "$STATUS" "WROTE reopened build"
+fi
+
+if suite_case reopen-owed-stays; then
+mk; step build done "x"; put_ --reopen
+check "reopen-owed-stays: the status line names only build" "$STATUS" "WROTE reopened build"
+rd
+check "reopen-owed-stays: every step is owed after the reopen" "$(line_of Owed:)" "Owed: build, tests, red team, check, docs, remember"
+fi
+
+if suite_case reopen-skip-after; then
+mk; for s in build tests "red team" check docs remember; do step "$s" done "evidence"; done; put_ --reopen
+for s in build tests "red team"; do step "$s" done "again"; done; step docs skipped "skip it"; rd
+check "reopen-skip-after: a skip recorded after the reopen keeps the plain skipped mark" "$(line_of Done:)" \
+  "Done: build, tests, red team, check, docs (skipped), remember"
+fi
+
+if suite_case reopen-check-skip-plain; then
+mk; for s in build tests "red team" docs; do step "$s" done "evidence"; done; put_ --step check --state skipped --e2e-skip
+step remember skipped "nothing to keep"; put_ --reopen; rd
+check "reopen-check-skip-plain: skipped check and remember keep the plain skipped mark after a reopen" "$(line_of Done:)" \
+  "Done: check (skipped), remember (skipped)"
+fi
+
+if suite_case reopen-ship-question; then
+mk; for s in build "red team" check remember; do step "$s" done "evidence"; done; step docs skipped "no docs"
+put_ --step tests --state deferred; put_ --reopen; step build done "fixed"; step "red team" done "panel"; sq
+code_ok "reopen-ship-question: a settled note after the reopen prints QUESTION" QUESTION
+check "reopen-ship-question: the question's Done line marks docs as skipped before the seat fix" "$(printf '%s\n' "$OUT" | sed -n 2p)" \
+  "Done: build, red team, check, docs (skipped before the seat fix), remember"
 fi
 
 if suite_case reopen-refusals; then

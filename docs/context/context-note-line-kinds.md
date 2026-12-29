@@ -125,7 +125,7 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 
 Some lines carry no label, so they have no row. Execute-flow section 6 copies runner fields such as blocked reasons, panel entries and diff hashes as plain lines, and a blocked run's section 7 writes one line that names its remember material file. Both move with `execute run`. Ship-flow section 8 writes the commit sha, each fix sha, the merge sha, the tag and the threads lists as plain lines, which move with `ship flow`, and the commit sha line records the same event as the `ship-commit` fact. The `Carried test dirs:` row's writer, ship-flow section 8, writes one line per `testFixes` entry of the runner result.
 
-The step states and changed files of a straight to execute note are facts that `direct-steps.py` writes and reads. The seat run re-owes the build steps by writing `reopened` facts through `direct-steps.py`. The script refuses a note started on an older toolkit version. For `Step skipped:` and `Validation deferred:` it writes the note line before the fact, so the line that holds the ship flow's seat cap is never missing while the fact says deferred.
+The step states and changed files of a straight to execute note are facts that `direct-steps.py` writes and reads. The seat run re-owes `build`, and each of `tests`, `red team` and `docs` that was done, by writing `reopened` facts through `direct-steps.py`, and any other step the user skipped stays skipped. The script refuses a note started on an older toolkit version. For `Step skipped:` and `Validation deferred:` it writes the note line before the fact, so the line that holds the ship flow's seat cap is never missing while the fact says deferred.
 
 ## Shipping records
 

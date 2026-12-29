@@ -16,6 +16,7 @@ MIN_PYTHON = (3, 9)
 STEP_KIND, PATH_KIND = "direct-step", "direct-changed-path"
 DEFERRABLE = ("tests", "check")
 REOWED = ("build", "tests", "red team", "docs")
+EARLY_SKIP = "skipped before the seat fix"
 FILES = {"text": "direct-step-text-%s.md", "paths": "direct-step-paths-%s.md", "capture": "direct-step-capture-%s.md"}
 OLD_REFUSAL = ("the note was started on an older toolkit version: finish it on that version, or start the work again through crawl as a new "
                "plan note")
@@ -182,9 +183,18 @@ def states(plan) -> dict:
     return state
 
 
-def reopen_facts(plan) -> list:
-    current = states(plan)
-    return [{"step": s, "state": "reopened"} for s in REOWED if not (s == "tests" and current["tests"] == "deferred")]
+def reopen_facts(plan) -> tuple:
+    current, latest = states(plan), {r["v"]["step"]: r["v"]["state"] for r in step_rows(plan)}
+    steps = [s for s in REOWED if s == "build" or current[s] == "done" or latest.get(s) == "reopened"]
+    kept = [s for s in REOWED[1:] if current[s] == "skipped"]
+    build = [r["v"]["state"] for r in step_rows(plan, True) if r["v"]["step"] == "build" and r["v"]["state"] != "reopened"]
+    named = [s + (" (was skipped)" if s == "build" and build[-1:] == ["skipped"] else "") for s in steps]
+    what = "reopened " + ", ".join(named) + (" (kept skipped: %s)" % ", ".join(kept) if kept else "")
+    return [{"step": s, "state": "reopened"} for s in steps], what
+
+
+def reopen_cut(plan) -> int:
+    return max([r["id"] for r in step_rows(plan, True) if r["v"]["state"] == "reopened"] or [0])
 
 
 def note_lines(step, state, text, e2e) -> list:
@@ -230,8 +240,8 @@ def cmd_put(args):
             raise Stop("REFUSED_VALUE", "%s names no path" % (FILES["paths"] % args.plan))
         lines, what = [], "%d changed paths" % len(facts)
     elif args.reopen:
-        facts = [{"kind": STEP_KIND, "value": v} for v in reopen_facts(args.plan)]
-        lines, what = [], "reopened %s" % ", ".join(f["value"]["step"] for f in facts)
+        values, what = reopen_facts(args.plan)
+        facts, lines = [{"kind": STEP_KIND, "value": v} for v in values], []
     else:
         value = {"step": args.step, "state": args.state}
         text = None
@@ -268,8 +278,8 @@ def cmd_put(args):
     return "WROTE", what, []
 
 
-def listing(state, wanted, mark) -> str:
-    named = [s + (" (%s)" % state[s] if state[s] == mark else "") for s in STEPS if state[s] in wanted]
+def listing(state, wanted, marks) -> str:
+    named = [s + (" (%s)" % state[s] if state[s] in marks else "") for s in STEPS if state[s] in wanted]
     return ", ".join(named) or "none"
 
 
@@ -277,16 +287,19 @@ def summary(plan):
     state = states(plan)
     owed = [s for s in STEPS if state[s] == "owed"]
     code = "OWED" if owed else "LATER" if "later" in state.values() else "SETTLED"
-    lines = ["Done: " + listing(state, ("done", "skipped"), "skipped"),
-             "Owed: " + listing(state, ("owed", "later"), "later"),
-             "Deferred to the seat: " + listing(state, ("deferred",), None)]
+    cut = reopen_cut(plan)
+    shown = dict(state, **{r["v"]["step"]: EARLY_SKIP for r in step_rows(plan)
+                       if r["v"]["step"] in REOWED[1:] and r["v"]["state"] == "skipped" and r["id"] < cut})
+    lines = ["Done: " + listing(shown, ("done", "skipped", EARLY_SKIP), ("skipped", EARLY_SKIP)),
+             "Owed: " + listing(state, ("owed", "later"), ("later",)),
+             "Deferred to the seat: " + listing(state, ("deferred",), ())]
     return code, "next " + (owed[0] if owed else "none"), lines
 
 
 def unrecorded(args) -> list:
     capture = path_list(scratch_file(args.scratchpad, "capture", args.plan))
     if args.since_reopen:
-        cut = max([r["id"] for r in step_rows(args.plan, True) if r["v"]["state"] == "reopened"] or [0])
+        cut = reopen_cut(args.plan)
         rows, _ = state_call(ST.get, {"plan": args.plan, "kind": PATH_KIND}, True)
         rows = [r for r in rows if r["id"] > cut]
     else:

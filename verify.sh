@@ -1123,7 +1123,7 @@ both_take "plan-naming behavior suite" plan-naming 73
 both_take "plan-note behavior suite" plan-note 288
 # The floor leaves out the sha256 repo case, which skips on a machine whose git cannot make a sha256 repo, and the two case-variant ref cases, which skip on a filesystem that tells ref names apart by case.
 both_take "worktree-fact behavior suite" worktree-fact 179
-both_take "direct-steps behavior suite" direct-steps 166
+both_take "direct-steps behavior suite" direct-steps 197
 both_take "compact-state behavior suite" compact-state 39
 both_take "read-back behavior suite" read-back 74
 ws_types="$(sed -nE 's/^case \$type in ([a-z |]+)\) ;; \*\) die.*/\1/p' "$P/scripts/worker-spawn.sh" | tr -d ' ')"
