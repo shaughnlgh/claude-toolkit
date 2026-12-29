@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -13,8 +14,11 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
+import time
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
@@ -40,9 +44,14 @@ BLOCK_LINE_STARTS = ("- ", "  - ") + tuple(OUTCOME_WORDS.values()) + (NO_OUTCOME
 LEFT_OUT = ("flow-outcome", "merge-permission-recorded", "workflow-run")
 AFTER_PUT = "the flow-outcome fact is written and the note is not, run the same call again"
 NOTE_EXISTS = "a note already sits at this path, nothing was written"
+LOCK_BUSY = "another writer holds the note, nothing was written, run the same call again"
+STATE_IN_VAULT = "the toolkit state folder sits inside the vault, nothing was written"
+LOCK_WAIT_MS = 10000
+LOCK_POLL_S = 0.05
 HEADING_RE = re.compile(r"##\s")
 ST = VP = UUID_ANY = MARKER = None
 STATE_ERRORS: tuple = ()
+HELD = {}  # lock file name -> fd, held until the process exits
 
 
 class Stop(Exception):
@@ -336,10 +345,82 @@ def compose(fm_lines, body) -> str:
     return "---\n" + "\n".join(fm_lines) + "\n---\n" + "\n".join(body)
 
 
+def note_lock_name(path):
+    """The lock file name every spelling of the note at path shares, or None when the note's folder does not exist."""
+    real = os.path.realpath(path)
+    try:
+        st = os.stat(os.path.dirname(real))
+    except OSError:
+        return None
+    key = "%d:%d:%s" % (st.st_dev, st.st_ino, unicodedata.normalize("NFC", os.path.basename(real)).casefold())
+    return "note-%s.lock" % hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def take_lock(name, refused="ENV"):
+    """Holds an exclusive flock on <state dir>/note-locks/<name> until the process exits, a state folder inside the vault stopping with refused."""
+    if name in HELD:
+        return
+    folder = os.path.join(str(ST.state_dir()), "note-locks")
+    try:
+        ST.check_location()
+    except ST.Outcome as e:
+        if refused == "STATE_REFUSED" and e.code == "REFUSED_LOCATION":
+            raise Stop("STATE_REFUSED", "%s %s" % (e.code, e.detail)) from None
+        raise Stop("ENV", STATE_IN_VAULT if e.code == "REFUSED_LOCATION" else "%s, nothing was written" % e.detail) from None
+    try:
+        os.makedirs(os.path.dirname(folder), mode=0o700, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(folder, 0o700)
+        dfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            st = os.fstat(dfd)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+                raise Stop("ENV", "%s is not a folder this user owns, nothing was written" % folder)
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+    except OSError as e:
+        raise Stop("ENV", "the note lock under %s cannot be opened, nothing was written: %s" % (folder, e)) from None
+    deadline = None
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if deadline is None:
+                seam = os.environ.get("TOOLKIT_NOTE_RECORD_TEST_HELD", "") if ST.test_seams_on() else ""
+                if seam:
+                    subprocess.run(shlex.split(seam), stdout=subprocess.DEVNULL)
+                deadline = time.monotonic() + lock_wait_ms() / 1000
+            elif time.monotonic() >= deadline:
+                os.close(fd)
+                raise Stop("NOTE_CHANGED", LOCK_BUSY) from None
+            time.sleep(LOCK_POLL_S)
+    HELD[name] = fd
+
+
+def lock_wait_ms():
+    """LOCK_WAIT_MS, or under the test seams a positive whole number of milliseconds from TOOLKIT_NOTE_RECORD_TEST_WAIT."""
+    raw = os.environ.get("TOOLKIT_NOTE_RECORD_TEST_WAIT", "") if ST.test_seams_on() else ""
+    return int(raw) if re.fullmatch(r"[0-9]+", raw) and int(raw) > 0 else LOCK_WAIT_MS
+
+
+def lock_note(path, refused="ENV"):
+    name = note_lock_name(path)
+    if name is not None:
+        take_lock(name, refused)
+
+
+def lock_plan_name(slug):
+    take_lock("plan-name-%s.lock" % hashlib.sha256(slug.encode("utf-8")).hexdigest())
+
+
 def write_note(note, text):
     """Replaces the note read as note, or creates note["rel"] under the notes root when note["sha"] is None."""
     rel, root = note["rel"], note.get("root") or notes_root()
     dest = os.path.join(root, rel)
+    if note_lock_name(dest) not in HELD:
+        raise Stop("ENV", "this process holds no lock on the note %s, nothing was written" % rel)
     if note["sha"] is None and os.path.lexists(dest):
         raise Stop("NOTE_EXISTS", NOTE_EXISTS)
     tmp = os.path.join(os.path.dirname(rel), os.path.basename(rel)[:-len(".md")] + ".record.tmp.md")
@@ -434,6 +515,7 @@ def cmd_record(args):
     code = ST.flow_outcome_code(args.summary)
     if code is None:
         raise Stop("REFUSED_VALUE", "the summary begins with no flow outcome prefix, write it by plan-guide Record the session on the plan")
+    lock_note(args.note, "STATE_REFUSED")
     note = read_note(args.note, args.plan)
     today = datetime.date.today().isoformat()
     fm_lines = set_updated(set_entry(note["fm_lines"], sid, args.name, args.summary, today), today)
@@ -459,6 +541,7 @@ def cmd_record(args):
 
 
 def cmd_print(args):
+    lock_note(args.note)
     note = read_note(args.note, args.plan)
     latest, history = facts(args.plan)
     if not latest and not any(history.values()):

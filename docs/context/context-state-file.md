@@ -27,7 +27,7 @@ The state file is a log with lookups and never a scheduler. No script reads it t
 
 ## Location
 
-The file is `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. One file serves every session and every repo that runs under that config dir. The folder is created with mode 0700 and the file with mode 0600, on the first write. A read, `where` and `check-env` create nothing.
+The file is `<Claude config dir>/toolkit/state.db`, where the Claude config dir is `CLAUDE_CONFIG_DIR`, else `~/.claude`. One file serves every session and every repo that runs under that config dir. The folder is created with mode 0700 and the file with mode 0600, on the first write. A read, `where` and `check-env` create nothing. The plan note writers keep their note lock files in `note-locks/` in the same folder and make the state folder and its `note-locks/` folder when they are missing, as the Note lock paragraph of [scripts.md](../scripts.md#note-recordpy) says.
 
 The file sits outside any synced folder. WAL mode needs every writer on one host and on a local disk, and a sync service copies the file and its `-wal` and `-shm` files on its own schedule, not as one consistent set. `state.py` refuses a state folder inside the vault with `REFUSED_LOCATION` on every subcommand that touches the file, `where` included, so setup check 5 reports such a folder as not ready. It checks the vault only, so a Claude config dir that itself sits in a synced or network folder passes the check, and the config dir must be on a local disk.
 
@@ -149,6 +149,18 @@ Concurrent first writes on a new file are safe. Each writer creates the folder a
 - A read on an existing state file creates `state.lock` once, mode 0600. A read when no state file exists creates nothing.
 - In a read-only folder that holds no lock file, the lock step takes no lock and the read goes on. SQLite cannot open a WAL-mode file in a read-only folder unless its `-wal` and `-shm` files already exist, whatever the lock does.
 
+## The note lock
+
+The plan note writers that take the note lock, its wait and its stop codes are in the Note lock paragraph of [scripts.md](../scripts.md#note-recordpy). These facts explain its design.
+
+- The key is the device and inode of the note's folder plus the note's file name, never the note file's own inode. `vault-fs.sh mv` replaces the note with a new file on every write, so a file inode would change between two writers, and `plan-note.py new` locks a note that does not exist yet.
+- The key needs the note's folder to exist. `note_lock_name` returns no name for a missing folder, so `lock_note` takes no lock and a later `write_note` refuses with `ENV`. `plan-note.py new` therefore makes the plan folder before it locks the note.
+- `flock` belongs to an open file description, as [The state lock](#the-state-lock) says, so a second open and lock of one lock file in one process would wait on itself. `take_lock` keeps each held lock in `HELD` and returns at once for a name it already holds, so a second `lock_note` call on one note in one process never waits.
+- The lock file descriptor comes from `os.open`, which Python makes non-inheritable, and no call passes it on with `pass_fds`. A child such as the `state.py put` or `vault-fs.sh mv` call that held the descriptor would keep the lock held after the writer exits, until that child exits too. The note-record suite's `fd` case checks that a child of the writer holds no descriptor on the lock file.
+- Only `plan-note.py new` holds two locks, the plan name lock and then the note lock, and no writer takes a plan name lock while it holds a note lock, so the locks cannot wait on each other in a cycle.
+- A writer polls a non-blocking `flock` every 50 ms rather than blocking on it, so the wait has the bound `LOCK_WAIT_MS`. The note-record suite checks that the wait the Note lock paragraph of [scripts.md](../scripts.md#note-recordpy) states equals `LOCK_WAIT_MS`, so a change to the constant changes that paragraph too.
+- The lock cases in the note-record, direct-steps and plan-note suites each carry their own copy of the `hold`, `release`, `seen`, `spawn`, `reap` and `sk` helpers, and the run-options suite has its own `hold_ro`. A change to the contract of `TOOLKIT_NOTE_RECORD_TEST_HELD` or `TOOLKIT_NOTE_RECORD_TEST_BETWEEN` changes each copy. The cases order every interleave through those two seams and signal files, never a fixed sleep. Only the note-record suite's record timeout case waits the real bound, and the other timeout cases shorten it with `TOOLKIT_NOTE_RECORD_TEST_WAIT`.
+
 ## Backup
 
 There is no automatic backup apart from the pre-upgrade snapshot. `state.py backup --to <folder>` first runs the integrity check that `where` runs, SQLite's quick check over every page, and refuses a file that fails it with `NEEDS_SETUP`. It then writes a consistent copy through the SQLite online backup API, never a raw file copy, as `state-<stamp>.db` with the colon-free stamp. The copy is switched to a rollback journal, so it is one file with no `-wal` or `-shm` beside it and can sit in a synced folder. The backup refuses a target inside the state folder, which is where the live file and its `-wal` and `-shm` files always sit, a target that is not a folder, and a file name that exists.
@@ -256,7 +268,7 @@ Later tasks move these categories of run facts into the state file. The test kin
 - The CLI `--writer` takes only `script` and `hook`, so `--writer person` prints `USAGE` with exit 2 before `put` runs. A person writer comes only through `--by-user`, and on a kind that takes no person writer the writer check prints `REFUSED_WRITER` before the session check.
 - `slug_re()` loads `validate-plan.py` each time it runs, and the `plan name or -` value check calls it for each value it checks.
 - `verify.sh` reads the worker-entry types with a `sed` that matches only a `"type": {"type": "one of", "values": [...]},` line, so a one-of field named `type` in any other kind would join that list. A new one-of field takes another name, as the run-ruling `outcome` field does.
-- `direct-steps.py` writes through `note-record.py`'s functions, so a change to the Run status block, `append_lines` or `write_note` changes both scripts.
+- `direct-steps.py` writes through `note-record.py`'s functions, so a change to the Run status block, `append_lines` or `write_note` changes both scripts. `write_note` refuses a process that holds no lock on the note, so each script that writes through it calls `lock_note` before it reads the note, and `plan-note.py new` calls it before it creates one.
 - `check_fact()` checks a kind's `requires` rules last, after every field and type check, and `expected()` shows each rule in the expected form as ` <field> <value> requires <fields>`.
 
 ## Related docs

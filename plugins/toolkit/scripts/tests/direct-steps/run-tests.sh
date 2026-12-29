@@ -15,7 +15,7 @@ suite_args "$@"
 SUITE_SCRIPT="$DS"
 suite_tmp
 T="$(cd "$SUITE_TMP" && pwd -P)"
-unset TOOLKIT_TEST_SEAMS TOOLKIT_STATE_TEST_KINDS TOOLKIT_STATE_TEST_STAMP TOOLKIT_NOTE_RECORD_TEST_BETWEEN TZ
+unset TOOLKIT_TEST_SEAMS TOOLKIT_STATE_TEST_KINDS TOOLKIT_STATE_TEST_STAMP TOOLKIT_NOTE_RECORD_TEST_BETWEEN TOOLKIT_NOTE_RECORD_TEST_HELD TOOLKIT_NOTE_RECORD_TEST_WAIT TZ
 export CLAUDE_CODE_SESSION_ID=d4d4d4d4-0000-4000-8000-000000000004
 export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/config" TOOLKIT_STATE_DIR="$T/unused-state"
 ROOT="$T/vault/AI"
@@ -402,6 +402,93 @@ rd; code_ok "real-use: the chain reads SETTLED" SETTLED
 sq; code_ok "real-use: the chain prints the ship question" QUESTION
 python3 -I "$VP" "$NOTE" >/dev/null 2>&1; check "real-use: validate-plan.py passes on the note" "$?" 0
 rd; code_ok "real-use: a second read after the chain still reads SETTLED" SETTLED
+fi
+
+if suite_case lock; then
+# nr_py <code> [args]: runs the python code with nr, the loaded note-record.py with its state module, and the arguments in A.
+nr_py() {
+  local code=$1; shift
+  python3 -I -c 'import importlib.util, sys
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1]); nr.ST, nr.VP = load("st", sys.argv[2]), load("vp", sys.argv[3])
+A = sys.argv[5:]
+exec(sys.argv[4])' "$NR" "$STATE" "$VP" "$code" "$@"
+}
+# hold <path>: a process, PID HP, that holds the note's lock until the case touches $T/release$N.
+hold() {
+  nr_py 'import os, time
+try:
+    nr.lock_note(A[0])
+except BaseException as e:
+    raise SystemExit("hold: %s: %s" % (type(e).__name__, e))
+open(A[1], "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(A[2]) and time.monotonic() < end:
+    time.sleep(0.05)' "$1" "$T/held$N" "$T/release$N" &
+  HP=$!
+  seen "$T/held$N" "$HP"
+}
+# release: lets the holder go, and once its process has exited touches $T/free$N, the signal a waiting writer's HELD seam blocks on.
+release() { touch "$T/release$N"; wait "$HP"; touch "$T/free$N"; }
+# seen <file> <pid>: waits until the file exists or the process has ended.
+seen() { until [ -e "$1" ] || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
+# spawn <out file> <command...>: starts the command in the background with its stdout in the file and its PID in SP_PID.
+spawn() { local o=$1; shift; "$@" > "$o" & SP_PID=$!; }
+# reap <pid> <out file>: waits for a spawned command and sets OUT, STATUS and CODE as run does.
+reap() { wait "$1"; CODE=$?; OUT="$(cat "$2")"; STATUS="${OUT%%$'\n'*}"; }
+# sk <name> <body>: a seam script whose body may call w <file>, a wait of at most 30 s for a signal file, printed as its command.
+sk() {
+  printf 'w() { i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }\n%s\n' "$2" > "$T/sk-$1-$N.sh"
+  printf 'bash %s' "$T/sk-$1-$N.sh"
+}
+yes_no() { [ -e "$1" ] && echo "$2" || echo "$3"; }
+
+# A note-record record and a direct-steps put on one note, made to meet at the write: the put starts while the record holds its temp file.
+mk; S="$T/sig$N"; mkdir -p "$S"
+spawn "$S/a.out" env TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk a "touch '$S/a-paused'; w '$S/b-paused'")" \
+  python3 -I "$NR" record --note "$NOTE" --plan "$P" --summary 'execute-flow run started'; A_PID=$SP_PID
+seen "$S/a-paused" "$A_PID"
+spawn "$S/b.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk bh "touch '$S/b-held$N' '$S/b-paused'; w '$S/a-done'")" \
+  TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk bb "touch '$S/b-paused'; w '$S/a-done'")" \
+  python3 -I "$DS" put --note "$NOTE" --plan "$P" --scratchpad "$SP" --step tests --state deferred; B_PID=$SP_PID
+reap "$A_PID" "$S/a.out"; A_STATUS="${STATUS%% *}"; touch "$S/a-done"
+reap "$B_PID" "$S/b.out"
+check "lock: a record that reports RECORDED beside an interleaved put keeps its sessions entry in the note" \
+  "$A_STATUS $(grep -c 'summary: "execute-flow run started"' "$NOTE")" "RECORDED 1"
+check "lock: the interleaved put waited on the lock" "$(yes_no "$S/b-held$N" waited none)" waited
+check "lock: the interleaved put lands its Validation deferred line once on its first call" \
+  "${STATUS%% *} $(count "$(changes)" "Validation deferred: tests (needs the seat)")" "WROTE 1"
+
+# put reads only after it holds the lock: the holder appends a line while put waits, so a put that read first would stop or drop it.
+mk; hold "$NOTE"
+spawn "$T/w$N.out" env TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk wh "touch '$T/waited$N'; w '$T/free$N'")" \
+  python3 -I "$DS" put --note "$NOTE" --plan "$P" --scratchpad "$SP" --step tests --state deferred; W_PID=$SP_PID
+seen "$T/waited$N" "$W_PID"
+check "callers: put started while the note is locked waits on the lock" "$(yes_no "$T/waited$N" waited none)" waited
+printf 'Holder line %s\n' "$N" >> "$NOTE"
+release; reap "$W_PID" "$T/w$N.out"
+check "callers: put lands its line and its fact once the lock is released and keeps the line the holder added" \
+  "${STATUS%% *} $(count "$(changes)" "Validation deferred: tests (needs the seat)") $(facts_n direct-step) $(grep -cx "Holder line $N" "$NOTE")" "WROTE 1 1 1"
+
+# A put that waits out the lock wait, shortened through the wait seam, stops with NOTE_CHANGED and the fixed lock detail, and writes no fact and no byte of the note.
+mk; before="$(sha "$NOTE")"; hold "$NOTE"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 put_ --step tests --state deferred
+check "lock stop: a put that waits past the lock timeout prints NOTE_CHANGED with the fixed lock detail" "$STATUS" \
+  "NOTE_CHANGED another writer holds the note, nothing was written, run the same call again"
+want_code NOTE_CHANGED && ok "lock stop: that stop exits with put's NOTE_CHANGED code" || no "lock stop: that stop exits with put's NOTE_CHANGED code" "exit $CODE"
+check "lock stop: the timed out put leaves the note untouched and writes no fact" "$(sha "$NOTE") $(facts_n direct-step)" "$before 0"
+release
+
+# A state folder inside the vault gets no lock folder: put stops with the STATE_REFUSED it printed before the lock.
+mk; before="$(sha "$NOTE")"; export TOOLKIT_STATE_DIR="$T/vault/state$N"
+put_ --step tests --state deferred
+if [ "$STATUS" = "STATE_REFUSED REFUSED_LOCATION state folder $T/vault/state$N is inside the vault $T/vault" ] && want_code STATE_REFUSED; then
+  ok "lock safety: put with a state folder inside the vault prints STATE_REFUSED with REFUSED_LOCATION"
+else
+  no "lock safety: put with a state folder inside the vault prints STATE_REFUSED with REFUSED_LOCATION" "$STATUS (exit $CODE)"
+fi
+check "lock safety: that put leaves the note untouched and makes no folder there" "$(sha "$NOTE") $(yes_no "$T/vault/state$N" made none)" "$before none"
 fi
 
 if suite_case outcomes; then

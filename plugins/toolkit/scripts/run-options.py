@@ -320,6 +320,11 @@ def cmd_write(args):
         raise Stop("USAGE", "--cache-only and --partial do not go together")
     pad = own_scratchpad(args.scratchpad)
     check_plan(args.plan)
+    if not args.cache_only:
+        try:
+            NR.lock_note(args.note)
+        except NR.Stop as e:
+            raise Stop(e.code, e.detail) from None
     note_rec = note_record(args.note, args.plan)
     note = keys_of(note_rec["fm"])
     cache = cache_keys(pad, args.plan)

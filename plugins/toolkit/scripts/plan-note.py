@@ -58,6 +58,7 @@ FIRST_CHILD_LINE = ("The parent note's Current Context holds the grill check blo
 CRAWL_SECTIONS = ("Current Context", "Assumptions", "Open Questions")
 STALE = "Written against an earlier draft, re-check against the final plan."
 ORIGIN_NOTICE = "origin unreachable, branch kept without ticket"
+NEW_BUSY = "another call holds this plan name or its note, nothing was written, run the same call again"
 RUN_ID_RE = re.compile(r"^wf_[A-Za-z0-9-]+$")
 SUMMARY_MAX = 16 * 1024 * 1024
 RESULT_MAX = 16 * 1024 * 1024
@@ -550,6 +551,7 @@ def cmd_new(args):
     for key, v in list(fm) + list(copied.items()):
         if v != "":
             check_value(key, v)
+    lock(NR.lock_plan_name, args.plan, new=True)
     hit = PN.taken(args.plan, "plan")
     if hit:
         raise Stop("TAKEN", "%s %s" % (args.plan, os.path.join(PN.notes_root(), hit)))
@@ -568,9 +570,18 @@ def cmd_new(args):
             lines = [FIRST_CHILD_LINE] + ([""] + lines if lines else [])
         body += ["## " + h, ""] + (lines + [""] if lines else [])
     os.makedirs(folder, exist_ok=True)
+    lock(NR.lock_note, dest, new=True)
     rel = os.path.relpath(os.path.join(os.path.realpath(folder), os.path.basename(dest)), root)
     write({"rel": rel, "sha": None, "root": root}, NR.compose(fm_lines, body))
     return "CREATED", os.path.join(root, rel), ["note: " + n for n in notices]
+
+
+def lock(take, target, new=False):
+    """Takes a note-record.py lock, so a lock wait on new, which has no NOTE_CHANGED, stops with ENV and NEW_BUSY."""
+    try:
+        take(target)
+    except NR.Stop as e:
+        raise Stop("ENV" if new else e.code, NEW_BUSY if new and e.code == "NOTE_CHANGED" else e.detail) from None
 
 
 def write(note, text):
@@ -709,6 +720,7 @@ def open_note(args, kind) -> tuple:
     pad = scratchpad(args.scratchpad)
     files = (("--args", args.args), ("--result", args.result))
     check_paths((("--note", args.note),), files, pad)
+    lock(NR.lock_note, args.note)
     note = read_note(args.note, refused="REFUSED_NOTE" if kind == "fill" else None)
     status = note["fm"].get("status")
     if status not in OPEN_STATUSES:
