@@ -28,18 +28,20 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `merge-conflict-overview.py` | Overview + side-by-side of git conflict markers | Read-only — never edits, stages, or commits |
 | `validate-plan.py` | Validates a plan note against the plan-guide contract | Read-only — never edits the note; no network, no config, stdlib only |
 | `validate-brief.py` | Validates a brief note's shape, lists the open brief notes of a project, and prints a brief's text above the lead's notes | Read-only, never edits a note; no network, no config, stdlib only |
-| `lead-next.py` | Prints the lead's one next step for each status line of one call of a worker script, the condition it holds under and its reason | Advice only: never starts, stops, removes, merges or grants. Stdlib only, runs no git, reads worker facts only through `worker-records.py status --format json`, reads a watch exit from Claude Code's task output file without changing it, and deletes only its own `lead-next.in` input file in the calling session's scratchpad |
+| `lead-next.py` | Prints the lead's one next step for each status line of one call of a worker script, the condition it holds under and its reason, and with `offer` prints crawl's plan flow offer form and Lead rename line | Advice only: never starts, stops, removes, merges or grants. Stdlib only, runs no git, reads worker facts only through `worker-records.py status --format json`, reads a watch exit from Claude Code's task output file without changing it, and deletes only its own `lead-next.in` input file in the calling session's scratchpad. `offer` reads only the frontmatter of one plan note, a file named `plan - <planName>.md` under the notes root, through `note-record.py`'s reader |
 | `brief-items.py` | Writes or replaces one Items line of a brief note, with the worker field read from the worker records | Stdlib only, runs no git, resolves the vault root by the rule `vault-fs.sh` uses, refuses a path outside `Projects/` under that root, a symlink and a note that is not a desk note, writes the note only through a temporary file beside it and a rename, and writes nothing when the note changed between its read and the check before the rename |
 | `plan-index.py` | Indexes a plan note for the execute runner: its sha256, the line of every section heading, and each step's heading and start line, and per Validation Step its `e2e`, `shots` and `once` flags, its `covers` entries and any `coversError`, and with `--changed <file> [--prefix <root prefix>]` its `reached` flag for the paths that file lists, one per line or NUL-separated | Read-only, stdlib only, loads `validate-plan.py` beside it for the Covers parser, prints one JSON object with no section text, exits 1 on a file that is not UTF-8 and 2 on a usage error, such as a `--changed` line that is absolute, holds a `..` segment or is C-quoted |
 | `run-checkpoint.py` | Prints an execute-runner Workflow run's checkpoint from its journal, and with `--replay` writes a runner copy that replays the recorded results | Reads only the run folders it is given and their run summaries, refuses a folder that is not a run folder under the projects root, stdlib only, writes only the `--replay` copy, and refuses a replay of a run that may still be live, died inside a stage that edits the tree, whose run summary lacks the args or the `const REPLAY = null` line, whose recorded `pluginRoot` is gone, or that another plan or checkout recorded, and with `--tree-hash` refuses a tree that changed since the run blocked |
 | `slice-capture.py` | Captures the uncommitted diff of one or several repo roots into one file and prints its hash, its paths, a content hash per path, and one part hash per repo | Runs only read-only git, writes only `slice-<hash12>.diff` under `--scratch`, refuses a repo outside `--root`, stdlib only |
 | `state.py` | Writes and reads the run facts of the one local state file per Claude config folder, lists the fact kinds, reports the file's path and layout version, proves the Python and SQLite floors, and runs the backup, prune, upgrade, downgrade and set-aside the user asks for | Stdlib only. Writes only `toolkit/state.db` and its `-wal` and `-shm` files and the `toolkit/state.lock` file in the Claude config dir, the kept pre-upgrade snapshot and set-aside copy beside it, and a backup copy in the folder the user names. Refuses a state folder inside the vault, a value that does not match its kind, a writer the kind does not allow, a write to a newer layout and a backup target inside the state folder. Never updates or deletes a fact except in the prune of a closed plan. No subcommand answers whether anything is allowed |
-| `note-record.py` | Records a flow outcome on a plan note: puts the `flow-outcome` fact and writes the session entry summary, the `updated` stamp, the Run status block and the step's lines in one note write. Also prints the Run status block alone, and reads where a plan's run stands for execute-flow section 1 | Stdlib only, runs no git. Writes only the note named `plan - <plan>.md` under the vault root folder, through `vault-fs.sh mv`, and only the `flow-outcome` kind, through a `state.py put` child process. Refuses a summary with no flow outcome prefix or with a quote, backslash or control character, and a note that changed between its read and its write |
+| `note-record.py` | Records a flow outcome on a plan note: puts the `flow-outcome` fact and writes the session entry summary, the `updated` stamp, the Run status block and the step's lines in one note write. Also prints the Run status block alone, and reads where a plan's run stands for execute-flow section 1 | Stdlib only, runs no git. Writes only the note named `plan - <plan>.md` under the vault root folder, through `vault-fs.sh mv`, and only the `flow-outcome` kind, through a `state.py put` child process. Refuses a summary with no flow outcome prefix or with a quote, backslash or control character, and a note that changed between its read and its write. Its note reader also serves `lead-next.py offer`, and its reader, note writer and Run status block printer also serve `direct-steps.py`, which loads them in process |
 | `run-options.py` | Works out which run option questions a plan owes from the plan note and the session cache, and writes the answers it is given to the session cache `<scratchpad>/flow-run-options` and to the run option keys the plan note lacks | Stdlib only, runs no git and never answers a question. Writes only the cache and the `side-fix-ticket` file in the scratchpad folder named for the caller's session, through a temporary file and a rename, and only the run option keys the plan note lacks, through `note-record.py`'s note write and `vault-fs.sh mv`. Refuses a scratchpad folder not named for the caller's session, as given or once its links are resolved, a key outside the twelve run option keys, a change to a key the note or this plan's cache holds, a value outside the plan-guide vocabulary, and a blank form write over a cache that names a plan, which for the two ticket lines goes to `<scratchpad>/side-fix-ticket` instead |
 | `run-files.py` | Names and checks the plan flow's args and result files and the seat run's return file, and records, clears and shows each execute, seat and plan flow workflow run as a `workflow-run` fact in the state file | Stdlib only, runs no git, and reads the args, result and return files but never writes them. Writes only `workflow-run` facts, in process through `state.py`, and only from `record` and `clear`. Refuses a scratchpad folder not named for the caller's session, as given or once its links are resolved, a family or file outside its lists, a run id that is no token, and a script that is neither an existing absolute file nor a `toolkit:<name>` workflow name. No guard reads the kind |
 | `plan-naming.py` | Resolves the ticket tracker and its option order, normalises a ticket value, derives a plan name with the vault-wide uniqueness check, and applies the one branch rule | Stdlib only, writes nothing. Runs only read-only git through the read lists in `lib/observe.py`, reads the origin with a time bound, and never reads an unreachable origin as a missing branch. Every branch it prints passes the ref rule of `worktree-fact.py` |
 | `plan-note.py` | Builds the plan flow's args file, creates a plan note or a wayfinder child stub, fills a plan note from a plan-builder result, and prints the gate verdict | Stdlib only. Writes the args file only in the caller's own scratchpad and notes only under the notes root's `Projects` folder through `note-record.py`'s note write. `fill` and `gate` take only a note at status `planning` or `review`, `gate` writes only `status: review` and `updated`, and no subcommand writes approval. Every frontmatter value it writes passes the frontmatter value check, and the result is untrusted text wherever it is read from |
 | `worktree-fact.py` | Readies a plan's worktree with read-only git, records the worktree fact of the session that readied it, and prints the folder a re-entry or a ship worker starts in | Stdlib only. Runs only read-only git and never runs a `run:` line it prints, writes only a `seat-worktree` fact through `state.py` and only from `record`, which no setup rule covers and which refuses a worker session, and records nothing when a check fails |
+| `direct-steps.py` | Records the steps and changed files of a straight to execute plan note as state file facts, and prints the `Done:`, `Owed:` and `Deferred to the seat:` lines, the next owed step and the ship question from those facts | Stdlib only, runs no git. `put` writes only the `direct-step` and `direct-changed-path` kinds, in process through `state.py`, and on the note only the `Step skipped:`, `Validation deferred:` and `Remember: skipped by the user:` lines and the Run status block, through `note-record.py`'s note write, with a note line written before its fact. It reads the user's words and the paths only from fixed file names in the caller's own scratchpad. `put`, `read` and `ship-question` refuse a note whose route is not `execute`, whose status is not `in-progress`, a several-repos note and a note started on an older toolkit version. It writes no status, approval, ceiling or merge key |
+| `compact-state.py` | Prints the state header of a compact handoff: repo, branch, plan note, git ceiling and the uncommitted paths | Stdlib only, reads only and writes no file. Runs git only through the read lists in `lib/observe.py`, reads the ceiling from the run options cache in the caller's own scratchpad through `run-options.py`, and holds what it prints under the 3,000-byte handoff cap with 1,000 bytes left for the session's own lines |
 | `read-back.py` | Prints the user's own typed turns and answered question forms from the calling session's own transcript after a compaction, and marks slash commands, `!` inputs, session prompts and turns whose pasted text cannot be set apart as items that never count | Stdlib only, writes nothing, reads only the calling session's own transcript under the Claude config dir's projects folder, runs only as one plain call, which `block-dangerous-commands.sh` enforces, and grants nothing |
 | `ship-opening.py` | The ship flow's opening: reads where a ship resumes for every repo of a plan note and prints one status line with one record per repo in ship order | Stdlib only, changes no git state, no host state and no note. Runs git, `gh`, `glab` and `state.py get` only through the read lists in `lib/observe.py`, checks every value from the note, the remote or a `CLAUDE.md` line before a command names it, and strips any user or token part of a URL before anything prints |
 | `run-rulings.py` | Reads which run-ruling facts settle the held findings of one execute run, for execute-flow section 8 and, with `--key`, for ship-flow section 7 | Stdlib only, read-only: reads the plan note, the run-ruling facts through `state.py` and the worker-entry and lead-succession facts through `worker-records.py`, and writes no note and no fact. Runs no git. Reads only `Finding held:` keys, so a ruling never settles a blocked reason or a Validation Step |
@@ -605,7 +607,9 @@ Invoke:
 ```bash
 python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source watch --task <task id> --scratchpad <scratchpad> [--exit <n>] [--repeat] [--busy-ms <n>]
 python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" advise --source spawn|wake|watch|status|adopt|remove --exit <n> --scratchpad <scratchpad> [--repeat] [--busy-ms <n>]
-python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" --outcomes [advise]
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" offer --route plan-guide --note '<plan note path>' --plan <planName> --own-name <own name or -> --check READY|NOBG
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" offer --route wayfinder --own-name <own name or ->
+python3 -I "$PLUGIN_ROOT/scripts/lead-next.py" --outcomes [advise|offer]
 ```
 
 Input forms:
@@ -629,6 +633,27 @@ Status lines and exit codes:
 | `NO_EVENT` | 13 | a watch input at exit 0 holds no event line, so the line names the re-arm and the Write path |
 | `ENV_OLD` | 18 | Python below 3.9 |
 
+Offer: `offer` prints the one plan flow offer form that crawl ends its reply with, and the Lead rename line, and reads no worker record and no input file. `--route plan-guide` needs `--note`, `--plan` and `--check`, the word crawl's Trust check printed, and `--route wayfinder` takes only `--own-name`. `--own-name` is the session's own name from ListAgents, or `-` when none can be read. The rename line is due when the own name is `-` or does not start `lead-`. The first line names the form:
+
+- `OFFER worker key <key>`: the worker form, which starts a plan worker, after the rename line when it is due. The key is the note's `ticket` in lowercase when it holds a tracker key or `issue-<n>`, else the `plan` value, and must be 1 to 63 lowercase letters, digits and hyphens.
+- `OFFER two-option`: `--check NOBG`, so no worker can start and the form offers the plan flow in this session or planning by hand, after the rename line when it is due.
+- `OFFER no-own-name`: `--own-name -` with `--check READY`, so the form asks for a rename before any worker starts.
+- `OFFER rename` or `OFFER none`: the wayfinder route, with the rename line or with nothing.
+
+On the plan-guide route the script reads the note through `note-record.py`'s reader, so the note must be a file named `plan - <planName>.md` under the notes root whose `plan` key equals `--plan`, and it reads only the note's frontmatter.
+
+Offer codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `OFFER <form>` | 0 | the form's lines follow |
+| `USAGE` | 2 | a bad argument, or a route given flags it does not take |
+| `ENV` | 3 | a file beside the script could not load, or the vault config names no notes root |
+| `ENV_OLD` | 18 | Python below 3.9 |
+| `NOTE_UNREADABLE` | 19 | the note is missing, is not UTF-8, or has no frontmatter the validator parses |
+| `REFUSED_VALUE` | 20 | a plan that fails the slug rule, a note path outside the notes root or with another file name, a single quote in `--own-name` or `--note` on the worker form, or a worker key that fails the key rule |
+| `REFUSED_NOTE` | 21 | the note's `plan` key differs from `--plan` |
+
 The first line carries the worst block's outcome, in the order UNMATCHED, RECORDS_UNREAD, NO_RECORD, then ADVISED. Each block stands alone: an unmatched, unrecorded or unread block quotes its line, gives no action on any worker it names and says in its `why:` that the other blocks stand, and the lead carries out each `do:` line whose condition holds whatever the first line reads.
 
 Refusals: `--task` is for `--source watch` only and takes 1 to 32 letters and digits, `--exit` is required without `--task` and is a whole number from 0 to 255, and `--scratchpad` must be given once as a folder named `scratchpad` inside a folder named for the lead's full session id, the id in `CLAUDE_CODE_SESSION_ID` when that is set. Each flag is refused when given twice. The input file and the task file are read without following a symlink and only up to 64 KiB. Every USAGE of a call that carries `--task` names `lead-next.in` as the fallback, so a lost task file costs one Write and never an event.
@@ -646,7 +671,7 @@ Lines it reads, keyed on source, first word and exit together, because the same 
 
 The script runs `worker-records.py status --format json` once, and only when an `IDLE`, `NOSTART` or worker `LIMIT` line needs the worker's type, name or plan. `--busy-ms <n>`, a whole number from 1 to 59999, below the 60 s timeout of that call, passes that call its busy wait, which is otherwise the 10,000 ms default of `worker-records.py`. The script cannot read a worker's report, so the advice for an `IDLE` or `NOSTART` worker states its conditions. A plan worker's advice names no removal before the user approves or drops the plan. For an execute, build or ship worker the `do:` line sends the lead to the orchestration Seat bullet first, then names the continue case, then any other blocked reason, then a question and no message, and names the `worker-remove.sh` command last. A worker whose name ends in `-seat` or `-seat-2` to `-seat-9` gets no remove command, because the Seat bullet decides its removal.
 
-Tests: `bash plugins/toolkit/scripts/tests/lead-next/run-tests.sh` (294 behavior cases that run the script for real against a lead session folder with a scratchpad and a tasks folder, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. Its drift cases read every status word from `worker-records.py --outcomes` and from `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh`, read the `--wake` words of `worker-spawn.sh` under `wake` and its other words under `spawn`, and fail when a word has no row at its exit. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/lead-next/run-tests.sh` (315 behavior cases that run the script for real against a lead session folder with a scratchpad and a tasks folder, a stub `claude` and a stub `git` first on the `PATH`, and worker entries in a temporary state folder. Its drift cases read every status word from `worker-records.py --outcomes` and from `worker-spawn.sh`, `worker-watch.sh` and `worker-remove.sh`, read the `--wake` words of `worker-spawn.sh` under `wake` and its other words under `spawn`, and fail when a word has no row at its exit. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
 
 ## brief-items.py
 
@@ -857,7 +882,7 @@ Guardrails:
 - A copy that finds a newer layout reads it and refuses to write. A failed upgrade leaves the file at its old layout.
 - `TOOLKIT_STATE_DIR` overrides the state folder for tests only.
 
-Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (374 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper, a helper that holds a state connection open across a set-aside or moves the state file aside while a read waits on the lock, and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
+Tests: `bash plugins/toolkit/scripts/tests/state/run-tests.sh` (380 behavior cases that run the script for real against state folders under a temporary HOME, with test-only kinds, a lock helper, a helper that holds a state connection open across a set-aside or moves the state file aside while a read waits on the lock, and the several-repos fixture. Its `system-interpreter` case runs the script under a Python 3.9 interpreter and skips with its reason when none is installed. `verify.sh` also runs the suite and holds a floor on its pass count).
 
 ## note-record.py
 
@@ -1211,6 +1236,92 @@ Status lines and exit codes:
 `worker-spawn.sh` prints `NOWORKTREE` for `NO_FACT`, `STALEWORKTREE` for `STALE`, `CWDDIFFERS` for a passed `--cwd` that differs from `WORKTREE`, and `NOTROOT` for `WRONG_PLACE`, each with exit 19.
 
 Tests: `bash plugins/toolkit/scripts/tests/worktree-fact/run-tests.sh` (142 behavior cases that run the script for real against temporary git repos with linked worktrees and a bare origin, a temporary state folder and vault, worker entries and succession links written through `state.py`, and the several-repos fixture, among them every `ready` outcome, the refusal of unsafe plan names, branches and paths before any `run:` line, the `--detached` reads, the `--for close` reads, and the `WORKER_SESSION` refusal. `verify.sh` also runs it under both bashes).
+
+## direct-steps.py
+
+Records the steps and changed files of a straight to execute plan note as state file facts, and prints where the steps stand from those facts alone. `execution-guide` § Straight to execute runs it for each step, and execute-flow section 11c runs `put` for each step deferred to the seat that passed, and `put --reopen` when a deferred step came back fail. It loads `state.py`, `validate-plan.py`, `note-record.py` and `worktree-fact.py` beside it through `importlib`. [context-state-file.md](context/context-state-file.md) holds the two kinds and the dual-write row, and [context-note-line-kinds.md](context/context-note-line-kinds.md) the note lines it writes.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" put --note '<plan note path>' --plan <planName> --scratchpad <scratchpad> --step <step> --state done|skipped|later|deferred [--e2e-skip]
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" put --note '<plan note path>' --plan <planName> --scratchpad <scratchpad> --paths
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" put --note '<plan note path>' --plan <planName> --scratchpad <scratchpad> --reopen
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" read --note '<plan note path>' --plan <planName> [--scratchpad <scratchpad> --capture [--since-reopen]]
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" ship-question --note '<plan note path>' --plan <planName>
+python3 -I "$PLUGIN_ROOT/scripts/direct-steps.py" --outcomes [<subcommand>]
+```
+
+The steps are `build`, `tests`, `red team`, `check`, `docs` and `remember`, in that order, from `DIRECT_STEPS` in `state.py`.
+
+The note. Every subcommand reads the note through `note-record.py`'s reader, so the note must be a file named `plan - <planName>.md` under the notes root whose `plan` key equals `--plan`. Each then refuses with `REFUSED_NOTE` a note whose `route` is not `execute`, because the older `direct-drive` and `direct-chain` values finish on the older version, a note whose `status` is not `in-progress`, a several-repos note, because the route builds one repo, and a note started on an older toolkit version, whose detail says to finish it on that version or start the work again through crawl as a new plan note.
+
+- `put --step <step> --state <state>` records one step. `done`, `skipped` and `later` take the evidence or the user's words from `<scratchpad>/direct-step-text-<planName>.md`, which must hold one non-empty line with no control character and no status block marker. `deferred` takes only `tests` or `check` and no text. `--e2e-skip` goes only with `--step check --state skipped` and records `e2e: skip` as the text. A skipped step writes a `Step skipped:` line, a skipped `remember` also writes a `Remember: skipped by the user:` line with the words, and a deferred step writes `Validation deferred: <step> (needs the seat)`. `done` and `later` write no note line.
+- `put --paths` records one `direct-changed-path` fact per line of `<scratchpad>/direct-step-paths-<planName>.md`. Each line must be a repo-relative path with no empty or `..` part, outside `.claude/worktrees/`.
+- `put --reopen` writes a `reopened` fact for `build`, `red team` and `docs`, and for `tests` unless its latest state is `deferred`, and writes no note line. It keeps every refusal of `put`.
+- `read` prints the step states from facts only: the latest `direct-step` fact per step is its state, `reopened` reads as owed, and a step with no fact is owed. With `--capture` it reads `<scratchpad>/direct-step-capture-<planName>.md`, the capture's paths, and prints `UNRECORDED` with one `unrecorded: <path>` line per path that no `direct-changed-path` fact names. `--since-reopen` counts only the changed-path facts written after the latest `reopened` fact.
+- `ship-question` prints the fixed ship question with the note's `ceiling` once every step is done, skipped or deferred to the seat.
+
+Write order. `put` first runs its note writes as a dry run, so a note the writer cannot take writes no line and no fact. For a state with a note line, `put` writes the line with a refreshed Run status block in one note write, then the fact, then refreshes the block in a second note write. A failure between the writes leaves the line and the step owed, so the seat cap holds and no ship question is asked, and its detail says to run the same call again. A rerun appends no second line, because the note writer skips lines already at the end of Plan Changes During Execution. A state with no note line writes the fact, then refreshes the block. A failure after the fact leaves only a stale block.
+
+Scratchpad and session. `--scratchpad` must be a folder named `scratchpad`, not a symlink, inside a folder named for a full session id, which `CLAUDE_CODE_SESSION_ID` must equal when it is set, and each file it reads must be a regular file there and not a symlink. `put` needs `CLAUDE_CODE_SESSION_ID`, because both kinds carry `session: env`, and refuses with `USAGE` an argument that holds a toolkit script path.
+
+Output: one status line, an outcome code then detail, then lines. `read` prints `OWED next <step>`, `LATER next none` or `SETTLED next none`, then `Done: <steps>`, with each skipped step marked `(skipped)`, `Owed: <steps>`, with each later step marked `(later)`, and `Deferred to the seat: <steps>`, each `none` when empty. `ship-question` prints `QUESTION`, the `Done:` line, `Owed: none`, the question and its two reply lines.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `WROTE <what>` | 0 | `put` wrote the facts and the note |
+| `OWED next <step>` | 0 | `read`: at least one step is owed, and the detail names the first |
+| `LATER next none` | 0 | `read`: no step is owed and at least one is left for later |
+| `SETTLED next none` | 0 | `read`: every step is done, skipped or deferred to the seat |
+| `QUESTION` | 0 | `ship-question`: the question lines follow |
+| `USAGE <detail>` | 2 | a bad subcommand, option or value, or a `put` argument that holds a toolkit script path |
+| `ENV <detail>` | 3 | a file beside the script could not load, no vault config, a refused `vault-fs.sh mv`, or an unexpected error |
+| `NOTE_UNREADABLE <detail>` | 10 | the note is missing, is not UTF-8, or has no frontmatter the validator parses |
+| `REFUSED_VALUE <detail>` | 11 | a plan that fails the slug rule, a note path outside the notes root or with another file name, a scratchpad or scratchpad file that breaks its rule, a text file that is not one plain line, a path that breaks the path rule, or a step and state pair the forms above do not take |
+| `REFUSED_NOTE <detail>` | 12 | the route, status, several-repos or older version refusal above, a `plan` key that differs from `--plan`, or a note the writer cannot take |
+| `STATE_UNREADABLE <detail>` | 13 | the in-process state read failed |
+| `STATE_REFUSED <detail>` | 14 | the state location refused the write, `CLAUDE_CODE_SESSION_ID` is unset, or the put refused the fact, and the detail says when the note line is already written |
+| `NOTE_CHANGED <detail>` | 15 | the note changed between the read and the write |
+| `STEPS_OWED <detail>` | 16 | `ship-question`: a step is owed or left for later, and the detail is the `Owed:` line |
+| `NO_CEILING <detail>` | 17 | `ship-question`: the note's `ceiling` key holds none of `none`, `mr` and `merge` |
+| `ENV_OLD <detail>` | 18 | Python below 3.9 or SQLite below 3.35.0 |
+| `UNRECORDED <detail>` | 19 | `read --capture`: a captured path has no changed-path fact, and one `unrecorded:` line names each |
+
+Tests: `bash plugins/toolkit/scripts/tests/direct-steps/run-tests.sh` (156 behavior cases that run the script for real on a fixture plan note under a scratch vault, with a temporary HOME, config folder and state folder, among them every `put` refusal, the write order cases, the older version refusal, the reopen rule and a real use chain that ends in `SETTLED` with the note still passing `validate-plan.py`. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
+
+## compact-state.py
+
+Prints the state header of a compact handoff, which `pre-compact` copies to the top of the handoff file. It reads only and writes no file, so the session still writes the handoff itself. It loads `state.py`, `validate-plan.py`, `run-options.py` and `lib/observe.py` beside it through `importlib`.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/compact-state.py" header --scratchpad <scratchpad> --repo <repo root> [--repo <repo root>]... [--note '<plan note path>']
+python3 -I "$PLUGIN_ROOT/scripts/compact-state.py" --outcomes [header]
+```
+
+Lines: `# Compact handoff`, then for each `--repo` `repo: <name> (<root>)` and `branch: <branch or none>`, or `repo: none` and `branch: none` for a folder with no `.git` entry in it or above it, then `plan note: <path or none>`, with `none` also for `--note -`, the ceiling line, `open:`, and one `- uncommitted: <path>` line per path that git status lists outside `.claude/worktrees/`. The repo name is the main checkout's folder name, and with two or more `--repo` each path starts with its repo name.
+
+Ceiling line: read from the session's run options cache through `run-options.py`. It is `git ceiling: unasked` when the session has no cache, `git ceiling: <ceiling> for plan <planName>` when the cache names a plan, with `<unset>` for a ceiling outside `none`, `mr` and `merge`, and `git ceiling: <unset> for plan <unset>` when it names none.
+
+Cap: the handoff stays under 3,000 bytes, and the header leaves 1,000 bytes for the session's own lines. When one line per path passes the bytes left, the paths group by folder, then by top folder, then into one count line. The `STATE` detail says how many bytes the header used and how many are left.
+
+Git reads: `rev-parse --show-toplevel`, `rev-parse --path-format=absolute --git-common-dir`, `branch --show-current` and `status --porcelain -uall -z`, each through the read list of `lib/observe.py`.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `STATE <detail>` | 0 | the header lines follow |
+| `USAGE <detail>` | 2 | a bad option, a scratchpad that is a link or is not the caller's own, a `--repo` that is not a folder, or a `--note` that is not one line |
+| `ENV <detail>` | 3 | a file beside the script could not load, a git read failed, also in a folder that holds a `.git` entry in it or above it, or fell outside the read list, or the run options cache could not be read |
+| `OVER_CAP <detail>` | 10 | the lines before the path list, or the smallest grouping of the paths, pass the cap |
+| `ENV_OLD <detail>` | 18 | Python below 3.9 |
+
+Tests: `bash plugins/toolkit/scripts/tests/compact-state/run-tests.sh` (39 behavior cases that run the script for real against fixture git repos and a scratchpad named for a session, with a temporary HOME and state folder, among them the three ceiling forms, the excluded worktree folder, the grouping under the cap, a several-repos header and a check that nothing is written. `verify.sh` also runs it under both bashes and holds a floor on its pass count).
 
 ## read-back.py
 

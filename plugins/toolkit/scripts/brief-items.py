@@ -99,10 +99,10 @@ def under(root: str, path: str) -> bool:
 
 
 def note_path(root: Path, rel: str, brief) -> Path:
-    parts = rel.split("/")
-    if (rel.startswith("/") or CONTROL_RE.search(rel) or parts[0] != "Projects" or any(p in ("", ".", "..") for p in parts)
+    parts, top = rel.split("/"), load_sibling("toolkit_state", "state.py").PLAN_FOLDER
+    if (rel.startswith("/") or CONTROL_RE.search(rel) or parts[0] != top or any(p in ("", ".", "..") for p in parts)
             or not brief.FILENAME_RE.match(parts[-1])):
-        raise Refusal("BAD_PATH", "--note must read Projects/<repo>/.../brief - <name>.md with no empty, . or .. part")
+        raise Refusal("BAD_PATH", "--note must read %s/<repo>/.../brief - <name>.md with no empty, . or .. part" % top)
     note = os.path.join(str(root), *parts)
     folder = os.path.dirname(note)
     if not under(str(root), os.path.realpath(folder)):

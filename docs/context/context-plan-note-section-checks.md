@@ -9,6 +9,7 @@ source_refs:
   - plugins/toolkit/scripts/validate-plan.py
   - plugins/toolkit/hooks/remember-guard.sh
   - plugins/toolkit/scripts/note-record.py
+  - plugins/toolkit/scripts/direct-steps.py
   - plugins/toolkit/scripts/tests/validate-plan/
   - plugins/toolkit/hooks/tests/remember-guard-check.sh
 ---
@@ -30,7 +31,7 @@ source_refs:
 
 ## The Run status section
 
-- A plan note may hold one optional `## Run status` section, placed directly before `## Plan Changes During Execution`. Only `note-record.py` writes it, from this machine's state file, and a note with no such heading is an older note that validates as before. The required-heading check refuses no extra heading, so a note with the section also validates on an older validator.
+- A plan note may hold one optional `## Run status` section, placed directly before `## Plan Changes During Execution`. Only `note-record.py` writes it, from this machine's state file. `direct-steps.py put` is a second caller of `note-record.py`'s printer and note writer, so it prints the same block. A note with no such heading is an older note that validates as before. The required-heading check refuses no extra heading, so a note with the section also validates on an older validator.
 - The section holds a printed block between an opening marker and a hash marker, `<!-- toolkit:status-block sha256:<hex> -->`, whose hex is the sha256 of the lines between the two markers. `STATUS_HEADING`, `STATUS_OPEN`, `STATUS_HASH_LINE`, `STATUS_HASH_RE` and `CHANGES_HEADING` in `validate-plan.py` are the one copy of each literal, and `note-record.py` builds its block from them.
 - `check_status_block` prints a `FINDING:` line, with exit code unchanged, for a second unfenced `## Run status` heading, a block with no opening or hash marker, and a block whose lines differ from the stored hash, which is a hand edit. The next `note-record.py` write prints the block again and removes a second section that holds only a printed block or nothing. It refuses any Run status section, the first one included, that holds text outside its printed block.
 - No script, hook or prompt reads the block back as a record. The block sits outside Plan Changes During Execution, so no reader of that section counts a printed line.

@@ -20,6 +20,7 @@ source_refs:
   - plugins/toolkit/scripts/ship-opening.py
   - plugins/toolkit/scripts/run-rulings.py
   - plugins/toolkit/scripts/note-record.py
+  - plugins/toolkit/scripts/direct-steps.py
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/worker-spawn.sh
   - plugins/toolkit/hooks/remember-guard.sh
@@ -67,7 +68,7 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Validation fix:` | `plugins/toolkit/workflows/execute-runner.js` | `plugins/toolkit/workflows/execute-runner.js` | none | execute run |
 | `Validation fix deviation:` | `plugins/toolkit/workflows/execute-runner.js` | `plugins/toolkit/workflows/execute-runner.js` | none | execute run |
 | `Doc debt:` | `plugins/toolkit/workflows/execute-runner.js` | `plugins/toolkit/workflows/execute-runner.js` | none | execute run |
-| `Remember:` | `plugins/toolkit/commands/topic.md`, `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/skills/red-team/SKILL.md`, `plugins/toolkit/workflows/execute-runner.js` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/scripts/validate-plan.py`, `plugins/toolkit/hooks/remember-guard.sh` | none | execute run |
+| `Remember:` | `plugins/toolkit/commands/topic.md`, `plugins/toolkit/scripts/direct-steps.py`, `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/skills/red-team/SKILL.md`, `plugins/toolkit/workflows/execute-runner.js` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/scripts/validate-plan.py`, `plugins/toolkit/hooks/remember-guard.sh` | none | execute run |
 | `Remember pass owed:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/red-team/SKILL.md`, `plugins/toolkit/commands/topic.md`, `plugins/toolkit/scripts/validate-plan.py`, `plugins/toolkit/hooks/remember-guard.sh` | none | execute run |
 | `Remember agent failed:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | none | execute run |
 | `shipping record` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/workflows/ship-runner.js` | none | execute run |
@@ -118,22 +119,21 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Closing step done:` | `plugins/toolkit/skills/plan-guide/SKILL.md` | `plugins/toolkit/skills/plan-guide/SKILL.md` | none | ship flow |
 | `Ticket closed:` | `plugins/toolkit/skills/plan-guide/SKILL.md` | `plugins/toolkit/skills/plan-guide/SKILL.md` | none | ship flow |
 | `Merged:` | `plugins/toolkit/skills/plan-guide/SKILL.md` | `plugins/toolkit/skills/plan-guide/SKILL.md` | none | ship flow |
-| `Step done:` | `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md` | none | straight to execute |
-| `Step skipped:` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | none | straight to execute |
-| `Step later:` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md` | none | straight to execute |
-| `Changed path:` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md` | none | straight to execute |
-| `Validation deferred:` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execution-guide/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | none | straight to execute |
+| `Step skipped:` | `plugins/toolkit/scripts/direct-steps.py` | `plugins/toolkit/skills/ship-flow/SKILL.md` | direct-step | straight to execute |
+| `Validation deferred:` | `plugins/toolkit/scripts/direct-steps.py` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/execute-flow/SKILL.md` | direct-step | straight to execute |
 | `shipping record` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/workflows/ship-runner.js` | none | straight to execute |
 
 Some lines carry no label, so they have no row. Execute-flow section 6 copies runner fields such as blocked reasons, panel entries and diff hashes as plain lines, and a blocked run's section 7 writes one line that names its remember material file. Both move with `execute run`. Ship-flow section 8 writes the commit sha, each fix sha, the merge sha, the tag and the threads lists as plain lines, which move with `ship flow`, and the commit sha line records the same event as the `ship-commit` fact. The `Carried test dirs:` row's writer, ship-flow section 8, writes one line per `testFixes` entry of the runner result.
 
+The step states and changed files of a straight to execute note are facts that `direct-steps.py` writes and reads. The seat run re-owes the build steps by writing `reopened` facts through `direct-steps.py`. The script refuses a note started on an older toolkit version. For `Step skipped:` and `Validation deferred:` it writes the note line before the fact, so the line that holds the ship flow's seat cap is never missing while the fact says deferred.
+
 ## Shipping records
 
-A note holds one shipping record: the staging list, the commit message and a hash, under Plan Changes During Execution. Execute-flow section 7 writes it, a section 8 fix capture replaces it, and the straight to execute closing record of execution-guide replaces it in place. Ship-flow section 4 reads it, and the merge gate in `workflows/ship-runner.js` reads its paths beside the files of every record commit.
+A shipping record is the staging list, the commit message and a hash, under Plan Changes During Execution. Execute-flow section 7 writes it and a section 8 fix capture replaces it. The straight to execute closing record of execution-guide appends one record per capture, and readers take the latest. Ship-flow section 4 reads the latest record, and the merge gate in `workflows/ship-runner.js` reads its paths beside the files of every record commit.
 
 The defined count rule is to append one shipping record per capture, where the latest record is current and every record is kept. The ship flow's readers take the latest record, so the rule holds for them.
 
-Open item: the writers append one record per capture with the task in their rows' Moves with cell, `execute run` for execute-flow sections 7 and 8 and `straight to execute` for the closing record. Until those tasks land, a note holds one record.
+Open item: execute-flow sections 7 and 8 append one record per capture with the task in their row's Moves with cell, `execute run`. Until that task lands, an execute run's note holds one record.
 
 ## Outside writer's lines
 

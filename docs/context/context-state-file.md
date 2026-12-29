@@ -13,6 +13,7 @@ source_refs:
   - plugins/toolkit/scripts/ship-opening.py
   - plugins/toolkit/scripts/worker-records.py
   - plugins/toolkit/scripts/note-record.py
+  - plugins/toolkit/scripts/direct-steps.py
 ---
 <!-- managed-by: toolkit -->
 
@@ -79,6 +80,8 @@ A value with an unknown field, a missing field, a wrong type, or a plan or repo 
 | `run-ruling` | script, person | required | empty | `run_id`, `finding` | `run_id`: token, `finding`: text, `outcome`: one of `did-not-matter`, `intentional` or `for-the-pr`, `reason`: text, `direction`: text, optional, required when `outcome` is `for-the-pr` |
 | `seat-worktree` | script | required | required, the worktree's main checkout | none | `worktree`: text, the worktree path |
 | `workflow-run` | script | required | empty | `family` | `family`: one of `execute`, `seat` or `plan-flow`, `run_id`: token, `script`: text, the family's runner as a `toolkit:` name, the word `replay` for an execute continuation, or an absolute path to the runner file, `note_sha`: token, optional, `script_sha`: token, optional, the runner file's sha256 for a path |
+| `direct-step` | script | required | empty | `step` | `step`: one of `build`, `tests`, `red team`, `check`, `docs` or `remember`, `state`: one of `done`, `skipped`, `later`, `deferred` or `reopened`, where `reopened` reads as owed, `text`: text, optional, required when `state` is `done`, `skipped` or `later` |
+| `direct-changed-path` | script | required | empty | `path` | `path`: text, a repo-relative path |
 
 Each `reviewed-by-user` fact adds shas, so its reader takes the union of the shas over the `--history` rows that come after the newest withdrawn row. `merge-permission-recorded` also requires `--session` with the writing session's id. The six worker kinds carry the kind option `session: uuid`, so each requires the writing session as a full lowercase uuid. They also carry the kind option `withdraw: never`, so `state.py withdraw` refuses each of them with `REFUSED_WRITER`, whatever the writer, and each change to them is a new fact. [context-worker-records.md](context-worker-records.md) holds who writes each worker kind and how the records are read.
 
@@ -87,6 +90,8 @@ A `run-ruling` fact settles one held finding of one execute run. `finding` is th
 A `seat-worktree` fact records a plan's worktree, and the session that readied the worktree writes it: the lead on the worker path, or a session that is not a worker on the run-here path. Only `worktree-fact.py record` writes it, after its read-only git checks, because `state.py put` refuses the kind from the command line, with the worktree's main checkout as the repo and the worktree path in `worktree`, and the kind carries `session: env`, so the row carries the writing session from the environment. `record` refuses a worker session with `WORKER_SESSION`. That refusal is a routing check that stops a misrouted call and no security boundary, and the permission prompt on `record`, which no setup rule covers, is the boundary. Its readers are the ship spawn, a worker's `worktree-fact.py of --lead`, a session's own `of --scratchpad`, and the ship opening on a single-repo note, which takes the newest fact of the plan for the main checkout. The `of` reads take only facts and withdrawals of this kind that the lead chain wrote, with every session that has a worker entry or a worker transcript dropped from that chain, take the newest per plan among the facts whose main checkout's folder name is the note's repo key, which must name one main checkout, and accept the folder only while it is a linked worktree of that checkout under its .claude/worktrees folder and the only worktree that holds the note's branch, so the ship spawn refuses a fact that a worker or a session off the lead's chain wrote under its own id. A plain session's chain is itself alone, so a later run-here session that reads `NO_FACT` readies again and records the reused folder as its own fact. The row's session is the id in the environment, so this holds only as far as the session id check in [hooks](../hooks.md#block-dangerous-commandssh) keeps a command from setting that id, and a script file that the command runs stays out of that check's sight.
 
 A `workflow-run` fact holds a plan's latest workflow run of one family, and only `run-files.py record` writes it, because `state.py put` refuses the kind from the command line, while `run-files.py clear` withdraws it before a fresh launch.
+
+A `direct-step` fact holds one step's state on a straight to execute note, and the latest fact per step is that step's state. A `direct-changed-path` fact holds one file the build changed. Only `direct-steps.py put` writes either kind, because `state.py put` refuses both from the command line, and both carry `session: env` and `withdraw: never`.
 
 The flow outcome codes sit in `FLOW_OUTCOMES` in `state.py`, one table from session summary prefix to code, and the longest prefix wins, so `ship-flow stopped: at commit` maps to `ship-stopped-at-commit` and every other `ship-flow stopped:` summary to `ship-stopped`. That table is the code list of the kind's `code` field. A reader treats a code it does not list as not accepted and stops, so a new code needs no kind version. The plan-guide Summary prefix table holds the same rows, and `verify.sh` holds the two equal both ways. `note-record.py record` is the one writer: it puts the fact and writes the summary in one call, and the flows route on the fact, never on the summary. A `flow-outcome` fact carries the run id when the flow has one. `NO_FACT_CAUSES` in `state.py` is the one no-fact sentence: `note-record.py outcome`, the ship opening and `run-rulings.py` each quote it when the plan has no fact on this machine, and `verify.sh` fails when another script defines it.
 
@@ -200,13 +205,14 @@ Facts key by plan slug, and by a repo path for a repo-scoped or optional-repo ki
 
 ## Dual-write sites
 
-A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table.
+A dual-write site is a step that writes a note sentence and the matching fact for one event, so the note's other readers keep working until they read the fact. The put runs first and the sentence second, with one exception: `direct-steps.py` writes the line first and the fact second, because that line holds the ship flow's seat cap. Each site carries the marker `dual write: <kind>` exactly once in its file, and `verify.sh` fails while the count of markers under `plugins/toolkit/` differs from the rows of this table.
 
 | File | Sentence | Kind | Removed when |
 |---|---|---|---|
 | `plugins/toolkit/skills/plan-guide/SKILL.md` | the Closing step item 3 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 commit sha line | `ship-commit` | section 7 knownShas and recordedSha read the fact |
 | `plugins/toolkit/skills/ship-flow/SKILL.md` | the section 8 `Post-merge state: <state> on <sha>` line | `ship-post-merge-state` | plan-guide's closing step and rule 5 read only the fact |
+| `plugins/toolkit/scripts/direct-steps.py` | the `Step skipped:` and `Validation deferred:` lines that `put` writes before the fact | `direct-step` | ship-flow's preview and seat cap and execute-flow's seat run read the direct-step fact |
 
 ## Parent categories
 
@@ -250,6 +256,7 @@ Later tasks move these categories of run facts into the state file. The test kin
 - The CLI `--writer` takes only `script` and `hook`, so `--writer person` prints `USAGE` with exit 2 before `put` runs. A person writer comes only through `--by-user`, and on a kind that takes no person writer the writer check prints `REFUSED_WRITER` before the session check.
 - `slug_re()` loads `validate-plan.py` each time it runs, and the `plan name or -` value check calls it for each value it checks.
 - `verify.sh` reads the worker-entry types with a `sed` that matches only a `"type": {"type": "one of", "values": [...]},` line, so a one-of field named `type` in any other kind would join that list. A new one-of field takes another name, as the run-ruling `outcome` field does.
+- `direct-steps.py` writes through `note-record.py`'s functions, so a change to the Run status block, `append_lines` or `write_note` changes both scripts.
 - `check_fact()` checks a kind's `requires` rules last, after every field and type check, and `expected()` shows each rule in the expected form as ` <field> <value> requires <fields>`.
 
 ## Related docs

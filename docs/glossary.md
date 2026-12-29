@@ -105,7 +105,7 @@ The strongest model any agent or worker session a lead starts may run on, Opus, 
 
 ### Next-step script
 
-`scripts/lead-next.py`, which reads the status lines of one worker script call and prints the one action the lead takes for each line and its reason, and never acts. See [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md).
+`scripts/lead-next.py`, which reads the status lines of one worker script call and prints the one action the lead takes for each line and its reason, and never acts. It also prints crawl's plan flow offer form through its `offer` subcommand. See [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md).
 
 ### Note line kind
 
@@ -217,7 +217,7 @@ The read-only part of a plan note that a script prints from the [state file](#st
 
 ### Straight to execute
 
-The route that builds with no plan note, run by a build worker in a worktree the lead made. Its note records `route: execute`, and an older note that records `direct-chain` or `direct-drive` reads the same.
+The route that builds with no plan note, run by a build worker in a worktree the lead made. Its note records `route: execute`, and `direct-steps.py` records and reads its step facts. An older note that records `direct-chain` or `direct-drive` finishes on the older version.
 
 ### Test clock
 

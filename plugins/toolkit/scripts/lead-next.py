@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -20,7 +21,25 @@ ECHO_MAX = 300
 STATUS_TIMEOUT_S = 60
 INPUT_NAME = "lead-next.in"
 SOURCES = ("spawn", "wake", "watch", "status", "adopt", "remove")
-OUTCOMES = {"ADVISED": 0, "USAGE": 2, "ENV": 3, "UNMATCHED": 10, "NO_RECORD": 11, "RECORDS_UNREAD": 12, "NO_EVENT": 13, "ENV_OLD": 18}
+OUTCOMES = {"ADVISED": 0, "OFFER": 0, "USAGE": 2, "ENV": 3, "UNMATCHED": 10, "NO_RECORD": 11, "RECORDS_UNREAD": 12, "NO_EVENT": 13, "ENV_OLD": 18,
+            "NOTE_UNREADABLE": 19, "REFUSED_VALUE": 20, "REFUSED_NOTE": 21}
+SUB_CODES = {"advise": ("ADVISED", "USAGE", "ENV", "UNMATCHED", "NO_RECORD", "RECORDS_UNREAD", "NO_EVENT", "ENV_OLD"),
+             "offer": ("OFFER", "USAGE", "ENV", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_NOTE", "ENV_OLD")}
+ROUTES = ("plan-guide", "wayfinder")
+CHECKS = ("READY", "NOBG")
+KEY_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}\Z")
+RENAME_LINE = ("Optional: run `/rename lead-<name>`, with a name for the whole job this session leads, so session lists show this session as "
+               "the lead. Skipping it changes nothing.")
+WORKER_FORM = ("The plan note is scaffolded. Start worker-plan-<key> to plan it?",
+               "- `start the worker` or `yes`: starts worker-plan-<key> in the background to run the plan flow on the note with the crawl's "
+               "evidence, and to stop for your approval here (recommended). I tell you here when it needs you or finishes.",
+               "- `no`: the plan note stays scaffolded and nothing starts. Say `start the worker` when you are ready.")
+TWO_OPTION_FORM = ("The plan note is scaffolded. Run the plan flow on it now?",
+                   "- `run the plan flow` or `yes`: plans the note in this session with the plan-builder workflow and stops for your approval "
+                   "(recommended).",
+                   "- `plan by hand` or `no`: planning continues in this session under plan-guide.")
+NO_NAME_FORM = ("This session has no name I can read, so I cannot start a worker under it yet. Run `/rename lead-<name>`, with a name for the "
+                "whole job this session leads, or tell me this session's name when `/rename` is not available.")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 SHORT_RE = re.compile(r"[0-9a-f]{8}\Z")
 TASK_RE = re.compile(r"[A-Za-z0-9]{1,32}\Z")
@@ -658,6 +677,70 @@ def advise(ctx: Ctx, lines: list[str], killed: bool) -> tuple[str, list[tuple[st
     return summary, blocks, len(blocks) - len(distinct)
 
 
+class Refuse(Exception):
+    def __init__(self, code, detail=""):
+        super().__init__(detail)
+        self.code, self.detail = code, detail
+
+
+def load(name: str, rel: str):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, rel))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def worker_key(ticket: str, plan: str, pn) -> str:
+    """The ticket in lowercase when it is a tracker key or issue-<n>, else the plan value, checked against worker-spawn.sh's --key rule."""
+    key = ticket.lower() if pn.JIRA_KEY_RE.match(ticket) or pn.ISSUE_RE.match(ticket) else plan
+    if not KEY_RE.match(key):
+        raise Refuse("REFUSED_VALUE", "worker key %s is not 1 to 63 lowercase letters, digits and hyphens" % one_line(key)[:80])
+    return key
+
+
+def offer(args) -> tuple[str, list[str]]:
+    rename = args.own_name == "-" or not args.own_name.startswith("lead-")
+    if args.route == "wayfinder":
+        return ("OFFER rename", [RENAME_LINE]) if rename else ("OFFER none", [])
+    try:
+        st, vp = load("toolkit_state", "state.py"), load("toolkit_validate_plan", "validate-plan.py")
+        nr, pn = load("toolkit_note_record", "note-record.py"), load("toolkit_plan_naming", "plan-naming.py")
+    except Exception as e:
+        raise Refuse("ENV", "cannot load a file beside lead-next.py: %s: %s" % (type(e).__name__, e)) from None
+    nr.ST, nr.VP = st, vp
+    if not vp.SLUG_RE.match(args.plan):
+        raise Refuse("REFUSED_VALUE", "--plan %s is not a plan slug" % one_line(args.plan)[:80])
+    try:
+        fm = nr.read_note(args.note, args.plan)["fm"]
+    except nr.Stop as e:
+        raise Refuse(e.code if e.code in SUB_CODES["offer"] else "ENV", e.detail) from None
+    except st.Outcome as o:
+        raise Refuse("ENV", o.detail) from None
+    if args.check == "NOBG":
+        return "OFFER two-option", ([RENAME_LINE, ""] if rename else []) + list(TWO_OPTION_FORM)
+    if args.own_name == "-":
+        return "OFFER no-own-name", [NO_NAME_FORM]
+    if "'" in args.own_name or "'" in args.note:
+        raise Refuse("REFUSED_VALUE", "a single quote in --own-name or --note breaks the quoted worker start, rename the session or move the note")
+    key = worker_key(str(fm.get("ticket") or ""), args.plan, pn)
+    return "OFFER worker key %s" % key, ([RENAME_LINE, ""] if rename else []) + [l.replace("<key>", key) for l in WORKER_FORM]
+
+
+def run_offer(args) -> None:
+    if args.route == "plan-guide" and None in (args.note, args.plan, args.check):
+        usage("offer --route plan-guide needs --note, --plan and --check")
+    if args.route == "wayfinder" and (args.note, args.plan, args.check) != (None, None, None):
+        usage("offer --route wayfinder takes only --own-name")
+    try:
+        first, lines = offer(args)
+    except Refuse as e:
+        finish(e.code, e.detail)
+    print(first)
+    for line in lines:
+        print(line)
+    sys.exit(OUTCOMES["OFFER"])
+
+
 def exit_arg(text: str) -> int:
     if not re.match(r"[0-9]{1,3}\Z", text) or int(text) > 255:
         raise argparse.ArgumentTypeError("--exit %s is not a whole number from 0 to 255" % one_line(text)[:32])
@@ -680,22 +763,32 @@ def build_parser() -> Parser:
     p.add_argument("--scratchpad", required=True, action=Once)
     p.add_argument("--repeat", nargs=0, default=False, action=Once)
     p.add_argument("--busy-ms", dest="busy_ms", type=busy_arg, action=Once)
+    o = sub.add_parser("offer", allow_abbrev=False)
+    o.add_argument("--route", choices=ROUTES, required=True, action=Once)
+    o.add_argument("--own-name", dest="own_name", required=True, action=Once)
+    o.add_argument("--note", action=Once)
+    o.add_argument("--plan", action=Once)
+    o.add_argument("--check", choices=CHECKS, action=Once)
     return parser
 
 
 def run(argv: list[str]) -> None:
     global TASK_MODE
     if argv[:1] == ["--outcomes"]:
-        if argv[1:] not in ([], ["advise"]):
-            finish("USAGE", "--outcomes takes at most one subcommand: advise")
-        for code, n in OUTCOMES.items():
-            print("advise %s %d" % (code, n))
+        if len(argv) > 2 or argv[1:] and argv[1] not in SUB_CODES:
+            finish("USAGE", "--outcomes takes at most one subcommand: %s" % ", ".join(SUB_CODES))
+        for name in argv[1:] or SUB_CODES:
+            for code, n in OUTCOMES.items():
+                if code in SUB_CODES[name]:
+                    print("%s %s %d" % (name, code, n))
         sys.exit(0)
-    TASK_MODE = any(a == "--task" or a.startswith("--task=") for a in argv)
+    TASK_MODE = argv[:1] == ["advise"] and any(a == "--task" or a.startswith("--task=") for a in argv)
     if sys.version_info[:2] < MIN_PYTHON:
         finish("ENV_OLD", "lead-next.py needs Python %s and this machine has Python %s"
                % (".".join(map(str, MIN_PYTHON)), ".".join(map(str, sys.version_info[:3]))))
     args = build_parser().parse_args(argv)
+    if args.command == "offer":
+        run_offer(args)
     if args.task is not None:
         if args.source != "watch":
             usage("--task is for --source watch only")
@@ -725,7 +818,7 @@ def run(argv: list[str]) -> None:
 def main(argv=None) -> None:
     global INPUT
     argv = sys.argv[1:] if argv is None else argv
-    INPUT = input_path(argv)
+    INPUT = input_path(argv) if argv[:1] == ["advise"] else None
     try:
         try:
             run(argv)
