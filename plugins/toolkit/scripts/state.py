@@ -140,6 +140,8 @@ SUMMARY_DIFFERS_DETAIL = ("the last sessions entry reads %s and the latest flow-
                           "which writes the fact and the summary together, and nothing writes a fact by hand")
 POST_MERGE_STATES = ("green", "red", "pending", "unread", "none", "skipped")
 WORKER_EVENTS = ("spawned", "woken", "adopted", "removed", "superseded")
+DIRECT_STEPS = ("build", "tests", "red team", "check", "docs", "remember")
+DIRECT_STATES = ("done", "skipped", "later", "deferred", "reopened")
 
 
 def flow_outcome_code(summary: str) -> str | None:
@@ -216,6 +218,16 @@ KINDS: dict = {
                      "forms": {1: {"family": {"type": "one of", "values": ["execute", "seat", "plan-flow"]},
                                    "run_id": {"type": "token"}, "script": {"type": "text"},
                                    "note_sha": {"type": "token", "optional": True}, "script_sha": {"type": "token", "optional": True}}}},
+    # A skipped step's text holds the user's words or e2e: skip, and a reopened step carries no text.
+    "direct-step": {"label": "Straight to execute step", "writers": ["script"], "plan": "required", "repo": "empty", "key": ["step"],
+                    "timed": False, "version": 1, "session": "env", "withdraw": "never",
+                    "requires": {"state": {"done": ["text"], "skipped": ["text"], "later": ["text"]}},
+                    "forms": {1: {"step": {"type": "one of", "values": list(DIRECT_STEPS)},
+                                  "state": {"type": "one of", "values": list(DIRECT_STATES)},
+                                  "text": {"type": "text", "optional": True}}}},
+    "direct-changed-path": {"label": "Straight to execute changed file", "writers": ["script"], "plan": "required", "repo": "empty", "key": ["path"],
+                            "timed": False, "version": 1, "session": "env", "withdraw": "never",
+                            "forms": {1: {"path": {"type": "text"}}}},
 }
 
 
@@ -633,7 +645,9 @@ def check_fact(kind, plan, repo, value):
 
 # A RECORD_ONLY kind has one in-process writer and refuses a command-line put. Only a kind a guard reads also needs that writer to prompt.
 RECORD_ONLY = {"seat-worktree": ("worktree-fact.py record", "which asks the user"),
-               "workflow-run": ("run-files.py record", "which a flow runs at each workflow launch")}
+               "workflow-run": ("run-files.py record", "which a flow runs at each workflow launch"),
+               "direct-step": ("direct-steps.py put", "which a straight to execute session runs for each step and changed file"),
+               "direct-changed-path": ("direct-steps.py put", "which a straight to execute session runs for each step and changed file")}
 
 
 def put(facts, writer, session, busy_ms, cli=False):
@@ -717,6 +731,18 @@ def env_session(kind, given):
 def check_session(session):
     if session and not type_ok("token", session):
         raise Refused("REFUSED_VALUE", "the session id must be a token")
+
+
+def scratchpad_path(pad) -> str:
+    """Returns the absolute path of the calling session's scratchpad, or raises ValueError naming why pad is not it."""
+    path = os.path.abspath(pad.rstrip("/") or pad)
+    sid = os.path.basename(os.path.dirname(path))
+    if os.path.basename(path) != "scratchpad" or not UUID_RE.match(sid) or os.path.islink(path):
+        raise ValueError("--scratchpad must be a folder named scratchpad, not a link, inside a folder named for a full session id")
+    env_sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if env_sid and env_sid != sid:
+        raise ValueError("--scratchpad is not the calling session's own scratchpad")
+    return path
 
 
 def insert(rows, busy_ms, check=None):

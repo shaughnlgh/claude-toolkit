@@ -216,7 +216,7 @@ lead-watch-state	1	hook,script	empty	empty	lead_session	0	lead-watch-state expec
 KINDS_EOF
 )"
 run st kinds
-check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	' -e '^workflow-run	')" "$EARLIER_KINDS"
+check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	' -e '^workflow-run	' -e '^direct-step	' -e '^direct-changed-path	')" "$EARLIER_KINDS"
 labels="$(python3 -I -c 'import importlib.util,sys
 spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print("\n".join(k["label"] for k in m.KINDS.values() if "label" in k))' "$STATE")"
@@ -351,7 +351,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 18" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 20" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -932,6 +932,16 @@ fresh; SID=6f1c2a4e-8b3d-4e5f-9a7b-0c1d2e3f4a5b
 run st put --plan fixture-plan --kind workflow-run --value '{"family":"execute","run_id":"run-1","script":"x/workflows/execute-runner.js"}' --writer script
 { [ "$STATUS $(if [ -e "$D/state.db" ]; then rows "$D/state.db"; else echo 0; fi)" = "REFUSED_WRITER workflow-run is written only by run-files.py record, which a flow runs at each workflow launch 0" ] && want_code REFUSED_WRITER; } \
   && ok "workflow-run refuses a command-line script put, names run-files.py record and writes no row" || no "workflow-run refuses a command-line script put, names run-files.py record and writes no row" "$STATUS (exit $CODE)"
+SID=""
+
+# direct-step and direct-changed-path refuse a command-line put, and a done step needs its text
+fresh; SID=6f1c2a4e-8b3d-4e5f-9a7b-0c1d2e3f4a5b
+expect REFUSED_WRITER "direct-step refuses a command-line script put, which only direct-steps.py put writes" put --plan fixture-plan --kind direct-step --value '{"step":"build","state":"done","text":"built"}' --writer script
+expect REFUSED_WRITER "direct-changed-path refuses a command-line script put, which only direct-steps.py put writes" put --plan fixture-plan --kind direct-changed-path --value '{"path":"src/a.sh"}' --writer script
+expect REFUSED_VALUE "direct-step refuses a done state with no text" put --plan fixture-plan --kind direct-step --value '{"step":"build","state":"done"}' --writer script
+case $STATUS in *'state done requires text'*) ok "the direct-step refusal names the done text rule" ;; *) no "direct-step requires text" "$STATUS" ;; esac
+expect REFUSED_VALUE "direct-step refuses a skipped state with no text" put --plan fixture-plan --kind direct-step --value '{"step":"docs","state":"skipped"}' --writer script
+expect REFUSED_VALUE "direct-step refuses a later state with no text" put --plan fixture-plan --kind direct-step --value '{"step":"docs","state":"later"}' --writer script
 SID=""
 
 # outcomes

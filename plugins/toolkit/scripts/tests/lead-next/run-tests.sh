@@ -703,4 +703,96 @@ advise ENV_OLD 18" ] && ok "--outcomes advise lists the eight codes" || no "outc
 
 fi
 
+# Offer cases: a vault config under the temporary HOME and fixture notes under its notes root.
+NROOT="$T/vault/AI"
+mkdir -p "$HOME/.claude" "$NROOT"
+printf '{"vault_path": "%s", "root_folder": "AI"}\n' "$T/vault" > "$HOME/.claude/toolkit-vault.json"
+# onote <plan> <ticket> [frontmatter plan key] [repos block]: a fixture plan note under the notes root, its path in NOTE.
+onote() {
+  NOTE="$NROOT/$1/plan - $1.md"; mkdir -p "${NOTE%/*}"
+  printf -- '---\ntype: plan\nplan: %s\nstatus: planning\nticket: %s\nrepos:%s\n---\n\n## Objective\nx\n' "${3:-$1}" "$2" "${4:-}" > "$NOTE"
+}
+off() { run env PATH="$T/gbin:$PATH" python3 -I "$LN" offer "$@" </dev/null 2>"$T/err"; }
+offp() { local n=$1 c=$2; shift 2; off --route plan-guide --note "$NOTE" --plan "$n" --check "$c" --own-name "$@"; }
+RENAME='Optional: run `/rename lead-<name>`, with a name for the whole job this session leads, so session lists show this session as the lead. Skipping it changes nothing.'
+# wform <key>: the worker form with the key filled.
+wform() {
+  printf '%s\n' "The plan note is scaffolded. Start worker-plan-$1 to plan it?" \
+    "- \`start the worker\` or \`yes\`: starts worker-plan-$1 in the background to run the plan flow on the note with the crawl's evidence, and to stop for your approval here (recommended). I tell you here when it needs you or finishes." \
+    '- `no`: the plan note stays scaffolded and nothing starts. Say `start the worker` when you are ready.'
+}
+TWO='The plan note is scaffolded. Run the plan flow on it now?
+- `run the plan flow` or `yes`: plans the note in this session with the plan-builder workflow and stops for your approval (recommended).
+- `plan by hand` or `no`: planning continues in this session under plan-guide.'
+NONAME='This session has no name I can read, so I cannot start a worker under it yet. Run `/rename lead-<name>`, with a name for the whole job this session leads, or tell me this session'"'"'s name when `/rename` is not available.'
+odump() { printf '%s (exit %s) | %s' "$STATUS" "$CODE" "$(printf '%s' "$OUT" | tr '\n' '|' | cut -c1-400)"; }
+
+if suite_case offer; then
+case_; : > "$T/git.log"
+onote demo-offer ABC-12; offp demo-offer READY lead-x
+{ is OFFER && [ "$OUT" = "OFFER worker key abc-12
+$(wform abc-12)" ]; } && ok "offer: READY with a lead- name and ticket ABC-12 prints the worker form for abc-12 with no rename line" || no "offer: ready" "$(odump)"
+offp demo-offer READY worker-x
+[ "$OUT" = "OFFER worker key abc-12
+$RENAME
+
+$(wform abc-12)" ] && ok "offer: an own name that does not start lead- puts the rename line above the worker form" || no "offer: rename" "$(odump)"
+offp demo-offer NOBG lead-x
+{ is OFFER && [ "$OUT" = "OFFER two-option
+$TWO" ]; } && ok "offer: NOBG prints the two-option form" || no "offer: nobg" "$(odump)"
+offp demo-offer READY -
+{ is OFFER && [ "$OUT" = "OFFER no-own-name
+$NONAME" ]; } && ok "offer: own name - with READY prints only the no-own-name form" || no "offer: no name" "$(odump)"
+onote demo-blank ""; offp demo-blank READY lead-x
+[ "$STATUS" = "OFFER worker key demo-blank" ] && ok "offer: a blank ticket keys the worker by the plan value" || no "offer: blank ticket" "$(odump)"
+onote demo-issue issue-48; offp demo-issue READY lead-x
+[ "$STATUS" = "OFFER worker key issue-48" ] && ok "offer: ticket issue-48 keys the worker as issue-48" || no "offer: issue" "$(odump)"
+off --route wayfinder --own-name lead-x
+{ is OFFER && [ "$OUT" = "OFFER none" ]; } && ok "offer: wayfinder with a lead- name prints OFFER none and no line" || no "offer: wayfinder none" "$(odump)"
+off --route wayfinder --own-name -
+[ "$OUT" = "OFFER rename
+$RENAME" ] && ok "offer: wayfinder with no own name prints the rename line" || no "offer: wayfinder rename" "$(odump)"
+off --route wayfinder --own-name "bob's"
+[ "$OUT" = "OFFER rename
+$RENAME" ] && ok "offer: wayfinder with a single quote in the own name prints the rename line" || no "offer: wayfinder quote" "$(odump)"
+off --route wayfinder --own-name lead-x --plan demo-offer
+is USAGE && ok "offer: wayfinder with --plan prints USAGE" || no "offer: wayfinder usage" "$(odump)"
+onote demo-offer ABC-12; offp demo-offer NOBG worker-x
+[ "$OUT" = "OFFER two-option
+$RENAME
+
+$TWO" ] && ok "offer: NOBG with an own name that does not start lead- puts the rename line above the two-option form" || no "offer: nobg rename" "$(odump)"
+offp demo-offer NOBG "bob's"
+is OFFER && ok "offer: NOBG with a single quote in the own name prints the two-option form" || no "offer: nobg quote" "$(odump)"
+off --route plan-guide --note "$NOTE" --plan demo-offer --own-name lead-x
+is USAGE && ok "offer: plan-guide with no --check prints USAGE" || no "offer: plan-guide usage" "$(odump)"
+offp demo-offer READY "lead-it's"
+is REFUSED_VALUE && ok "offer: a single quote in the own name prints REFUSED_VALUE" || no "offer: quote" "$(odump)"
+NOTE="$NROOT/gone/plan - gone.md"; offp gone READY lead-x
+is NOTE_UNREADABLE && ok "offer: a missing note prints NOTE_UNREADABLE" || no "offer: missing" "$(odump)"
+mkdir -p "$T/elsewhere"; NOTE="$T/elsewhere/plan - demo-out.md"; printf -- '---\nplan: demo-out\n---\n' > "$NOTE"; offp demo-out READY lead-x
+is REFUSED_VALUE && ok "offer: a note outside the notes root prints REFUSED_VALUE" || no "offer: outside" "$(odump)"
+onote demo-key ABC-12 other-plan; offp demo-key READY lead-x
+is REFUSED_NOTE && ok "offer: a note whose plan key differs prints REFUSED_NOTE" || no "offer: plan key" "$(odump)"
+printf 'kept\n' > "$IN"; onote demo-offer ABC-12; offp demo-offer READY lead-x
+[ "$(cat "$IN" 2>/dev/null)" = kept ] && ok "offer: an existing lead-next.in survives an offer call" || no "offer: input file" "lead-next.in gone or changed"
+rm -f "$IN"
+[ ! -s "$T/git.log" ] && ok "offer: no offer call ran git" || no "offer: git" "$(head -3 "$T/git.log")"
+run python3 -I "$LN" --outcomes offer
+[ "$OUT" = "offer OFFER 0
+offer USAGE 2
+offer ENV 3
+offer ENV_OLD 18
+offer NOTE_UNREADABLE 19
+offer REFUSED_VALUE 20
+offer REFUSED_NOTE 21" ] && ok "--outcomes offer lists the seven offer codes" || no "outcomes offer" "$OUT"
+fi
+
+if suite_case several-offer; then
+case_
+onote demo-several ABC-12 "" $'\n  - repo: one\n    branch: b1\n  - repo: two\n    branch: b2'; offp demo-several READY lead-x
+[ "$OUT" = "OFFER worker key abc-12
+$(wform abc-12)" ] && ok "several repos: a several-repos note prints the same worker form" || no "several offer" "$(odump)"
+fi
+
 suite_end

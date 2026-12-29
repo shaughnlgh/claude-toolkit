@@ -904,13 +904,7 @@ None.
 EOF
   if [ "$c" = direct ]; then
     cat <<EOF
-Step done: build: 1 changed file
-Changed path: public/marker.txt
-Step done: red team: fixture slice, diff hash 000000000000, 0 fixed findings
-Step done: check: the user's own check under e2e skip, nothing to look at
-Step done: docs: no doc needed
 Remember: no topics for the fixture
-Step done: remember: Remember: no topics for the fixture
 Shipping record: staging list public/marker.txt; commit message: add marker; hash 000000000000
 Validation deferred: tests (needs the seat)
 EOF
@@ -1051,7 +1045,7 @@ seat_assert() {
       seat_chk "$c: the flow-outcome fact is seat-blocked" seat_outcome_is "$root" "s85-$c" seat-blocked
       ;;
     direct)
-      seat_chk "$c: Step done: tests: line names the seat run" seat_note_has "$note" '^Step done: tests:.*\(seat run on'
+      seat_chk "$c: the tests step fact is done and names the seat run" seat_step_done "$root" "s85-$c" tests
       seat_chk "$c: Seat run passed: names the plan branch tip" seat_passed_names "$note" "$tip"
       seat_chk "$c: summary is seat-run finished:" seat_summary_is "$note" "seat-run finished:"
       seat_chk "$c: no Seat run commit: line" seat_note_lacks "$note" '^Seat run commit:'
@@ -1162,7 +1156,27 @@ seat_write_note() {
   seat_fixture_note "$1" s85-fixture "$3" > "$2/vault/AI/$rel/plan - s85-$1.tmp.md" \
     && seat_x "$2" bash "$SELF_ROOT/plugins/toolkit/scripts/vault-fs.sh" mv "$rel/plan - s85-$1.tmp.md" "$rel/plan - s85-$1.md" >/dev/null \
     && python3 -I "$SELF_ROOT/plugins/toolkit/scripts/validate-plan.py" "$2/vault/AI/$rel/plan - s85-$1.md" >/dev/null \
-    && seat_seed_outcome "$1" "$2"
+    && seat_seed_outcome "$1" "$2" \
+    && { [ "$1" != direct ] || seat_seed_steps "$2"; }
+}
+
+# seat_put_step <root> <step> <state> [text]: one direct-steps.py put on the direct case's note, its text through the case's scratchpad file.
+seat_put_step() {
+  local sp="$1/$SEAT_SID/scratchpad" note="$1/vault/AI/Projects/s85-fixture/s85-direct/plan - s85-direct.md" e2e=""
+  [ "$2:$3" != check:skipped ] || e2e=--e2e-skip
+  [ -z "${4:-}" ] || printf '%s\n' "$4" > "$sp/direct-step-text-s85-direct.md" || return 1
+  seat_x "$1" env CLAUDE_CODE_SESSION_ID="$SEAT_SID" python3 -I "$SELF_ROOT/plugins/toolkit/scripts/direct-steps.py" put --note "$note" \
+    --plan s85-direct --scratchpad "$sp" --step "$2" --state "$3" ${e2e:+"$e2e"} </dev/null | grep -q '^WROTE '
+}
+
+# seat_seed_steps <root>: the direct case's step facts. tests goes first, because its note line matches the fixture's last line and is not added twice.
+seat_seed_steps() {
+  seat_put_step "$1" tests deferred \
+    && seat_put_step "$1" build done "1 changed file" \
+    && seat_put_step "$1" "red team" done "fixture slice, diff hash 000000000000, 0 fixed findings" \
+    && seat_put_step "$1" check skipped \
+    && seat_put_step "$1" docs done "no doc needed" \
+    && seat_put_step "$1" remember done "Remember: no topics for the fixture"
 }
 
 # seat_seed_outcome <case> <root>: the fact the fixture summary stands for, in the case's own state file.
@@ -1177,6 +1191,15 @@ seat_outcome_is() {
     | python3 -I -c 'import json,sys
 r = json.load(sys.stdin).get("records") or []
 sys.exit(0 if r and json.loads(r[-1]["value"]).get("code") == sys.argv[1] else 1)' "$3"
+}
+
+# seat_step_done <root> <plan> <step>: the latest direct-step fact of the plan for <step> in the case's state file is done and names the seat run.
+seat_step_done() {
+  seat_x "$1" python3 -I "$SELF_ROOT/plugins/toolkit/scripts/state.py" get --plan "$2" --kind direct-step --format json \
+    | python3 -I -c 'import json,sys
+v = [json.loads(r["value"]) for r in json.load(sys.stdin).get("records") or []]
+v = [x for x in v if x.get("step") == sys.argv[1]]
+sys.exit(0 if v and v[-1].get("state") == "done" and "(seat run on" in (v[-1].get("text") or "") else 1)' "$3"
 }
 
 seat_start() { # <case>
