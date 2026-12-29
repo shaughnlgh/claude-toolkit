@@ -17,11 +17,11 @@ SSW_W1=a1a1a1a1-0000-4000-8000-000000000001
 SSW_LINE="Worker sessions this lead owns: worker-plan-a (a1a1a1a1, running)."
 SSW_UNLISTED="Worker sessions this lead owns could not be listed."
 
-# $1 source, $2 session id, $3 agents file, $4 cwd, also HOME unless $7 names one, $5 transcript path, $6 plugin root or empty, $7 HOME. Prints the hook's additionalContext.
+# $1 source, $2 session id, $3 agents file, $4 cwd, also HOME unless $7 names one, $5 transcript path, $6 plugin root or empty, $7 HOME, under SSW_POLICY when set. Prints the hook's additionalContext.
 _ssw_hook() {
   (cd "$4" && jq -nc --arg src "$1" --arg s "$2" --arg t "$5" '{source:$src,session_id:$s,transcript_path:$t}' \
     | env -u TOOLKIT_COMPACT_HANDOFF -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u CLAUDE_CODE_SESSION_ID -u TOOLKIT_PROJECTS_DIR \
-      HOME="${7:-$4}" CLAUDE_PLUGIN_ROOT="${6:-$(cd "$ROOT/.." && pwd)}" TOOLKIT_AGENTS_FILE="$3" bash "$ROOT/session-start.sh" 2>/dev/null) \
+      HOME="${7:-$4}" CLAUDE_PLUGIN_ROOT="${6:-$(cd "$ROOT/.." && pwd)}" TOOLKIT_AGENTS_FILE="$3" ${SSW_POLICY:-} bash "$ROOT/session-start.sh" 2>/dev/null) \
     | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
 }
 
@@ -66,23 +66,70 @@ print(sum(1 for (v,) in rows if len(sys.argv) < 2 or json.loads(v).get("session"
 }
 # Prints time.monotonic in seconds, which every process reads from one system clock.
 _ssw_now() { python3 -I -c 'import time; print("%.3f" % time.monotonic())'; }
-# CPU seconds, user plus system, of one _ssw_hook call and every process it waited for. The call's context goes to $SSW_BASE/ctx.out. Bash 5 prints times with the locale's decimal mark.
+# CPU seconds, user plus system, of one _ssw_hook call and every process it waited for, on the core class SSW_POLICY sets. The call's context goes to $SSW_BASE/ctx.out. Bash 5 prints times with the locale's decimal mark.
 _ssw_cpu() { ( _ssw_hook "$@" > "$SSW_BASE/ctx.out"; times ) | python3 -I -c 'import re,sys; print("%.3f" % sum(int(m) * 60 + float(s) for m, s in re.findall(r"(\d+)m([\d.]+)s", sys.stdin.read().replace(",", "."))))'; }
 
-# $1 work dir, $2 agents file, $3 slug. A compact inside a repo whose seat-check, topic-recall and agents read exit at once, with no candidates and then with 4 of 4 MiB.
+# Runs the real worker-records.py with its clock and timers held by the test: its deadlines read CPU time plus the sleeps it asks for, which leaves out blocking reads and waits inside sqlite, its total's alarm counts CPU time and its agents read has no timer.
+SSW_CLOCK='import runpy, signal, subprocess, sys, time
+real = __REAL_PATH__
+set_timer, set_handler, communicate, nap, cpu = signal.setitimer, signal.signal, subprocess.Popen.communicate, time.sleep, time.process_time
+slept = [0.0]
+def sleep(seconds):
+    slept[0] += seconds
+    nap(seconds)
+def setitimer(which, *rest):
+    return set_timer(signal.ITIMER_PROF if which == signal.ITIMER_REAL else which, *rest)
+def handle(sig, handler):
+    if sig == signal.SIGALRM:
+        set_handler(signal.SIGPROF, handler)
+    return set_handler(sig, handler)
+time.monotonic, time.sleep, signal.setitimer, signal.signal = lambda: cpu() + slept[0], sleep, setitimer, handle
+subprocess.Popen.communicate = lambda self, input=None, timeout=None: communicate(self, input)
+sys.argv[0] = real
+runpy.run_path(real, run_name="__main__")
+'
+
+# Copies the test's own state file $1 to the new file $2 with sqlite's backup, both under $SSW_BASE. Prints copied, or what it refused.
+_ssw_snap() {
+  python3 -I -c 'import os,sqlite3,sys,urllib.request
+base, src, dst = (os.path.realpath(p) for p in sys.argv[1:4])
+if not src.startswith(base + os.sep) or not dst.startswith(base + os.sep) or not os.path.isfile(src) or os.path.exists(dst):
+    print("refused %s to %s" % (src, dst))
+    sys.exit(1)
+os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+source = sqlite3.connect("file:%s?mode=ro" % urllib.request.pathname2url(src), uri=True)
+copy = sqlite3.connect(dst)
+source.backup(copy)
+copy.close()
+source.close()
+print("copied")' "$SSW_BASE" "$1" "$2"
+}
+
+# $1 work dir, $2 agents file, $3 slug. Two pairs of compacts with no candidates and then 4 of 4 MiB, the helper on the test clock.
 _ssw_budget_checks() {
-  local work=$1 agents=$2 slug=$3 plugin="$SSW_BASE/plugin" repo="$SSW_BASE/repo" proj f i t0 t1 t2 c1 c2 s x ok ctx
+  local work=$1 agents=$2 slug=$3 plugin="$SSW_BASE/plugin" repo="$SSW_BASE/repo" proj f i t0 t1 t2 c1 c2 pc1 pc2 pt2 snap s x ok ctx uctx bpath=$PATH pol=""
+  local wline="Worker sessions this lead owns: worker-plan-a (c1c1c1c1, unlisted)"
   proj="$work/.claude/projects/$slug"
   mkdir -p "$plugin/scripts" "$repo" "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad"
   for f in "$ROOT"/../scripts/*; do ln -s "$f" "$plugin/scripts/$(basename "$f")"; done
-  rm -f "$plugin/scripts/seat-check.sh" "$plugin/scripts/topic-recall.py"
+  rm -f "$plugin/scripts/seat-check.sh" "$plugin/scripts/topic-recall.py" "$plugin/scripts/worker-records.py"
   printf '#!/bin/sh\nexit 0\n' > "$plugin/scripts/seat-check.sh"
   printf 'import sys\nsys.exit(0)\n' > "$plugin/scripts/topic-recall.py"
+  python3 -I -c 'import sys; open(sys.argv[1], "w").write(sys.argv[2].replace("__REAL_PATH__", repr(sys.argv[3])))' \
+    "$plugin/scripts/worker-records.py" "$SSW_CLOCK" "$(cd "$ROOT/../scripts" && pwd)/worker-records.py" || { _ssw_report "budget clock setup" 0; return; }
+  if command -v timeout >/dev/null 2>&1; then
+    mkdir -p "$SSW_BASE/untimed" && printf '#!/bin/sh\nshift\nexec "$@"\n' > "$SSW_BASE/untimed/timeout" && chmod +x "$SSW_BASE/untimed/timeout" && bpath="$SSW_BASE/untimed:$PATH"
+  fi
+  command -v taskpolicy >/dev/null 2>&1 && pol="taskpolicy -b"
   git -C "$repo" init -q 2>/dev/null || { _ssw_report "budget setup" 0; return; }
   _ssw_tr "$proj/$SSW_SB.jsonl" 1
   printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
-  t0=$(_ssw_now); c1=$(_ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t1=$(_ssw_now)
+  # The first pair runs unpinned and feeds the load-adjusted stall case.
+  t0=$(_ssw_now); c1=$(PATH=$bpath _ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t1=$(_ssw_now)
   t1=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$t1")
+  printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
+  # The second pair measures CPU under the background policy where taskpolicy exists, which puts it on the efficiency cores on Apple silicon.
+  pc1=$(PATH=$bpath SSW_POLICY=$pol _ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work")
   i=1
   while [[ $i -le 4 ]]; do
     _ssw_entry "$(printf 'c1c1c1c1-0000-4000-8000-%012d' "$i")" "$(printf 'cacacaca-0000-4000-8000-%012d' "$i")"
@@ -95,14 +142,21 @@ with open(path, "w") as f:
     i=$((i+1))
   done
   printf '{"type":"user","uuid":"eeeeeeee-0000-4000-8000-%012d","message":{"content":"hi"}}\n' 426497 426498 426499 >> "$proj/$SSW_SB.jsonl"
+  # The pinned 4 MiB compact reads a copy of the state the first one reads, so it does the same linking work.
+  snap=$(_ssw_snap "$TOOLKIT_STATE_DIR/state.db" "$SSW_BASE/state-pinned/state.db")
+  [[ "$snap" == copied ]] || _ssw_report "the test copies its own state file for the pinned 4 MiB compact ($snap)" 0
   printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
-  t0=$(_ssw_now); c2=$(_ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t2=$(_ssw_now)
+  t0=$(_ssw_now); c2=$(PATH=$bpath _ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); t2=$(_ssw_now)
   t2=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$t2")
+  uctx=$(cat "$SSW_BASE/ctx.out")
+  printf 'handoff text\n' > "$(scratchpad_root_ssw)/$slug/$SSW_SB/scratchpad/compact-handoff.md"
+  t0=$(_ssw_now); pc2=$(TOOLKIT_STATE_DIR="$SSW_BASE/state-pinned" PATH=$bpath SSW_POLICY=$pol _ssw_cpu compact "$SSW_SB" "$agents" "$repo" "$proj/$SSW_SB.jsonl" "$plugin" "$work"); pt2=$(_ssw_now)
+  pt2=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1])))' "$t0" "$pt2")
   ctx=$(cat "$SSW_BASE/ctx.out")
-  # The hook's CPU time holds the 1200 ms bound. Its output shows no fired link deadline, so the worker line is owed in every run.
-  ok=0; [[ "$ctx" == *"Worker sessions this lead owns: worker-plan-a (c1c1c1c1, unlisted)"* ]] && [[ "$ctx" == *"Compact handoff written by this session before compaction:"* ]] \
-    && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= 1.2 else 1)' "$c2" && ok=1
-  _ssw_report "a compact with 4 candidates of 4 MiB injects the worker line and the compaction handoff line within 1200 ms of the hook's CPU time (used ${c2} s, ${t2} s by the wall clock)" "$ok"
+  # The worker line shows the helper's 1200 ms link deadline held on the test clock, and the 4 candidates add at most 1200 ms of CPU over the baseline.
+  ok=0; [[ "$uctx" == *"$wline"* && "$ctx" == *"$wline"* && "$ctx" == *"Compact handoff written by this session before compaction:"* ]] \
+    && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) - float(sys.argv[1]) <= 1.2 else 1)' "$pc1" "$pc2" && ok=1
+  _ssw_report "a compact with 4 candidates of 4 MiB injects the worker line and the compaction handoff line with the helper on the test clock, and the 4 candidates add at most 1200 ms of CPU time over the same-run baseline compact (used ${pc2} s, baseline ${pc1} s, ${pt2} s by the wall clock)" "$ok"
   if ! python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 0.05 else 1)' "$c1"; then
     _ssw_report "the baseline compact read no CPU time" 0
     return
@@ -111,8 +165,8 @@ with open(path, "w") as f:
 w1, c1, w2, c2 = map(float, sys.argv[1:])
 print("%.3f" % (w2 - c2 * max(1.0, w1 / c1)))' "$t1" "$c1" "$t2" "$c2")
   x=$(python3 -I -c 'import sys; print("%.3f" % (float(sys.argv[2]) - float(sys.argv[1]) + float(sys.argv[3])))' "$c1" "$c2" "$s")
-  ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(sys.argv[1]) + 1.8 + 1.5 else 1)' "$c1" "$c2" && ok=1
-  _ssw_report "the 4 MiB compact uses less CPU time than its baseline of ${c1} s plus 1.8 s plus 1.5 s (used ${c2} s)" "$ok"
+  ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(sys.argv[1]) + 1.8 + 1.5 else 1)' "$pc1" "$pc2" && ok=1
+  _ssw_report "the 4 MiB compact uses less CPU time than its baseline of ${pc1} s plus 1.8 s plus 1.5 s (used ${pc2} s)" "$ok"
   ok=0; python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 3.3 else 1)' "$x" && ok=1
   _ssw_report "the 4 MiB compact's extra work plus its load-adjusted stall stays under 3.3 s (read ${x} s)" "$ok"
 }

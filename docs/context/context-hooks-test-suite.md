@@ -4,12 +4,14 @@ summary: How hooks/tests/run-all.sh counts the cases of the check files it sourc
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-21
+last_reviewed: 2026-12-29
 source_refs:
   - plugins/toolkit/hooks/tests/run-all.sh
   - plugins/toolkit/hooks/tests/merge-guard-check.sh
   - plugins/toolkit/hooks/tests/plugin-root-line-check.sh
   - plugins/toolkit/hooks/tests/session-start-workers-check.sh
+  - plugins/toolkit/hooks/tests/session-stamp-size-check.sh
+  - plugins/toolkit/hooks/tests/message-sent-check.sh
   - verify-pool.py
 ---
 <!-- managed-by: toolkit -->
@@ -37,8 +39,19 @@ source_refs:
 - `plugin-root-line-check.sh` runs both hooks with a temporary HOME, a projects root that holds one git repo, and a `cp -R` copy of `plugins/toolkit` outside any plugin cache. It sets `GIT_CEILING_DIRECTORIES` to the temporary base, so git never treats the projects root as a repo. Its missing-lib case deletes the lib from that copy, so it runs last.
 - It reads the line prefix and the pointer clause from `hooks/lib/plugin-root-line.sh` and the installed-root `jq` expression from `commands/setup.md`, the same way `verify.sh` does, so none of them is hard-coded.
 - `verify.sh` runs each hook suite pass in its own TMPDIR, so the markers that hooks write under TMPDIR with a fixture's fixed session id never meet the other pass's markers.
-- Suites run side by side in `verify.sh`, so a hook case judges cost by CPU time read through the bash `times` builtin, or by an event margin far above its bound, and never by a wall margin a busy core can reach. The compact case in `session-start-workers-check.sh` compares the CPU time of the 4 MiB compact with its baseline and bounds its extra work plus its load-adjusted stall. The merge guard read case lets its stub `gh` sleep 30 s against a 1 s alarm and needs the denial within 20 s.
-- The hook's own 1200 ms link deadline, the `--deadline-ms` that `session-start.sh` passes to `worker-records.py session-start`, runs on the wall clock. So the compact case holds the hook's CPU time to 1200 ms and asks for the worker line only when the call ended inside 1200 ms by the wall clock.
+- Suites run side by side in `verify.sh`, so a hook case judges cost by CPU time read through the bash `times` builtin, or by an event margin far above its bound, and never by a wall margin a busy core can reach. CPU time does not hold under load either on a machine with performance and efficiency cores, because load decides which core class runs the work and the same work takes more CPU time on an efficiency core. The merge guard read case lets its stub `gh` sleep 30 s against a 1 s alarm and needs the denial within 20 s.
+- A case whose result depends on a timer puts that timer under the test's control. `session-stamp-size-check.sh` puts a `sleep` stub first on the PATH that holds the session id check's watchdog for up to 120 s in every case but the time-budget case, so only the check's own result decides and the 5 s CPU bound stays. The merge guard grant case runs on a fixed clock. The busy case in `message-sent-check.sh` waits for the lock holder's start with no wall cap and fails when the holder exits before it is ready.
+- The compact case in `session-start-workers-check.sh` runs the real `worker-records.py` through a wrapper whose clock reads CPU time plus the sleeps the helper asks for, which leaves out blocking reads and waits inside sqlite. In the wrapper the total's alarm counts CPU time and the agents read has no timer, and a pass-through `timeout` stub first on the PATH replaces the `timeout 2` wrap. The hook's 1200 ms link deadline, the `--deadline-ms` that `session-start.sh` passes to `worker-records.py session-start`, therefore runs on the test clock, and the case asks for the worker line from both 4 MiB compacts.
+- The compact case runs two pairs, each a baseline compact with no candidates and a compact with 4 candidates of 4 MiB. The first pair runs unpinned and feeds the stall case, which still reads wall time and holds the extra work plus the load-adjusted stall under 3.3 s. The second pair runs under `taskpolicy -b` where that command exists, which puts it on the efficiency cores on Apple silicon, and its 4 MiB compact reads a sqlite backup copy of the test's own state file, so it does the same linking work as the first. That pair holds the CPU time the 4 candidates add over its baseline to 1200 ms and the 4 MiB compact under its baseline plus 3.3 s.
+
+## Proving a timing case under load
+
+- A CPU busy loop does not reproduce the load failures of the timing cases. A set of loops that each fork short processes, such as `true` or `python3 -I -c pass`, reproduces them within one suite run.
+- A machine-wide load also slows the time-bounded hooks of other sessions on the same machine, which then stop as their bounds define. A process policy such as `taskpolicy -b` on the suite's own process affects only its own process tree.
+- On Apple silicon, `taskpolicy -b` puts the work on the efficiency cores, where the same hook work can take more than twice the CPU time it takes on the performance cores. That alone can fail an absolute 1200 ms CPU bound with no other load, so the compact case bounds only the CPU time its 4 candidates add over a baseline from the same run.
+- Under load, a pair of calls under `taskpolicy -b` can take about 20 times its CPU time by the wall clock, which flips the result of a wall-based stall estimate. The stall case therefore reads wall time only from the unpinned pair.
+- In `session-stamp-size-check.sh` a check that hangs still ends its case within 120 s, and no process the test holds outlives the hook's watchdog.
+- To put another Python helper that a hook runs on the test clock, reuse the `SSW_CLOCK` wrapper in `session-start-workers-check.sh`. It runs the real script by `runpy`, sets `time.monotonic` to CPU time plus the seconds the helper asked `time.sleep` for, moves `ITIMER_REAL` timers and their `SIGALRM` handler to `ITIMER_PROF` and `SIGPROF`, and drops the timeout of `subprocess.Popen.communicate`. The test clock does not count a blocking read or a wait inside sqlite.
 
 ## Registering a new hook
 
