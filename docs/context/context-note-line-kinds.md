@@ -139,7 +139,7 @@ Open item: execute-flow sections 7 and 8 append one record per capture with the 
 
 An outside writer's line is a note line or summary that a tool outside the toolkit writes, which a flow reads as text because that writer records no fact. The one such line is the `start-work:` summary. When an outside launcher moves an approved note, one whose `approved` key is set, to `status: in-progress`, it appends a `sessions` entry whose summary begins `start-work:`. `note-record.py outcome` prints `START_WORK <date>` for that entry when no flow-outcome fact for the plan is dated on or after the entry. Execute-flow section 1 then starts a fresh run, as it does on `status: approved`. When a fact is dated on or after the entry, the note routes by the fact.
 
-`scripts/worker-spawn.sh` writes a placeholder entry whose summary is `<name>: in progress` when it starts a worker session. A worker that died or never started can leave it behind, so every reader of the last entry skips it.
+`scripts/note-record.py placeholder`, which `scripts/worker-spawn.sh` runs before it starts a worker session, writes a placeholder entry whose summary is `<name>: in progress` under the note's lock. A worker that died or never started can leave it behind, so every reader of the last entry skips it.
 
 ## Session summaries
 

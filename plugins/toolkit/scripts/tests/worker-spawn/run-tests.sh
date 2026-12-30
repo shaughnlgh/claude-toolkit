@@ -334,16 +334,20 @@ case_; vnote $'sessions:\n    - date: 2026-12-01\n      summary: "lead plan"\n  
 { [ "$RC" -eq 0 ] && grep -qxF "    - date: $(date +%F)" "$VNOTE" && valid; } && ok "the entry takes the item indent of the existing entries" || no "indent (rc=$RC): $ERR $(cat "$VNOTE")"
 case_; vnote "$OLD"; awk '{ print $0 "\r" }' "$VNOTE" > "$VNOTE.crlf" && mv "$VNOTE.crlf" "$VNOTE"; run "${VBASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$ERR" ] && ! grep -vq $'\r$' "$VNOTE" && valid; } && ok "a note with CRLF line endings gets a CRLF entry" || no "crlf (rc=$RC): $ERR $(od -c "$VNOTE" | head -5)"
-case_; vnote "$OLD"; printf keep > "$T/victim"; ln -s "$T/victim" "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"; run "${VBASE[@]}"
+case_; vnote "$OLD"; printf keep > "$T/victim"; ln -s "$T/victim" "$VAULT/Projects/proj/plan - proj-12.record.tmp.md"; run "${VBASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$(cat "$T/victim")" = keep ] && [ "$(entry_count)" -eq 1 ]; } && ok "a symlink planted at the temp path is replaced, never written through" || no "symlink (rc=$RC): $ERR $(cat "$T/victim")"
 case_; vnote "$OLD"; VROOT="$VAULT/plan - proj-12.md"; cp "$VNOTE" "$VROOT"; VR=("${BASE[@]}"); VR[9]=$VROOT; run "${VR[@]}"
 { [ "$RC" -eq 0 ] && [ -z "$ERR" ] && grep -qF 'name: "worker-execute-proj-12"' "$VROOT"; } && ok "a note placed directly in the vault root gets its entry" || no "root note (rc=$RC): $ERR"
 case_; run "${BASE[@]}"
-{ [ "$RC" -eq 0 ] && grep -qF 'outside the vault root' <<<"$ERR"; } && ok "a note outside the vault warns that it sits outside the vault root" || no "outside vault (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && grep -qF "is not a file named plan - proj-12.md under the notes root $VAULT)" <<<"$ERR"; } && ok "a note outside the vault warns that it is not under the notes root" || no "outside vault (rc=$RC): $ERR"
 case_; vnote -; run "${VBASE[@]}"
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && [ "$(printf '%s' "$ERR" | grep -c '^warning: ')" -eq 1 ] && grep -qF 'sessions key' <<<"$ERR"; } \
   && ok "a failed note write warns once with its cause and the spawn still prints STARTED and exits 0" || no "failed write (rc=$RC): $OUT $ERR"
-[ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ] && ok "a failed note write leaves no temp file" || no "temp file left: $(ls "$VAULT/Projects/proj")"
+case_; vnote "$OLD"; printf 'ls "%s" > "%s/between.ls"\nprintf "x\\n" >> "%s"\n' "$VAULT/Projects/proj" "$CASE" "$VNOTE" > "$CASE/between.sh"
+TOOLKIT_NOTE_RECORD_TEST_BETWEEN="bash '$CASE/between.sh'" run "${VBASE[@]}"
+{ [ "$ERR" = "warning: no sessions entry written on $VNOTE (NOTE_CHANGED the note changed while the entry was being written, no entry was written), the worker records itself" ] && [ "$(name_count)" -eq 0 ]; } \
+  && ok "a note that changes while the entry is written gets no entry and one warning" || no "changed during write (rc=$RC): $ERR $(cat "$VNOTE")"
+{ grep -qF 'plan - proj-12.record.tmp.md' "$CASE/between.ls" && [ -z "$(ls "$VAULT/Projects/proj" | grep -F .tmp.md)" ]; } && ok "a failed note write leaves no temp file" || no "temp file left: $(ls "$VAULT/Projects/proj"), during the write: $(cat "$CASE/between.ls" 2>&1)"
 
 case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'Workspace not trusted.\n' > "$CASE/out"; seen_before_start; run "${VBASE[@]}"
 { [ "$RC" -eq 16 ] && [ "$(name_count)" -eq 0 ] && grep -qF 'name: "lead-proj"' "$VNOTE" && [ -z "$(printf '%s' "$ERR" | grep '^warning: ')" ] && valid; } \
@@ -358,10 +362,11 @@ case_; vnote "$OLD"; printf '```\n- date: %s\n  summary: "worker-execute-proj-12
 { [ "$RC" -eq 3 ] && [ "$(entry_count)" -eq 1 ] && [ -z "$(awk 'NR > 1 && /^---$/ { exit } /worker-execute-proj-12/' "$VNOTE")" ] && grep -qxF '  id:' "$VNOTE"; } && ok "a failed start removes the frontmatter placeholder and keeps a body that quotes the same lines" || no "quoted body (rc=$RC): $ERR $(cat "$VNOTE")"
 case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'sed "s/^    id:\$/    id: %s/" "%s" > "%s.x" && mv "%s.x" "%s"\n' "$SID" "$VNOTE" "$VNOTE" "$VNOTE" "$VNOTE" > "$CASE/onspawn"; run "${VBASE[@]}"
 { [ "$RC" -eq 3 ] && grep -qxF "    id: $SID" "$VNOTE" && [ "$(name_count)" -eq 2 ] && [ -z "$(printf '%s' "$ERR" | grep '^warning: ')" ]; } && ok "a failed start keeps an entry the worker already claimed" || no "claimed entry (rc=$RC): $ERR $(cat "$VNOTE")"
-case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'mkdir "%s/plan - proj-12.spawn.tmp.md"\n' "$VAULT/Projects/proj" > "$CASE/onspawn"; run "${VBASE[@]}"
+case_; vnote "$OLD"; echo 1 > "$CASE/rc"; printf 'mkdir "%s/plan - proj-12.record.tmp.md"\n' "$VAULT/Projects/proj" > "$CASE/onspawn"; run "${VBASE[@]}"
 { [ "$RC" -eq 3 ] && [ "$(printf '%s' "$ERR" | grep -c '^warning: the placeholder entry')" -eq 1 ] && [ "$(name_count)" -eq 2 ]; } \
   && ok "a failed placeholder removal warns once and keeps the exit code" || no "failed removal (rc=$RC): $ERR"
-rmdir "$VAULT/Projects/proj/plan - proj-12.spawn.tmp.md"
+[[ $(grep '^warning: the placeholder entry' "$CASE/err") == "warning: the placeholder entry on $VNOTE was not removed (ENV "* ]] && ok "a failed placeholder removal names an ENV status line as its cause" || no "failed removal cause: $(cat "$CASE/err")"
+rmdir "$VAULT/Projects/proj/plan - proj-12.record.tmp.md"
 
 # A worker type that writes repo files never starts in a repo's main checkout, and only --seat lifts that for an execute worker.
 GMAIN="$T/gitmain"; GWT="$T/gitwt"; GBARE="$T/gitbare.git"
@@ -725,6 +730,112 @@ SENT=$(vals message-sent | jq -r .sent_at); PROMPT_TS=$(tail -n 1 "$WT/$K9.jsonl
   && ok "wake: a slow agents read still records the wake with a sent time at or before the resumed prompt record" || no "wake slow read (rc=$RC): $FULL sent $SENT prompt $PROMPT_TS $(cat "$CASE/err")"
 rm -f "$CASE/agents.sleep"; wread "[$(arow "$K9" d9d9d9d9 worker-plan-wk)]"
 [ "$(vals message-receipt | jq -r '.worker_session + " " + .shape')" = "$K9 resume-user" ] && ok "wake: the next watch round records the receipt of the resumed prompt with shape resume-user" || no "wake receipt: $(vals message-receipt)"
+
+# Note lock cases: the placeholder entry goes through note-record.py placeholder under the note's lock. Every interleave comes from a seam and a signal file.
+NRP="$TOOLKIT/scripts/note-record.py"
+# nr_py <code> [args]: runs the python code with nr, the loaded note-record.py with its state module, and the arguments in A.
+nr_py() {
+  local code=$1; shift
+  python3 -I -c 'import importlib.util, sys
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+nr = load("nr", sys.argv[1]); nr.ST, nr.VP = load("st", sys.argv[2]), load("vp", sys.argv[3])
+A = sys.argv[5:]
+exec(sys.argv[4])' "$NRP" "$STATE" "$TOOLKIT/scripts/validate-plan.py" "$code" "$@"
+}
+# seen <file> <pid>: waits until the file exists or the process has ended.
+seen() { until [ -e "$1" ] || ! kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
+# hold_note <note>: a process, PID HP, that holds the note's lock until release_note.
+hold_note() {
+  nr_py 'import os, time
+nr.lock_note(A[0])
+open(A[1], "w").close()
+end = time.monotonic() + 60
+while not os.path.exists(A[2]) and time.monotonic() < end:
+    time.sleep(0.05)' "$1" "$CASE/held" "$CASE/release" &
+  HP=$!
+  seen "$CASE/held" "$HP"
+}
+release_note() { touch "$CASE/release"; wait "$HP"; }
+sha_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
+crlf() { awk '{ print $0 "\r" }' "$1" > "$1.crlf" && mv "$1.crlf" "$1"; }
+PH_BUSY="NOTE_CHANGED another writer held the note past the lock wait, no entry was written"
+NEWENT="  - date: $(date +%F)"$'\n    summary: "worker-execute-proj-12: in progress"\n    id:\n    name: "worker-execute-proj-12"\n'
+
+# A record that lands while the spawn writes its placeholder waits on the lock and lands on its retry, so neither entry is lost.
+case_; vnote "$OLD"
+cat > "$CASE/between.sh" <<SEAM
+[ -e "$CASE/between.ran" ] && exit 0
+touch "$CASE/between.ran"
+unset TOOLKIT_NOTE_RECORD_TEST_BETWEEN
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 python3 -I "$NRP" record --note "$VNOTE" --plan proj-12 --summary 'execute-flow run started' --session s-writer > "$CASE/writer.out"
+SEAM
+TOOLKIT_NOTE_RECORD_TEST_BETWEEN="bash '$CASE/between.sh'" run "${VBASE[@]}"
+[ "$(cat "$CASE/writer.out" 2>/dev/null)" = "NOTE_CHANGED another writer holds the note, nothing was written, run the same call again" ] \
+  && ok "note lock: a record that lands while the spawn writes its placeholder stops on the lock wait" || no "writer during the spawn's write: $(cat "$CASE/writer.out" 2>&1)"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ]; } && ok "note lock: the spawn that held the lock exits 0 with STARTED" || no "spawn holding the lock (rc=$RC): $OUT $ERR"
+W2=$(python3 -I "$NRP" record --note "$VNOTE" --plan proj-12 --summary 'execute-flow run started' --session s-writer)
+[ "${W2%% *}" = RECORDED ] && ok "note lock: the stopped record lands on its retry" || no "writer retry: $W2"
+[ "$(entry_count)" -eq 1 ] && ok "note lock: the final note holds the spawn's placeholder entry once" || no "placeholder count: $(cat "$VNOTE")"
+[ "$(grep -cxF '    id: s-writer' "$VNOTE")" -eq 1 ] && ok "note lock: the final note holds the record's entry once" || no "record entry count: $(cat "$VNOTE")"
+
+# A spawn that finds the note's lock held writes no entry, warns once and still starts the worker.
+case_; vnote "$OLD"; listed; before=$(sha_of "$VNOTE"); hold_note "$VNOTE"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 run "${VBASE[@]}"; release_note
+{ [ "$RC" -eq 0 ] && pinned "" "" "" "$WID"; } && ok "note lock: a spawn on a held note exits 0 with the two pinned lines" || no "held note (rc=$RC): $FULL $ERR"
+[ "$ERR" = "warning: no sessions entry written on $VNOTE ($PH_BUSY), the worker records itself" ] && ok "note lock: a spawn on a held note prints the one busy warning" || no "busy warning: $ERR"
+[ "$(sha_of "$VNOTE")" = "$before" ] && ok "note lock: a spawn on a held note leaves the note byte-identical" || no "held note changed: $(cat "$VNOTE")"
+[ "$(grep -cx -- --bg "$CASE/calls")" -eq 1 ] && ok "note lock: a spawn on a held note starts claude once" || no "starts: $(calls)"
+[ "$(nent)" -eq 1 ] && ok "note lock: a spawn on a held note records one worker entry" || no "worker entries: $(vals worker-entry)"
+
+# A spawn adds exactly the four entry lines with the note's own line ending, and a failed start leaves the note byte-identical.
+case_; vnote "$OLD$NEWENT"; cp "$VNOTE" "$CASE/want"; vnote "$OLD"; run "${VBASE[@]}"
+cmp -s "$VNOTE" "$CASE/want" && ok "bytes: a spawn on an LF note inserts exactly the four entry lines after the last entry" || no "LF bytes: $(diff "$CASE/want" "$VNOTE")"
+case_; vnote "$OLD$NEWENT"; crlf "$VNOTE"; cp "$VNOTE" "$CASE/want"; vnote "$OLD"; crlf "$VNOTE"; run "${VBASE[@]}"
+cmp -s "$VNOTE" "$CASE/want" && ok "bytes: a spawn on a CRLF note inserts exactly the four entry lines with a CR on each" || no "CRLF bytes: $(od -c "$VNOTE" | head -20)"
+case_; vnote "$OLD"; cp "$VNOTE" "$CASE/orig"; echo 1 > "$CASE/rc"; run "${VBASE[@]}"
+cmp -s "$VNOTE" "$CASE/orig" && ok "bytes: a failed start leaves an LF note byte-identical" || no "LF failed start: $(diff "$CASE/orig" "$VNOTE")"
+case_; vnote "$OLD"; crlf "$VNOTE"; cp "$VNOTE" "$CASE/orig"; echo 1 > "$CASE/rc"; run "${VBASE[@]}"
+cmp -s "$VNOTE" "$CASE/orig" && ok "bytes: a failed start leaves a CRLF note byte-identical" || no "CRLF failed start: $(od -c "$VNOTE" | head -20)"
+
+# A several-repos note takes the same lock and the same entry bytes.
+REPOS2=$'repos:\n  - repo: shop\n    branch: shop-br\n    mr:\n  - repo: payments\n    branch: payments-br\n    mr:'
+srnote() { vnote "$1"; R="$REPOS2" awk '$0 == "repos:" { print ENVIRON["R"]; next } { print }' "$VNOTE" > "$VNOTE.x" && mv "$VNOTE.x" "$VNOTE"; }
+case_; srnote "$OLD$NEWENT"; SRWANT="$CASE/want"; cp "$VNOTE" "$SRWANT"; srnote "$OLD"; before=$(sha_of "$VNOTE"); hold_note "$VNOTE"
+TOOLKIT_NOTE_RECORD_TEST_WAIT=200 run "${VBASE[@]}"; release_note
+[ "$ERR" = "warning: no sessions entry written on $VNOTE ($PH_BUSY), the worker records itself" ] && ok "several repos: a spawn on a held several-repos note prints the one busy warning" || no "several repos busy warning (rc=$RC): $ERR"
+[ "$(sha_of "$VNOTE")" = "$before" ] && ok "several repos: a spawn on a held several-repos note leaves it byte-identical" || no "several repos held note changed: $(cat "$VNOTE")"
+case_; run "${VBASE[@]}"
+cmp -s "$VNOTE" "$SRWANT" && ok "several repos: after the release a spawn writes the same entry bytes as on a one-repo note" || no "several repos bytes (rc=$RC): $ERR $(diff "$SRWANT" "$VNOTE")"
+
+# No python3 on the PATH: the entry is not written, the spawn warns once and the worker still starts.
+case_; vnote "$OLD"; before=$(sha_of "$VNOTE"); PATH="$T/nopy" run "${VBASE[@]}"
+[ "$ERR" = "warning: no sessions entry written on $VNOTE (python3 not found), the worker records itself" ] && ok "no python3: the spawn prints one warning that names python3 not found" || no "no python3 warning (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && pinned && argv_has --bg; } && ok "no python3: the spawn starts the worker and exits 0 with the two pinned lines" || no "no python3 start (rc=$RC): $FULL"
+[ "$(sha_of "$VNOTE")" = "$before" ] && ok "no python3: the note stays byte-identical" || no "no python3 note changed: $(cat "$VNOTE")"
+
+# A state folder inside the vault: the note lock refuses, the spawn warns once and starts the worker.
+case_; vnote "$OLD"; before=$(sha_of "$VNOTE"); TOOLKIT_STATE_DIR="$T/vault/state-in" run "${VBASE[@]}"
+[ "$ERR" = "warning: no sessions entry written on $VNOTE (ENV the toolkit state folder sits inside the vault, nothing was written), the worker records itself" ] \
+  && ok "state in vault: the spawn prints one warning from the refused note lock" || no "state in vault warning (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && argv_has --bg; } && ok "state in vault: the spawn starts the worker and exits 0 with STARTED" || no "state in vault start (rc=$RC): $FULL"
+[ "$(sha_of "$VNOTE")" = "$before" ] && ok "state in vault: the note stays byte-identical" || no "state in vault note changed: $(cat "$VNOTE")"
+
+# A placeholder call that prints no status line and exits non-zero: the spawn names the exit in its one warning and starts the worker.
+mkdir -p "$T/pyshim"
+printf '#!/bin/bash\ncase " $* " in *"note-record.py placeholder "*) exit 3 ;; esac\nexec "%s" "$@"\n' "$(command -v python3)" > "$T/pyshim/python3"
+chmod +x "$T/pyshim/python3"
+case_; vnote "$OLD"; PATH="$T/pyshim:$PATH" run "${VBASE[@]}"
+[ "$ERR" = "warning: no sessions entry written on $VNOTE (note-record.py placeholder exited 3 with no status line), the worker records itself" ] \
+  && ok "silent placeholder: the spawn prints one warning that names the exit and no status line" || no "silent placeholder warning (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && argv_has --bg; } && ok "silent placeholder: the spawn starts the worker and exits 0 with STARTED" || no "silent placeholder start (rc=$RC): $FULL"
+
+# A note that is not UTF-8: no entry is written, the spawn warns once and starts the worker.
+case_; vnote "$OLD"; printf 'caf\377\n' >> "$VNOTE"; before=$(sha_of "$VNOTE"); run "${VBASE[@]}"
+{ [ "$(printf '%s\n' "$ERR" | grep -c '^warning: ')" -eq 1 ] && [[ $ERR == "warning: no sessions entry written on $VNOTE (NOTE_UNREADABLE "* ]]; } \
+  && ok "not UTF-8: the spawn prints one warning from the unreadable note" || no "not UTF-8 warning (rc=$RC): $ERR"
+{ [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-execute-proj-12" ] && argv_has --bg; } && ok "not UTF-8: the spawn starts the worker and exits 0 with STARTED" || no "not UTF-8 start (rc=$RC): $FULL"
+[ "$(sha_of "$VNOTE")" = "$before" ] && ok "not UTF-8: the note stays byte-identical" || no "not UTF-8 note changed: $(od -c "$VNOTE" | tail -5)"
 fi
 
 # Review cases
