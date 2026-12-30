@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # toolkit-outcomes
-# Reads which run-ruling facts settle a plan note's held findings, read-only, for execute-flow section 8 and ship-flow section 7.
-# Usage: run-rulings.py read --note <plan note path> --plan <plan> --run <runId> [--key <key>] [--format text|json]. Codes in docs/scripts.md and on --outcomes.
+# Reads which run-ruling facts settle a plan note's held findings and which review threads the ship runner may fix, read-only, for execute-flow section 8 and ship-flow section 7.
+# Usage: run-rulings.py read --note <plan note path> --plan <plan> --run <runId> [--key <key>] [--format text|json]
+#        run-rulings.py threads --note <plan note path> --plan <plan> --repo <repo name> [--several] [--format text|json]. Codes in docs/scripts.md and on --outcomes.
 from __future__ import annotations
 
 import argparse
@@ -18,7 +19,13 @@ MIN_PYTHON = (3, 9)
 # ship-runner.js directionOk holds the same 1000-character limit for a carried finding's direction, so a change edits both.
 DIRECTION_MAX = 1000
 OUTCOMES = {"RULINGS": 0, "USAGE": 2, "ENV": 3, "NOTE_UNREADABLE": 10, "REFUSED_BLOCKED": 11, "NO_HELD": 12, "STATE_UNREADABLE": 13,
-            "CHAIN_BROKEN": 14, "NO_OUTCOME": 15}
+            "CHAIN_BROKEN": 14, "NO_OUTCOME": 15, "NO_RULINGS": 16}
+SUB_CODES = {"read": [c for c in OUTCOMES if c != "NO_RULINGS"], "threads": [c for c in OUTCOMES if c != "NO_HELD"]}
+THREAD_RUN = "ship-thread"
+THREAD_ID = re.compile(r"[A-Za-z0-9_=:-]{1,128}\Z")
+# validate-plan.py NAME holds the same note name prefix pattern, so a repo name holds no colon.
+REPO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+RULED_KEY = re.compile(r": Ruled thread (?P<id>[A-Za-z0-9_=:-]{1,128})\Z")
 BLOCKED = ("execute-blocked", "seat-blocked")
 ST = WR = VP = None
 
@@ -70,6 +77,12 @@ def build_parser():
     p.add_argument("--run", required=True)
     p.add_argument("--key")
     p.add_argument("--format", choices=["text", "json"], default="text")
+    t = sub.add_parser("threads", allow_abbrev=False)
+    t.add_argument("--note", required=True)
+    t.add_argument("--plan", required=True)
+    t.add_argument("--repo", required=True)
+    t.add_argument("--several", action="store_true")
+    t.add_argument("--format", choices=["text", "json"], default="text")
     return parser
 
 
@@ -138,6 +151,25 @@ def rulings(plan, run):
     return rows
 
 
+def state_view(plan, run, me):
+    """The worker entries, the caller's entry, the lead succession and the run's rulings, after the flow-outcome stops."""
+    try:
+        store = WR.Store(ST.BUSY_MS)
+        entries = store.entries()
+        entry = entries.get(me)
+        succ = store.succession()
+        rows = rulings(plan, run)
+        outcomes, _ = ST.get({"plan": plan, "kind": "flow-outcome"}, False)
+        code = json.loads(outcomes[-1]["value"]).get("code") if outcomes else None
+    except (ST.Outcome, ST.sqlite3.Error, OSError, ValueError) as e:
+        raise Stop("STATE_UNREADABLE", "%s: %s" % (type(e).__name__, getattr(e, "detail", "") or e))
+    if not outcomes:
+        raise Stop("NO_OUTCOME", "no flow-outcome fact for %s on this machine: %s" % (plan, ST.NO_FACT_CAUSES))
+    if code in BLOCKED:
+        raise Stop("REFUSED_BLOCKED", "the latest flow outcome is %s" % code)
+    return entries, entry, succ, rows
+
+
 def read(args, me):
     sessions, body = read_note(args.note)
     if args.key is None:
@@ -147,20 +179,7 @@ def read(args, me):
         cands = [args.key] if args.key in held else []
     if not cands:
         raise Stop("NO_HELD", "no open Finding held: line" if args.key is None else "no Finding held: line for that key")
-    try:
-        store = WR.Store(ST.BUSY_MS)
-        entries = store.entries()
-        entry = entries.get(me)
-        succ = store.succession()
-        rows = rulings(args.plan, args.run)
-        outcomes, _ = ST.get({"plan": args.plan, "kind": "flow-outcome"}, False)
-        code = json.loads(outcomes[-1]["value"]).get("code") if outcomes else None
-    except (ST.Outcome, ST.sqlite3.Error, OSError, ValueError) as e:
-        raise Stop("STATE_UNREADABLE", "%s: %s" % (type(e).__name__, getattr(e, "detail", "") or e))
-    if not outcomes:
-        raise Stop("NO_OUTCOME", "no flow-outcome fact for %s on this machine: %s" % (args.plan, ST.NO_FACT_CAUSES))
-    if code in BLOCKED:
-        raise Stop("REFUSED_BLOCKED", "the latest flow outcome is %s" % code)
+    entries, entry, succ, rows = state_view(args.plan, args.run, me)
     mode = mode_of(sessions, me, entry)
     lead = (entry or {}).get("lead_session") if mode == "worker" else None
     lines, records, settled = [], [], 0
@@ -183,14 +202,56 @@ def read(args, me):
     return "%d %d" % (settled, len(cands) - settled), lines, records
 
 
+def done_ids(body, repo, several):
+    """Thread ids that a Carried fix: line of this repo names as ruled, so their rulings are spent."""
+    ids = set()
+    for line in VP.change_lines(body):
+        m = VP.CARRIED_FIX_RE.match(line)
+        k = RULED_KEY.search(m.group("key")) if m else None
+        if k and m.group("name") == (repo if several else None):
+            ids.add(k.group("id"))
+    return ids
+
+
+def threads(args, me):
+    if not REPO_NAME.match(args.repo):
+        raise Stop("USAGE", "--repo must match [A-Za-z0-9][A-Za-z0-9._/-]*")
+    sessions, body = read_note(args.note)
+    entries, entry, succ, rows = state_view(args.plan, THREAD_RUN, me)
+    prefix = "thread:%s:" % args.repo
+    mine = [(f, f[len(prefix):], row) for f, row in rows.items() if f.startswith(prefix)]
+    if not mine:
+        raise Stop("NO_RULINGS", "no %s run-ruling row whose finding starts %s" % (THREAD_RUN, prefix))
+    mode = mode_of(sessions, me, entry)
+    lead = (entry or {}).get("lead_session") if mode == "worker" else None
+    done = done_ids(body, args.repo, args.several)
+    lines, records, settled = [], [], 0
+    for k, tid, row in mine:
+        why = "id-malformed" if not THREAD_ID.match(tid) else refusal(row, mode, me, lead, succ, entries)
+        if not why and row["outcome"] != "for-the-pr":
+            why = "not-for-the-pr"
+        if not why and tid in done:
+            why = "done"
+        if why:
+            lines.append("OPEN\t%s\t%s" % (clean(k), why))
+            records.append({"row": "open", "key": k, "reason": why})
+            continue
+        settled += 1
+        lines.append("SETTLED\t%s\tfor-the-pr\t%s\t%s\t%s" % (clean(k), row["writer"], row["session"][:8], clean(row["direction"])))
+        records.append({"row": "settled", "key": k, "id": tid, "outcome": "for-the-pr", "writer": row["writer"], "session": row["session"],
+                        "text": row["direction"]})
+    return "%d %d" % (settled, len(mine) - settled), lines, records
+
+
 def main(argv=None):
     global ST, WR, VP
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--outcomes"]:
-        if argv[1:] not in ([], ["read"]):
-            finish("USAGE", "--outcomes takes at most the subcommand read", "text")
-        for code, exit_code in OUTCOMES.items():
-            print("read %s %d" % (code, exit_code))
+        if argv[1:] not in ([], ["read"], ["threads"]):
+            finish("USAGE", "--outcomes takes at most one subcommand, read or threads", "text")
+        for sub in argv[1:] or list(SUB_CODES):
+            for code in SUB_CODES[sub]:
+                print("%s %s %d" % (sub, code, OUTCOMES[code]))
         sys.exit(0)
     fmt = "json" if "--format=json" in argv or any(a == "--format" and b == "json" for a, b in zip(argv, argv[1:])) else "text"
     Parser.fmt = fmt
@@ -208,7 +269,7 @@ def main(argv=None):
     if not me:
         finish("ENV", "run-rulings.py needs CLAUDE_CODE_SESSION_ID, the calling session", fmt)
     try:
-        detail, lines, records = read(args, me)
+        detail, lines, records = (threads if args.command == "threads" else read)(args, me)
         finish("RULINGS", detail, fmt, lines, records)
     except Stop as e:
         finish(e.code, e.detail, fmt)

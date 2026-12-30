@@ -179,6 +179,10 @@ The `remember-guard.sh` Stop hook. It warns the user when a reply has a line tha
 
 The once-per-slice step that routes the durable facts a slice surfaced. One `implementer` stages shareable facts about the repo as proposed `docs/context/` content behind the conductor's consent gate, and folds every other fact into vault topic notes. `red-team` step 7b or the execute flow runs it after the doc pass, or `plan-guide` Session Closure runs it if neither has. A `Remember:` line records that it ran. A `Remember pass owed:` line with no `Remember:` line after it records that the execute flow could not finish the pass and a later session's Session Closure owes it. The Doc Update Pass keeps existing docs accurate about what changed. The remember pass records what the slice learned.
 
+### Result code
+
+The kebab word from the ship runner's frozen `CODES` table that names one stop reason, carried in `blockedCodes` at the same index as its sentence in `blocked`. Readers branch on the code, never on the sentence, and fail closed on a code the table lacks. See [ADR 0051](decisions/0051-runner-results-carry-codes.md).
+
 ### Reviewed by user
 
 A `Reviewed by user: <sha>` plan note line naming a commit the user read, which the ship flow's merge check accepts as part of the shipping record. Only the user writes it, or the lead on the user's typed word.
@@ -226,6 +230,10 @@ A clock file inside a test's own temp folder that a watcher script, `worker-watc
 ### Thread mode
 
 The `thread_mode` run option, `manual` or `automatic`, which decides how the ship flow handles third-party review bot threads. Manual reports a verdict and a recommendation per thread and posts nothing. Automatic fixes the real threads, posts a pushback on the false ones, and resolves them. A note without the key reads as manual. See [ADR 0017](decisions/0017-bot-thread-modes.md).
+
+### Thread ruling
+
+A `run-ruling` fact with the `run_id` `ship-thread`, the finding `thread:<repo name>:<id>`, outcome `for-the-pr` and a direction, which the lead writes and which lets the ship runner fix that one review thread. Its fix is spent once a `Carried fix: ... Ruled thread <id>` line is on the note.
 
 ### Ticket Adapter
 

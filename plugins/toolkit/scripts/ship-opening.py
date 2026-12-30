@@ -23,9 +23,10 @@ OUTCOMES = {
     "LOCK_UNREADABLE": 26, "ALREADY_MERGED": 27, "NOT_MERGED": 28, "HOST_READ_FAILED": 29, "STATE_UNREADABLE": 30,
     "CALL_REFUSED": 31, "SEAT_DIFFERS": 32, "HELD_OPEN": 33, "SUMMARY_DIFFERS": 34,
 }
-# Every file the opening, the state command, the validator, the vault file command and section 8's plan-guide load after the worktree is gone, from the plugin root.
+# Every file the opening, the state command, the validator, the vault file command, section 7b's wait script and section 8's plan-guide load after the worktree is gone, from the plugin root.
 COPY_SET = ('scripts/state.py', 'scripts/validate-plan.py', 'scripts/ship-opening.py', 'scripts/lib/observe.py',
-            'hooks/lib/vault-config.sh', 'skills/plan-guide/SKILL.md', 'scripts/vault-fs.sh', 'scripts/note-record.py')
+            'hooks/lib/vault-config.sh', 'skills/plan-guide/SKILL.md', 'scripts/vault-fs.sh', 'scripts/note-record.py',
+            'scripts/ship-wait.py')
 FIELDS = ('name', 'result', 'root', 'main', 'worktree', 'branch', 'head', 'host', 'repoHeader', 'remotePath', 'defaultBranch',
           'baseBranch', 'reviewer', 'reviewComment', 'reviewBot', 'reviewStatuses', 'noCiConfig', 'noPostMergeCi', 'ciScripts',
           'template', 'templateText', 'tagTrigger', 'startAt', 'mr', 'mergedSha', 'tagName', 'recordedSha', 'merged', 'stopsAtMr',

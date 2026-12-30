@@ -45,6 +45,7 @@ case "$(basename "$0") $*" in
   "glab api projects/g%2Fsub%2Fr/repository/commits/1111111") k=glcommit ;;
   "gh api repos/o/r/pulls/7/reviews --paginate") k=reviews ;;
   "gh api repos/o/r/issues/7/comments --paginate") k=comments ;;
+  "gh api graphql --paginate -f query="*" -f owner=o -f name=r -F number=7 --jq .data.repository.pullRequest.reviews.nodes") k=gqlreviews ;;
   *) echo "stub: unexpected call: $(basename "$0") $*" >&2; exit 1 ;;
 esac
 n=$(( $(cat "$CASE/.n.$k" 2>/dev/null || echo 0) + 1 ))
@@ -59,7 +60,7 @@ chmod +x "$W/bin/stub"; cp "$W/bin/stub" "$W/bin/gh"; cp "$W/bin/stub" "$W/bin/g
 export PATH="$W/bin:$PATH"
 
 # new: fresh case dir in $C; fx <file> <content>: one fixture file
-new() { C="$(mktemp -d "$W/case.XXXXXX")"; printf '[]\n' > "$C/bridges"; printf '[]\n' > "$C/statuses"; printf '[]\n' > "$C/bridges77"; printf '[]\n' > "$C/statuses77"; echo 0 > "$C/test-clock"; }
+new() { C="$(mktemp -d "$W/case.XXXXXX")"; printf '[]\n' > "$C/bridges"; printf '[]\n' > "$C/statuses"; printf '[]\n' > "$C/bridges77"; printf '[]\n' > "$C/statuses77"; printf '[]\n' > "$C/gqlreviews"; echo 0 > "$C/test-clock"; }
 fx() { printf '%s\n' "$2" > "$C/$1"; }
 # Checks that the first stderr line of a test-clock call is the announce line, then drops it.
 announced() {
@@ -348,13 +349,19 @@ echo "== requested review =="
 # A requested wait never ends QUIET inside the 10 minute floor, so a 1s settle that ends QUIET without --requested ends at the bound with it.
 CODEX='chatgpt-codex-connector[bot]'
 ghnote() { jq -cn --arg l "$1" --arg t "$2" --arg b "$3" '{user:{login:$l,type:$t},body:$b}'; }
+# gqlnode <login> <type> <state> <body> [comments]: one GraphQL review node on the head.
+gqlnode() { jq -cn --arg l "$1" --arg t "$2" --arg st "$3" --arg b "$4" --argjson c "${5:-[]}" '{databaseId:1,state:$st,body:$b,commit:{oid:env.SHA},author:{login:$l,__typename:$t},comments:{nodes:$c}}'; }
 # The status comment keeps the head sha in a hidden marker and a table row, and the receipt names the reviewed commit in prose.
 STATUS="<!-- review-state {\"commit_sha\":\"$SHA\",\"status\":\"completed\"} -->
 
 | Review | Status | Commit |
 | --- | --- | --- |
 | Code Review | Completed | \`${SHA:0:7}\` |"
-RECEIPT="<!-- review-receipt -->
+MARKER='<!-- codex-review-receipt:v1 -->'
+PROSE="Review: no major issues.
+
+**Reviewed commit:** \`${SHA:0:10}\`"
+RECEIPT="$MARKER
 
 Review: no major issues.
 
@@ -362,20 +369,28 @@ Review: no major issues.
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx reviews '[]'
 expect "without --requested a quiet settle window ends QUIET" 15 "QUIET $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --settle 1s --bound 30s
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx reviews '[]'
-expect "--requested holds a quiet wait past the same 1s settle window until BOUND" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --settle 1s --bound 4s --requested
+expect "--requested holds a quiet wait past the same 1s settle window until BOUND" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --settle 1s --bound 4s --requested --bot "$CODEX"
 new; fx mr "$(glmr running)"; fx notes '[]'
 expect "--requested holds a quiet gitlab wait until BOUND" 12 "BOUND $SHA 0" "${GL[@]}" review --sha "$SHA" --interval 1 --settle 1s --bound 4s --requested
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$STATUS")]"; fx reviews '[]'
 expect "--requested: a status comment that names the head only in a marker and a table row is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$STATUS"),$(ghnote "$CODEX" Bot "$PROSE")]"; fx reviews '[]'
+expect "--requested: a Bot comment that names the head in prose without the receipt marker is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$STATUS"),$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
-expect "--requested: a Bot comment that names the head in prose is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
+expect "--requested: a Bot comment with the receipt marker that names the head in prose is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments.1 "[$(ghnote "$CODEX" Bot "$STATUS")]"; fx comments "[$(ghnote "$CODEX" Bot "$STATUS"),$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
 expect "--requested: the receipt arriving after the status comment ends the wait" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "Reviewed commit: \`${SHA:0:7}\`")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+Reviewed commit: \`${SHA:0:7}\`")]"; fx reviews '[]'
 expect "--requested: a 7 character prefix of the head in prose is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "Reviewed commit: \`${SHA:0:6}\`")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+Reviewed commit: \`${SHA:0:6}\`")]"; fx reviews '[]'
 expect "--requested: a 6 character prefix is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "**Reviewed commit:** \`${NEW:0:10}\`")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+**Reviewed commit:** \`${NEW:0:10}\`")]"; fx reviews '[]'
 expect "--requested: a Bot comment that names another commit is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote alice User "$RECEIPT")]"; fx reviews '[]'
 expect "--requested: a comment by a non-Bot user that names the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
@@ -384,33 +399,61 @@ MULTILINE="<!-- review-state
 -->
 
 Review in progress."
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MULTILINE")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+$MULTILINE")]"; fx reviews '[]'
 expect "--requested: a multi-line hidden marker that holds the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MULTILINE
 
 $RECEIPT")]"; fx reviews '[]'
 expect "--requested: prose that follows a multi-line hidden marker is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "<!-- review-state $SHA")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+<!-- review-state $SHA")]"; fx reviews '[]'
 expect "--requested: an unterminated hidden marker that holds the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "Code Review | Pending | \`${SHA:0:7}\`")]"; fx reviews '[]'
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$MARKER
+
+Code Review | Pending | \`${SHA:0:7}\`")]"; fx reviews '[]'
 expect "--requested: a table row with no leading pipe that holds the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
 expect "--requested with --bot: a comment by an unlisted Bot is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot coderabbitai
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote codecov[bot] Bot "$RECEIPT"),$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
 expect "--requested with --bot in the [bot] form: the listed Bot's comment is LANDED, not the first Bot's" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote codecov[bot] Bot "$RECEIPT")]"; fx reviews '[]'
-expect "--requested without --bot: a Bot prose comment that names the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested
+new; expect_err "--requested on github without --bot exits 2" 2 "--requested on github needs exactly one --bot" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote chatgpt-codex-connector User "$RECEIPT")]"; fx reviews '[]'
-expect "--requested with --bot: a User account of the listed login is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
+expect "--requested with --bot: a User account of the listed login is a MISMATCH" 17 "MISMATCH $SHA chatgpt-codex-connector User" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
-expect "--requested with --bot in the plain form: the [bot] Bot account is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot chatgpt-codex-connector
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx reviews "[{\"commit_id\":\"$SHA\",\"user\":$(ghuser chatgpt-codex-connector User)}]"
-expect "--bot: a User account of the listed login's review on the head is not LANDED" 12 "BOUND $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
+expect "--requested with --bot in the plain form: the [bot] Bot account is a MISMATCH" 17 "MISMATCH $SHA $CODEX Bot" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot chatgpt-codex-connector
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx gqlreviews "[$(gqlnode chatgpt-codex-connector User COMMENTED "")]"
+expect "--bot: a User account of the listed login's review on the head is a MISMATCH" 17 "MISMATCH $SHA chatgpt-codex-connector User" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 4s --requested --bot "$CODEX"
 new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments "[$(ghnote "$CODEX" Bot "$RECEIPT")]"; fx reviews '[]'
 expect "without --requested a Bot comment that names the head does not land and the wait ends QUIET" 15 "QUIET $SHA 0" "${GH[@]}" review --sha "$SHA" --interval 1 --settle 1s --bound 30s
-new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx reviews "[{\"commit_id\":\"$SHA\",\"user\":$(ghuser "$CODEX" Bot)}]"
-expect "--requested: a Bot review on the head is LANDED" 0 "LANDED $SHA $CODEX" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx gqlreviews "[$(gqlnode chatgpt-codex-connector Bot COMMENTED "" '[{"replyTo":null}]')]"
+expect "--requested: a Bot review with an inline comment on the head is LANDED" 0 "LANDED $SHA chatgpt-codex-connector" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX"
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx gqlreviews "[$(gqlnode dana-reviewer User COMMENTED "Read the exporter change, the guard covers it.")]"
+expect "--requested: a human reviewer's body-only review on the head is LANDED" 0 "LANDED $SHA dana-reviewer" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot dana-reviewer
 new; expect_err "--requested outside review mode exits 2" 2 "--requested applies to review mode only" "${GH[@]}" pipeline --sha "$SHA" --requested
+new; expect_err "--requested on github with two --bot values exits 2" 2 "--requested on github needs exactly one --bot" "${GH[@]}" review --sha "$SHA" --requested --bot "$CODEX" --bot coderabbitai
+new; expect_err "--also-sha without --requested exits 2" 2 "--also-sha applies with --requested only" "${GH[@]}" review --sha "$SHA" --bot "$CODEX" --also-sha "$NEW"
+new; expect_err "an --also-sha value that is not hex exits 2" 2 "bad also-sha" "${GH[@]}" review --sha "$SHA" --requested --bot "$CODEX" --also-sha zzzzzzz
+ALSO64=$(printf '6%.0s' $(seq 64))
+new; expect_err "an --also-sha value of 65 hex characters exits 2" 2 "bad also-sha" "${GH[@]}" review --sha "$SHA" --requested --bot "$CODEX" --also-sha "${ALSO64}6"
+new; fx head "{\"headRefOid\":\"$SHA\"}"; fx comments '[]'; fx gqlreviews "[$(gqlnode chatgpt-codex-connector Bot COMMENTED "" '[{"replyTo":null}]' | jq -c --arg o "$ALSO64" '.commit.oid = $o')]"
+expect "--requested: a 64-character --also-sha binds a review on that commit as LANDED" 0 "LANDED $SHA chatgpt-codex-connector" "${GH[@]}" review --sha "$SHA" --interval 1 --bound 30s --requested --bot "$CODEX" --also-sha "$ALSO64"
+
+echo "== shared review table =="
+# Every row of the table the ship runner harness also runs, with one expect for both consumers.
+TABLE="$HERE/../lib/review-landing.json"
+THEAD=$(jq -r .head "$TABLE")
+for i in $(seq 0 $(($(jq '.rows | length' "$TABLE") - 1))); do
+  new; fx head "{\"headRefOid\":\"$THEAD\"}"; jq -c ".rows[$i].comments" "$TABLE" > "$C/comments"; jq -c ".rows[$i].reviews" "$TABLE" > "$C/gqlreviews"
+  name=$(jq -r ".rows[$i].name" "$TABLE"); asked=$(jq -r ".rows[$i].asked" "$TABLE"); want=$(jq -r ".rows[$i].expect" "$TABLE")
+  also=(); while IFS= read -r x; do also+=(--also-sha "$x"); done < <(jq -r ".rows[$i].runShas[]" "$TABLE")
+  case $want in landed) wrc=0 word=LANDED ;; refused) wrc=16 word=UNREVIEWED ;; not-landed) wrc=12 word=BOUND ;; mismatch) wrc=17 word=MISMATCH ;; *) wrc=x word=x ;; esac
+  run "${GH[@]}" review --sha "$THEAD" --requested --bot "$asked" --bound 4s --interval 1 ${also[@]+"${also[@]}"}
+  got=$(cat "$C/out"); lines=$(wc -l < "$C/out" | tr -d ' ')
+  { [ "$rc" = "$wrc" ] && [ "${got%% *}" = "$word" ] && [ "$lines" = 1 ]; } && ok "table: $name" || no "table: $name (exit $rc, stdout '$got', stderr '$(head -c 200 "$C/err")')"
+done
 
 echo "== gitlab review =="
 new; fx mr "$(glmr running)"; fx notes "[$(note false 2026-10-01T10:30:00.000Z coderabbitai false "$BUSY")]"

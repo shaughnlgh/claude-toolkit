@@ -1109,7 +1109,7 @@ while IFS= read -r rel; do
 done <<EOF
 $COPY_LIST
 EOF
-check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/8"
+check "copy: every COPY_SET file copies with a matching 12-character hash" "$bad/$(printf '%s\n' "$COPY_LIST" | wc -l | tr -d ' ')" "/9"
 rm -rf "$T/tree1"
 # Section 8's note write runs vault-fs.sh from the copy, under a vault config with a root folder.
 VH="$T/vfs-home" VV="$T/vfs-vault"
