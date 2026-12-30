@@ -24,7 +24,8 @@ READS = {
     'git': (('remote', 'get-url', 'origin'), ('symbolic-ref', '--short', 'refs/remotes/origin/HEAD'),
             ('branch', '--show-current'), ('rev-parse', 'HEAD'), ('rev-parse', '--verify', '--quiet', '<ref>'),
             ('rev-parse', '--path-format=absolute', '--git-common-dir'), ('rev-parse', '--show-toplevel'),
-            ('<git-dir-opt>', 'config', '--get', 'core.worktree'), ('check-ref-format', '--branch', '<branch>'),
+            ('<git-dir-opt>', 'config', '--get', 'core.worktree'), ('config', '--get-all', 'remote.origin.fetch'),
+            ('check-ref-format', '--branch', '<branch>'),
             ('ls-remote', 'origin', '<ref>'), ('ls-remote', '--tags', 'origin'), ('worktree', 'list', '--porcelain'),
             ('status', '--porcelain', '-uall', '-z', '--', '<pathspecs>'), ('ls-tree', '-r', '--name-only', '<ref>', '--', '<paths>'),
             ('ls-tree', '--name-only', '<ref>', '--') + TEMPLATE_DIRS,
@@ -39,7 +40,8 @@ READS = {
               ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-commit', '--key', '<name>', '--repo', '<abs>', '--history', '--format', 'json'),
               ('get', '--plan', '<slug>', '--kind', 'ship-post-merge-state', '--key', '<sha>', '--key', '<name>', '--repo', '<abs>', '--format', 'json'),
-              ('get', '--plan', '<slug>', '--kind', 'seat-worktree', '--repo', '<abs>', '--history', '--format', 'json')),
+              ('get', '--plan', '<slug>', '--kind', 'seat-worktree', '--repo', '<abs>', '--history', '--format', 'json'),
+              ('get', '--plan', '<slug>', '--kind', 'module-checkout', '--repo', '<abs>', '--history', '--format', 'json')),
 }
 # The git calls state.py makes on its own to resolve --repo. A suite case holds the state child's git calls to this list.
 STATE_GIT_READS = (('-C', '<abs>', 'rev-parse', '--path-format=absolute', '--git-common-dir'),

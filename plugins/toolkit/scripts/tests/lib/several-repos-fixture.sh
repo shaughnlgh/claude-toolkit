@@ -4,10 +4,9 @@
 #   projects/<repo>      a main checkout on main with a bare origin at origins/<repo>.git and origin/HEAD set to main,
 #                        for SR_REPO1 (shop) and SR_REPO2 (payments)
 #   projects/<repo>/.claude/worktrees/<SR_PLAN>   the plan worktree on that repo's plan branch
-#   vault/plan - <SR_PLAN>.md   a plan note whose repos: names both repos and whose Plan Changes During Execution
-#                        section holds one Seat: worktree line per repo
+#   vault/plan - <SR_PLAN>.md   a plan note whose repos: names both repos
 # and sets SR_PROJECTS, SR_PLAN, SR_NOTE, SR_REPO1, SR_REPO2, SR_MAIN1, SR_MAIN2, SR_WT1, SR_WT2, SR_BRANCH1, SR_BRANCH2.
-# Returns non-zero when a step fails or the projects root sits inside a checkout.
+# It records no worktree fact. Returns non-zero when a step fails or the projects root sits inside a checkout.
 
 # $1 main checkout, $2 bare origin, $3 plan branch, $4 worktree
 _sr_repo() {
@@ -48,10 +47,18 @@ repos:
 # Plan: $SR_PLAN
 
 ## Plan Changes During Execution
-
-Seat: worktree $SR_WT1
-Seat: worktree $SR_WT2
 EOF
+}
+
+# Optional, after several_repos_fixture: several_repos_facts <session id> <scratchpad> records each repo's worktree fact through
+# worktree-fact.py record as that session, under the caller's TOOLKIT_STATE_DIR.
+several_repos_facts() {
+  local wf out
+  wf="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)/worktree-fact.py"
+  out="$(CLAUDE_CODE_SESSION_ID="$1" python3 -I "$wf" record --scratchpad "$2" --plan "$SR_PLAN" --path "$SR_WT1" --branch "$SR_BRANCH1")" \
+    && [ "${out%% *}" = RECORDED ] \
+    && out="$(CLAUDE_CODE_SESSION_ID="$1" python3 -I "$wf" record --scratchpad "$2" --plan "$SR_PLAN" --path "$SR_WT2" --branch "$SR_BRANCH2")" \
+    && [ "${out%% *}" = RECORDED ]
 }
 
 # Optional, after several_repos_fixture: <name> becomes a repo under the projects root with a plan worktree, no note line, and SR_MOD_MAIN, SR_MOD_WT and SR_MOD_BRANCH set.

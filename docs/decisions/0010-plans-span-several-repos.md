@@ -4,7 +4,7 @@ summary: A plan note whose repo set holds two or more repos runs from a session 
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-01
+last_reviewed: 2026-12-30
 ---
 
 # 0010. Plans span several repos
@@ -16,6 +16,8 @@ Status: Accepted
 Amended by [0018](0018-seat-run-covers-several-repos.md), which has the seat run cover every repo.
 
 Amended by [0024](0024-seat-run-before-push.md), which replaces the first-pass bullet's open PR or MR for a repo set with deferred steps: every repo commits first, one seat run covers them all, and then every PR or MR opens.
+
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the lead ready and record each repo's worktree from the projects root, so section 2b adopts those worktrees and opens none.
 
 ## Context
 

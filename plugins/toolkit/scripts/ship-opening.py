@@ -147,18 +147,6 @@ def text_key(fm: dict, key: str) -> str:
     return v.strip() if isinstance(v, str) else ''
 
 
-def several_seat_lines(body: str) -> list:
-    # A several-repos note names each repo's worktree on its own line, written by execute-flow section 2b.
-    lines, inside = [], False
-    for line in body.split('\n'):
-        if line.startswith('## '):
-            inside = line.strip() == '## Plan Changes During Execution'
-            continue
-        if inside and line.startswith('Seat: worktree '):
-            lines.append(line[len('Seat: worktree '):].split(', holder', 1)[0].strip())
-    return lines
-
-
 def state_get(args: tuple) -> list:
     code, out, err = OBS.read('state', HERE, args)
     try:
@@ -263,26 +251,47 @@ def repo_set(fm: dict, cwd: str, plan: str) -> tuple:
     return blocks, True, cwd
 
 
+def current_value(rows: list) -> dict:
+    cur = None
+    # As worktree-fact.py of reads it: a withdrawal counts only from the session that wrote the current fact.
+    for r in rows:
+        if r.get('withdrawn') != 1:
+            cur = r
+        elif cur is not None and r.get('session') == cur.get('session'):
+            cur = None
+    return json.loads(cur['value']) if cur else {}
+
+
 def seat_fact(ctx: dict, main: str) -> str:
     if main not in ctx['facts']:
-        cur = None
-        # As worktree-fact.py of reads it: a withdrawal counts only from the session that wrote the current fact.
-        for r in state_get(('get', '--plan', ctx['plan'], '--kind', 'seat-worktree', '--repo', main, '--history', '--format', 'json')):
-            if r.get('withdrawn') != 1:
-                cur = r
-            elif cur is not None and r.get('session') == cur.get('session'):
-                cur = None
-        ctx['facts'][main] = str((json.loads(cur['value']) if cur else {}).get('worktree') or '')
+        rows = state_get(('get', '--plan', ctx['plan'], '--kind', 'seat-worktree', '--repo', main, '--history', '--format', 'json'))
+        ctx['facts'][main] = str(current_value(rows).get('worktree') or '')
     return ctx['facts'][main]
 
 
-def top_root(b: dict, ctx: dict, several: bool):
+def module_fact_refusal(ctx: dict, m: dict) -> tuple | None:
+    """REFUSED_MODULE naming the package unless the fact the lead recorded names the derived root."""
+    name, root = m['name'], m['root']
+    if m['kind'] == 'external':
+        got = seat_fact(ctx, m['main'])
+        if got != root:
+            return ('REFUSED_MODULE', '%s: the worktree fact of %s names %s, not %s: the lead readies and records it by plan-guide Readying the '
+                    'worktree with worktree-fact.py ready --repo' % (name, m['main'], got or 'no worktree', root))
+        return None
+    key = json.dumps([name], separators=(',', ':'))
+    if m['main'] not in ctx['modfacts']:
+        ctx['modfacts'][m['main']] = state_get(('get', '--plan', ctx['plan'], '--kind', 'module-checkout', '--repo', m['main'], '--history',
+                                                '--format', 'json'))
+    got = str(current_value([r for r in ctx['modfacts'][m['main']] if r.get('key') == key]).get('path') or '')
+    if got != root:
+        return ('REFUSED_MODULE', '%s: the module checkout fact names %s, not %s: the lead records it with worktree-fact.py record --module '
+                'after the execute report' % (name, got or 'no checkout', root))
+    return None
+
+
+def top_root(b: dict, ctx: dict):
     main = b['main']
-    if several:
-        lines = [p for p in ctx['lines'] if p.startswith(main + '/') or os.path.realpath(p).startswith(os.path.realpath(main) + os.sep)]
-        path = lines[-1] if lines else ''
-    else:
-        path = seat_fact(ctx, main)
+    path = seat_fact(ctx, main)
     if not path:
         return main, False
     if not OBS.seat_path_ok(main, path):
@@ -292,7 +301,7 @@ def top_root(b: dict, ctx: dict, several: bool):
 
 def make_worktree(several: bool) -> str:
     if several:
-        return 'the lead makes a worktree by execute-flow section 2b, which writes its per-repo Seat line'
+        return 'the lead readies and records it by plan-guide Readying the worktree with worktree-fact.py ready --repo'
     return 'the session that readies the worktree records its worktree fact by plan-guide Readying the worktree or execute-flow section 2a'
 
 
@@ -678,7 +687,7 @@ def run_block(ctx: dict, b: dict) -> dict:
     soft = None
     try:
         if b['kind'] == 'top':
-            rec['root'], b['has_seat'] = top_root(b, ctx, ctx['several'])
+            rec['root'], b['has_seat'] = top_root(b, ctx)
             rec['worktree'] = rec['root'] if rec['root'] != b['main'] else ''
             b['home'], cwd = b['main'], rec['root']
         else:
@@ -696,6 +705,8 @@ def run_block(ctx: dict, b: dict) -> dict:
                 if not cwd or not os.path.exists(os.path.join(cwd, '.git')):
                     raise Stop(ref['code'], ref['detail'])
             b['home'] = m['main'] if m['kind'] == 'external' else cwd
+            if not ref and ctx['ask'] == 'ship':
+                soft = module_fact_refusal(ctx, m)
         if not rec['branch']:
             raise Stop('NO_BRANCH', '%s has a blank branch' % rec['name'])
         rec['head'] = (git_ok(cwd, 'rev-parse', 'HEAD') or '').strip()
@@ -735,7 +746,7 @@ def run_block(ctx: dict, b: dict) -> dict:
                 raise Stop(*found)
             if not b['has_seat']:
                 raise Stop('NO_WORKTREE', '%s, so the main checkout gets no ship pass: %s' % (
-                    'the note records no Seat line for this repo' if ctx['several'] else 'no worktree fact is recorded for this plan',
+                    'no worktree fact is recorded for this repo' if ctx['several'] else 'no worktree fact is recorded for this plan',
                     make_worktree(ctx['several'])))
         elif soft and rec['startAt'] != 'release':
             raise Stop(*soft)
@@ -798,14 +809,13 @@ def open_ask(args, base: dict) -> tuple:
     cwd = os.path.realpath(os.getcwd())
     blocks, several, projects_root = repo_set(fm, cwd, plan)
     base['several'] = several
-    ctx = {'fm': fm, 'ask': args.ask, 'plan': plan, 'status': status, 'several': several, 'facts': {},
-           'lines': several_seat_lines(body) if several else []}
+    ctx = {'fm': fm, 'ask': args.ask, 'plan': plan, 'status': status, 'several': several, 'facts': {}, 'modfacts': {}}
     tops = [b for b in blocks if b['kind'] == 'top']
     project = next((b for b in tops if b['member'] == text_key(fm, 'repo')), tops[0])
     mods = [b for b in blocks if b['kind'] == 'module']
     if mods:
         project['stopsAtMr'] = True
-        wt, _ = top_root(project, ctx, several)
+        wt, _ = top_root(project, ctx)
         roots = OBS.module_roots(project['main'], wt if wt != project['main'] else None, projects_root, [b['module'] for b in mods], plan)
         for b, m in zip(mods, roots):
             b['module'] = m
@@ -814,7 +824,7 @@ def open_ask(args, base: dict) -> tuple:
     for b in blocks:
         if b['kind'] == 'top':
             try:
-                pre_roots.append(top_root(b, ctx, several)[0])
+                pre_roots.append(top_root(b, ctx)[0])
             except Stop:
                 pre_roots.append(None)
         else:

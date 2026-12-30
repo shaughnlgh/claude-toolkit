@@ -49,14 +49,14 @@ TIMED_FIELDS = {"run_id": {"type": "token"}, "started_at": {"type": "timestamp"}
 OUTCOMES = {
     "WROTE": 0, "READ": 0, "KINDS": 0, "AT": 0, "ENV_OK": 0, "BACKED_UP": 0, "PRUNED": 0, "DOWNGRADED": 0, "UPGRADED": 0, "SET_ASIDE": 0,
     "REFUSED_KIND": 10, "REFUSED_VALUE": 11, "REFUSED_WRITER": 12, "BUSY": 13, "SCHEMA_NEWER": 14, "REFUSED_LOCATION": 15,
-    "REFUSED_TARGET": 16, "REFUSED_OPEN": 17, "ENV_OLD": 18, "NEEDS_SETUP": 19, "USAGE": 2, "ENV": 3,
+    "REFUSED_TARGET": 16, "REFUSED_OPEN": 17, "ENV_OLD": 18, "NEEDS_SETUP": 19, "READ_FAILED": 20, "USAGE": 2, "ENV": 3,
 }
 EVERY = ("ENV_OLD", "USAGE", "ENV")
-WRITE_CODES = ("WROTE", "REFUSED_KIND", "REFUSED_VALUE", "REFUSED_WRITER", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "NEEDS_SETUP")
+WRITE_CODES = ("WROTE", "REFUSED_KIND", "REFUSED_VALUE", "REFUSED_WRITER", "BUSY", "SCHEMA_NEWER", "REFUSED_LOCATION", "NEEDS_SETUP", "READ_FAILED")
 SUBCOMMANDS = {
     "put": WRITE_CODES,
     "withdraw": WRITE_CODES,
-    "get": ("READ", "REFUSED_KIND", "REFUSED_VALUE", "BUSY", "REFUSED_LOCATION", "NEEDS_SETUP"),
+    "get": ("READ", "REFUSED_KIND", "REFUSED_VALUE", "BUSY", "REFUSED_LOCATION", "NEEDS_SETUP", "READ_FAILED"),
     "kinds": ("KINDS", "REFUSED_KIND"),
     "where": ("AT", "BUSY", "REFUSED_LOCATION", "NEEDS_SETUP"),
     "check-env": ("ENV_OK",),
@@ -213,6 +213,10 @@ KINDS: dict = {
     # repo holds the main checkout of the worktree's repo, so the latest view keeps one fact per plan and main checkout.
     "seat-worktree": {"label": "Plan worktree", "writers": ["script"], "plan": "required", "repo": "required", "key": [], "timed": False, "version": 1,
                       "session": "env", "forms": {1: {"worktree": {"type": "text"}}}},
+    # A module checkout nested in a plan worktree: repo is the project's main checkout, within the top-level worktree that holds path.
+    "module-checkout": {"label": "Plan module checkout", "writers": ["script"], "plan": "required", "repo": "required", "key": ["package"],
+                        "timed": False, "version": 1, "session": "env",
+                        "forms": {1: {"package": {"type": "text"}, "path": {"type": "text"}, "branch": {"type": "text"}, "within": {"type": "text"}}}},
     # The latest workflow run of one family for a plan. Only run-files.py record writes it, and a fresh launch withdraws it first.
     "workflow-run": {"writers": ["script"], "plan": "required", "repo": "empty", "key": ["family"], "timed": False, "version": 1,
                      "session": "env", "label": "Workflow run",
@@ -646,6 +650,7 @@ def check_fact(kind, plan, repo, value):
 
 # A RECORD_ONLY kind has one in-process writer and refuses a command-line put. Only a kind a guard reads also needs that writer to prompt.
 RECORD_ONLY = {"seat-worktree": ("worktree-fact.py record", "which asks the user"),
+               "module-checkout": ("worktree-fact.py record --module", "which asks the user"),
                "workflow-run": ("run-files.py record", "which a flow runs at each workflow launch"),
                "direct-step": ("direct-steps.py put", "which a straight to execute session runs for each step and changed file"),
                "direct-changed-path": ("direct-steps.py put", "which a straight to execute session runs for each step and changed file")}
@@ -892,8 +897,17 @@ def check_location():
         raise Refused("REFUSED_LOCATION", "state folder %s is inside the vault %s" % (state_dir(), vault))
 
 
+GIT_READ_SECONDS = 20  # every state.py git read, so a hung git never blocks a caller
+
+
 def git_out(*args):
-    found = subprocess.run(["git"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    seam = os.environ.get("TOOLKIT_STATE_GIT_SECONDS", "") if test_seams_on() else ""
+    secs = int(seam) if re.fullmatch(r"[0-9]{1,6}", seam) and int(seam) > 0 else GIT_READ_SECONDS
+    try:
+        found = subprocess.run(["git"] + list(args), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, universal_newlines=True, timeout=secs)
+    except subprocess.TimeoutExpired:
+        raise Refused("READ_FAILED", "git %s passed its %d second bound" % (" ".join(args), secs))
     return found.stdout.strip() if found.returncode == 0 else ""
 
 

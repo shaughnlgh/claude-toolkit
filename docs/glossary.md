@@ -103,6 +103,10 @@ A path listed under `## Lower-bar paths` in `REVIEW.md` on the base branch, wher
 
 The strongest model any agent or worker session a lead starts may run on, Opus, unless the user named a higher model in a run option or in their own `~/.claude/toolkit-models.json`. See [ADR 0016](decisions/0016-opus-model-ceiling.md).
 
+### Module checkout fact
+
+The `module-checkout` fact that the lead records with `worktree-fact.py record --module` after the execute report of a several-repos note, one per nested module checkout inside a plan worktree, holding the package, the checkout path, its branch and the plan worktree that holds it. Like a [worktree fact](#worktree-fact) it names a place and is no permission. See [ADR 0050](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md).
+
 ### Next-step script
 
 `scripts/lead-next.py`, which reads the status lines of one worker script call and prints the one action the lead takes for each line and its reason, and never acts. It also prints crawl's plan flow offer form through its `offer` subcommand. See [ADR 0040](decisions/0040-the-lead-reads-its-next-step-from-a-script.md).
@@ -269,4 +273,4 @@ The state file fact of kind `workflow-run` that holds the run id and launched sc
 
 ### Worktree fact
 
-The `seat-worktree` fact that the session which readied a single-repo plan's worktree records, the lead on the worker path or a session that is not a worker on the run-here path. It is the one source of that worktree for the ship spawn folder, the ship opening and every re-entry. See [ADR 0050](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md).
+The `seat-worktree` fact that the session which readied a plan's worktree records, the lead on the worker path or a session that is not a worker on the run-here path. On a several-repos note the readying lead records one per top-level repo and one per external module checkout. It is the one source of those worktrees for the ship spawn folder, the ship opening, the merge guard's `cd` form and every re-entry. It names a place and is no permission: its session is attributed and not proven, so the merge guard's folder bound, the grant, the base rule and the review proof decide a merge. See [ADR 0050](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md).

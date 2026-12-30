@@ -4,7 +4,7 @@ summary: A worker's merge grant is the lead's own worker-spawn.sh --merge call a
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-06
+last_reviewed: 2026-12-30
 ---
 
 # 0028. Merge grant comes from the lead's spawn call
@@ -20,6 +20,8 @@ Amended by [0042](0042-the-lead-reads-back-the-users-typed-words.md), which repl
 Amended by [0043](0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md), which takes the ship spawn's folder, and so the merge folder bound, from the lead's worktree fact.
 
 Amended when the spawn's STARTED line gained the worker's full session id after its name, so the grant matches the full id and the first 8 characters serve only as a search prefix.
+
+Amended by [0052](0052-the-merge-grant-is-read-in-a-window-at-the-spawn-offset.md), which has the guard read the spawn call only in a window of the lead transcript at the offset that `worker-spawn.sh` writes into the first prompt, and take the plan and the note from that call.
 
 ## Context
 

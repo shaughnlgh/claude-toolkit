@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic suite for the execute-flow section 2a, 2b and 11b command forms and the ship-runner commit stage's staged-removal read.
 # Each command is kept as the template text the skill or the runner writes, checked verbatim against its source, filled with fixture
-# values and run on fixture repos under mktemp -d. Needs git, jq and python3. No network.
+# values and run on fixture repos under mktemp -d. The worktree commands are the run: lines worktree-fact.py ready --repo prints for a
+# several-repos note, run in order. Needs git, jq and python3. No network.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,6 +10,7 @@ SKILL="$HERE/../../../skills/execute-flow/SKILL.md"
 SHIP="$HERE/../../../skills/ship-flow/SKILL.md"
 GUIDE="$HERE/../../../skills/plan-guide/SKILL.md"
 CAP="$HERE/../../slice-capture.py"
+WF="$HERE/../../worktree-fact.py"
 RUNNER="$HERE/../../../workflows/ship-runner.js"
 PASS=0; FAIL=0
 ok() { printf '  PASS  %s\n' "$1"; PASS=$((PASS+1)); }
@@ -17,7 +19,7 @@ no() { printf '  FAIL  %s\n' "$1"; FAIL=$((FAIL+1)); }
 T="$(cd "$(mktemp -d -t several.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 printf '[user]\n\temail = t@t.invalid\n\tname = t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$T/gitconfig"
-export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$T"
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$T" TOOLKIT_STATE_DIR="$T/state"
 
 # fill: a template, then '<token>=value' pairs, replaced in order.
 fill() { python3 -c 'import sys
@@ -28,6 +30,28 @@ for a in sys.argv[2:]:
 sys.stdout.write(s)' "$@"; }
 # runin: run a filled command in a directory, keeping stdout in OUT and the exit code in RC.
 runin() { OUT="$(cd "$1" && bash -c "$2" 2>"$T/err")"; RC=$?; }
+# rnote <file> <plan> <branch> <repo> <repo> [<frontmatter line>...]: a several-repos note on the two repos with the extra lines.
+rnote() {
+  local f=$1 plan=$2 branch=$3 a=$4 b=$5
+  shift 5
+  {
+    printf -- '---\nplan: %s\nrepo: %s\nstatus: in-progress\nbranch: %s\n' "$plan" "$a" "$branch"
+    [ $# -eq 0 ] || printf '%s\n' "$@"
+    printf 'repos:\n  - repo: %s\n  - repo: %s\n---\n# Plan: %s\n' "$a" "$b" "$plan"
+  } > "$f"
+}
+# ready_lines <projects root> <note> <repo>: worktree-fact.py ready --for lead --repo, keeping its lines in READY and its exit in RC.
+ready_lines() { READY="$(python3 -I "$WF" ready --for lead --note "$2" --cwd "$1" --repo "$3" 2>"$T/err")"; RC=$?; }
+# ready_run: ready_lines, then each run: line it printed, in order, from the projects root. A failed line stops the rest with RC set.
+ready_run() {
+  local l
+  ready_lines "$@"
+  [ "$RC" -eq 0 ] || return 0
+  while IFS= read -r l; do
+    runin "$1" "$l"
+    [ "$RC" -eq 0 ] || return 0
+  done < <(printf '%s\n' "$READY" | sed -n 's/^run: //p')
+}
 
 T_ROOT='git rev-parse --path-format=absolute --git-common-dir'
 T_GITDIR="test -d '<projects root>/<repo>/.git'"
@@ -38,10 +62,6 @@ T_ORIGIN='git remote get-url origin'
 T_RULES="find CLAUDE.md AGENTS.md .claude/rules -name '*.md'"
 T_HOOKS="jq -c '.hooks // {}'"
 T_HEAD='git symbolic-ref --short refs/remotes/origin/HEAD'
-T_FETCH="cd '<main>' && git fetch origin '<base>'"
-T_ADD="cd '<main>' && git worktree add --no-track -b '<branch>' '<main>/.claude/worktrees/<name>' 'origin/<base>'"
-T_FETCH1="cd '<main>' && git fetch origin '<branch>'"
-T_ADD1="cd '<main>' && git worktree add '<main>/.claude/worktrees/<name>' '<branch>'"
 T_WRM="git worktree remove '<worktree>'"
 IFS= read -r T_BRD <<'EOF'
 if ! wt=$(git worktree list --porcelain) || ! gd=$(git rev-parse --git-common-dir) || ! rb=$(find "$gd" -maxdepth 4 -path '*/rebase-*/head-name' -exec cat {} +); then echo 'cleanup guard: the worktree list or the rebase state could not be read'; false; elif grep -qxF 'branch refs/heads/<branch>' <<<"$wt"; then echo 'cleanup guard: <branch> is still checked out'; false; elif grep -qxF 'refs/heads/<branch>' <<<"$rb"; then echo 'cleanup guard: <branch> is being rebased'; false; else git update-ref --no-deref -d 'refs/heads/<branch>' <head sha>; fi
@@ -59,13 +79,13 @@ T_MFETCH_BRANCH="git fetch origin '<branch>'"
 T_MSWITCH="git switch '<branch>'"
 T_MFETCH_BASE="git fetch origin '<base>'"
 T_MNEW="git switch --no-track -c '<branch>' 'origin/<base>'"
+T_MSETBR="git remote set-branches --add origin '<b>'"
 T_STATUS="git -c core.quotePath=false status --porcelain -uall -- ':(exclude,top).claude/worktrees/' ':(exclude,top)<path>/'"
-T_BASEWARN="git for-each-ref --sort=-committerdate --sort=-symref --count=2 --format='%(refname:lstrip=3) %(symref:lstrip=3) %(objectname) %(committerdate:relative)' refs/remotes/origin"
 T_REMOVED='git -c core.quotePath=false diff --cached --no-renames --name-only --diff-filter=D'
 
 missing=""
-for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" "$T_FETCH" "$T_ADD" "$T_FETCH1" "$T_ADD1" "$T_LIST" \
-  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_STATUS" "$T_BASEWARN"; do
+for t in "$T_ROOT" "$T_GITDIR" "$T_LOCK" "$T_ORIGIN" "$T_RULES" "$T_HOOKS" "$T_HEAD" \
+  "$T_PROBE" "$T_PAYLOAD" "$T_MFETCH_BRANCH" "$T_MSWITCH" "$T_MFETCH_BASE" "$T_MNEW" "$T_MSETBR" "$T_STATUS"; do
   grep -qF -- "$t" "$SKILL" || missing="$missing [$t]"
 done
 for t in "$T_WRM" "$T_BRD" "$T_BRC" "$T_NOHEAD" "$T_ORDER" "$T_RDEL"; do  # ship-flow section 9 cleanup commands
@@ -143,18 +163,17 @@ runin "$R/alpha" "$T_HOOKS '.claude/settings.json'"
 HOOKS="$OUT"
 printf '%s' "$HOOKS" | jq -e 'has("PreToolUse")' >/dev/null 2>&1 && ok "the hooks read prints an object with a PreToolUse entry" || no "hooks read (rc=$RC): $HOOKS"
 
-# worktree: run the cut case commands in a main checkout and print the branch line of the new worktree's entry.
+# worktree <repo or package> <main under R>: run the cut case lines ready prints and print the branch line of the new worktree's entry.
+rnote "$T/plan-fixture.md" "$PLAN" "$BRANCH" alpha beta modules: '  - name: acme/module-ship' '    path: vendor/acme/module-ship'
 worktree() {
-  local main="$1" default
-  runin "$main" "$T_HEAD"; default="${OUT#origin/}"
-  runin "$main" "$(fill "$T_FETCH" "<main>=$main" "<base>=$default")"
-  runin "$main" "$(fill "$T_ADD" "<main>=$main" "<branch>=$BRANCH" "<name>=$PLAN" "<base>=$default")"
-  runin "$main" "$T_LIST"
-  printf '%s\n' "$OUT" | awk -v w="$main/.claude/worktrees/$PLAN" '$0 == "worktree " w {f=1; next} /^worktree /{f=0} f && /^branch /{print $2}'
+  ready_run "$R" "$T/plan-fixture.md" "$1"
+  runin "$R/$2" "$T_LIST"
+  printf '%s\n' "$OUT" | awk -v w="$R/$2/.claude/worktrees/$PLAN" '$0 == "worktree " w {f=1; next} /^worktree /{f=0} f && /^branch /{print $2}'
 }
-for repo in alpha beta mods/ship; do
-  got="$(worktree "$R/$repo")"
-  [ "$got" = "refs/heads/$BRANCH" ] && ok "the worktree commands give $repo a $PLAN worktree on refs/heads/$BRANCH" || no "$repo worktree branch: $got $(cat "$T/err")"
+for pair in alpha:alpha beta:beta acme/module-ship:mods/ship; do
+  got="$(worktree "${pair%%:*}" "${pair#*:}")"
+  [ "$got" = "refs/heads/$BRANCH" ] && ok "the run: lines of ready --repo ${pair%%:*} give ${pair#*:} a $PLAN worktree on refs/heads/$BRANCH" \
+    || no "${pair#*:} worktree branch: $got $(cat "$T/err")"
 done
 
 AW="$R/alpha/.claude/worktrees/$PLAN"
@@ -180,6 +199,27 @@ runin "$PAY" "$(fill "$T_MSWITCH" "<branch>=$BRANCH")"
 { [ "$(git -C "$PAY" branch --show-current)" = "$BRANCH" ] && [ "$(git -C "$PAY" rev-parse HEAD)" = "$(git --git-dir="$T/origins/pay.git" rev-parse "$BRANCH")" ]; } \
   && ok "the existing-branch module commands put module-pay on the branch origin holds" || no "module-pay branch (rc=$RC): $(cat "$T/err")"
 
+# A single-branch module clone needs the set-branches line before each fetch, and a full clone does not.
+SB="$T/single"; mkdir -p "$SB"
+git clone -q --single-branch --branch main "$T/origins/pay.git" "$SB/pay"
+runin "$SB/pay" "$(fill "$T_MSETBR" "<b>=$BRANCH")"
+runin "$SB/pay" "$(fill "$T_MFETCH_BRANCH" "<branch>=$BRANCH")"
+runin "$SB/pay" "$(fill "$T_MSWITCH" "<branch>=$BRANCH")"
+{ [ "$RC" -eq 0 ] && [ "$(git -C "$SB/pay" branch --show-current)" = "$BRANCH" ] && [ "$(git -C "$SB/pay" rev-parse HEAD)" = "$(git --git-dir="$T/origins/pay.git" rev-parse "$BRANCH")" ]; } \
+  && ok "the set-branches, fetch and switch module commands put a single-branch module clone on the branch origin holds" || no "single-branch module branch (rc=$RC): $(cat "$T/err")"
+git -C "$T/origins/tax.git" branch release main
+git clone -q --single-branch --branch main "$T/origins/tax.git" "$SB/tax"
+runin "$SB/tax" "$(fill "$T_MSETBR" "<b>=release")"
+runin "$SB/tax" "$(fill "$T_MFETCH_BASE" "<base>=release")"
+runin "$SB/tax" "$(fill "$T_MNEW" "<branch>=$BRANCH" "<base>=release")"
+{ [ "$RC" -eq 0 ] && [ "$(git -C "$SB/tax" branch --show-current)" = "$BRANCH" ] && [ "$(git -C "$SB/tax" rev-parse HEAD)" = "$(git --git-dir="$T/origins/tax.git" rev-parse release)" ]; } \
+  && ok "the set-branches, fetch and new-branch module commands cut a single-branch module clone from the base tip" || no "single-branch module cut (rc=$RC): $(cat "$T/err")"
+git clone -q "$T/origins/pay.git" "$SB/full"
+runin "$SB/full" "$(fill "$T_MFETCH_BRANCH" "<branch>=$BRANCH")"
+runin "$SB/full" "$(fill "$T_MSWITCH" "<branch>=$BRANCH")"
+{ [ "$RC" -eq 0 ] && [ "$(git -C "$SB/full" branch --show-current)" = "$BRANCH" ]; } \
+  && ok "a full module clone reaches the branch with no set-branches line" || no "full module clone branch (rc=$RC): $(cat "$T/err")"
+
 printf 'alpha-new\n' > "$AW/a.txt"
 printf 'pay-change\n' >> "$PAY/README"
 printf 'tax-change\n' >> "$TAX/README"
@@ -203,15 +243,15 @@ git clone -q "$T/origins/dev.git" "$R/dev"
 DEV="$R/dev"
 runin "$DEV" "$T_HEAD"
 [ "$OUT" = "origin/main" ] && ok "the fixture origin's default branch is main" || no "dev origin head: $OUT"
-runin "$DEV" "$(fill "$T_FETCH" "<main>=$DEV" "<base>=develop")"
-runin "$DEV" "$(fill "$T_ADD" "<main>=$DEV" "<branch>=worktree-based" "<name>=based" "<base>=develop")"
+rnote "$T/plan-based.md" based "" dev beta 'base_branch: develop'
+ready_run "$R" "$T/plan-based.md" dev
 BW="$DEV/.claude/worktrees/based"
 { [ -n "$(git -C "$BW" rev-parse HEAD)" ] && [ "$(git -C "$BW" rev-parse HEAD)" = "$(git -C "$DEV" rev-parse origin/develop)" ]; } \
-  && ok "the base-branch commands cut the worktree at origin/develop" || no "base worktree head (rc=$RC): $(cat "$T/err")"
+  && ok "the run: lines for a named base branch cut the worktree at origin/develop" || no "base worktree head (rc=$RC): $READY $(cat "$T/err")"
 git -C "$BW" merge-base --is-ancestor origin/develop HEAD \
   && ok "origin/develop is an ancestor of the base-branch worktree's HEAD" || no "develop ancestor check failed in base worktree"
-runin "$DEV" "$(fill "$T_FETCH" "<main>=$DEV" "<base>=main")"
-runin "$DEV" "$(fill "$T_ADD" "<main>=$DEV" "<branch>=worktree-host" "<name>=host" "<base>=main")"
+rnote "$T/plan-host.md" host "" dev beta
+ready_run "$R" "$T/plan-host.md" dev
 git -C "$DEV/.claude/worktrees/host" merge-base --is-ancestor origin/develop HEAD
 [ "$?" -eq 1 ] && ok "a worktree cut from origin/main fails the origin/develop ancestor check" || no "host-default worktree passed the develop ancestor check"
 
@@ -351,10 +391,10 @@ SOLO="$R/solo"; SW="$SOLO/.claude/worktrees"
 ORIGIN_MAIN="$(git --git-dir="$T/origins/solo.git" rev-parse main)"
 solo_state() { printf '%s:%s' "$(git -C "$SOLO" branch --show-current)" "$(git -C "$SOLO" status --porcelain -- ':(exclude,top).claude/worktrees/')"; }
 SOLO_BEFORE="$(solo_state)"
-runin "$SOLO" "$(fill "$T_FETCH" "<main>=$SOLO" "<base>=main")"
-runin "$SOLO" "$(fill "$T_ADD" "<main>=$SOLO" "<branch>=worktree-cut" "<name>=cut" "<base>=main")"
+rnote "$T/plan-cut.md" cut "" solo beta
+ready_run "$R" "$T/plan-cut.md" solo
 { [ "$(git -C "$SW/cut" branch --show-current)" = worktree-cut ] && [ "$(git -C "$SW/cut" rev-parse HEAD)" = "$ORIGIN_MAIN" ]; } \
-  && ok "the cut case puts the worktree on worktree-<name> at the origin default branch's sha" || no "cut worktree (rc=$RC): $(cat "$T/err")"
+  && ok "the cut case puts the worktree on worktree-<name> at the origin default branch's sha" || no "cut worktree (rc=$RC): $READY $(cat "$T/err")"
 git -C "$SOLO" rev-parse --verify -q refs/heads/worktree-cut >/dev/null 2>&1 \
   && ! git -C "$SOLO" rev-parse --abbrev-ref 'worktree-cut@{upstream}' >/dev/null 2>&1 \
   && ok "the cut case's new branch has no upstream" || no "the cut branch has an upstream"
@@ -364,14 +404,15 @@ git -C "$SOLO" rev-parse --verify -q refs/heads/worktree-cut >/dev/null 2>&1 \
 # The branch reaches origin after the clone, so only the fetch can give the clone its remote-tracking ref.
 git -C "$T/seed/solo" push -q "$T/origins/solo.git" feat/only-origin
 git -C "$SOLO" rev-parse --verify -q refs/remotes/origin/feat/only-origin >/dev/null 2>&1 && no "the clone already holds origin/feat/only-origin before the fetch" || ok "the clone holds no origin/feat/only-origin before the first case's fetch"
-runin "$SOLO" "$(fill "$T_FETCH1" "<main>=$SOLO" "<branch>=feat/only-origin")"
-runin "$SOLO" "$(fill "$T_ADD1" "<main>=$SOLO" "<branch>=feat/only-origin" "<name>=first")"
+rnote "$T/plan-first.md" first feat/only-origin solo beta
+ready_run "$R" "$T/plan-first.md" solo
 { [ "$(git -C "$SW/first" branch --show-current)" = feat/only-origin ] && [ "$(git -C "$SW/first" rev-parse HEAD)" = "$(git --git-dir="$T/origins/solo.git" rev-parse feat/only-origin)" ]; } \
-  && ok "the first case puts a branch that exists only on origin in the worktree at the origin sha" || no "first-case worktree (rc=$RC): $(cat "$T/err")"
+  && ok "the first case puts a branch that exists only on origin in the worktree at the origin sha" || no "first-case worktree (rc=$RC): $READY $(cat "$T/err")"
 
-runin "$SOLO" "$(fill "$T_ADD1" "<main>=$SOLO" "<branch>=main" "<name>=twice")"
-{ [ "$RC" -ne 0 ] && [ ! -e "$SW/twice" ] && grep -qE 'is already (checked out|used by worktree)' "$T/err"; } \
-  && ok "git worktree add of the branch the main checkout sits on is refused as already checked out and creates no directory" || no "second checkout of main (rc=$RC): $(cat "$T/err")"
+rnote "$T/plan-twice.md" twice main solo beta
+ready_lines "$R" "$T/plan-twice.md" solo
+{ [ "$RC" -ne 0 ] && [ "${READY%% *}" = BRANCH_IN_MAIN ] && [ ! -e "$SW/twice" ]; } \
+  && ok "ready for the branch the main checkout sits on refuses with BRANCH_IN_MAIN and creates no directory" || no "second checkout of main (rc=$RC): $READY"
 
 printf 'cut work\n' > "$SW/cut/cut.txt"; git -C "$SW/cut" add -A; git -C "$SW/cut" commit -qm cut --no-verify
 git -C "$SOLO" merge -q --ff-only worktree-cut
@@ -419,17 +460,18 @@ mkdir -p "$T/sr"; several_repos_fixture "$T/sr" || no "the several-repos fixture
 GIT_COMMITTER_DATE='2020-01-01T00:00:00' git -C "$SR_MAIN1" commit -q --allow-empty --no-verify -m stale && git -C "$SR_MAIN1" push -q origin main
 git -C "$SR_MAIN1" switch -q -c develop && git -C "$SR_MAIN1" commit -q --allow-empty --no-verify -m fresh && git -C "$SR_MAIN1" push -q origin develop && git -C "$SR_MAIN1" switch -q main
 git -C "$SR_MAIN1" fetch -q origin
-runin "$SR_MAIN1" "$T_BASEWARN"
-{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 1p)" == "HEAD main "*" years ago" ]] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "develop "* ]]; } \
-  && ok "the base warning read names the stale default branch with its tip age and the newer origin branch" || no "base warning read on a stale default (rc=$RC): $OUT $(cat "$T/err")"
-runin "$SR_MAIN2" "$T_BASEWARN"
-{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "main "* ]]; } \
-  && ok "the base warning read names the default branch as the newest when no other origin branch is newer" || no "base warning read on a fresh default (rc=$RC): $OUT $(cat "$T/err")"
+rnote "$T/sr/plan-warn.md" warn "" "$SR_REPO1" "$SR_REPO2"
+warn() { ready_lines "$SR_PROJECTS" "$T/sr/plan-warn.md" "$1"; WARN="$(printf '%s\n' "$READY" | sed -n 's/^warning: //p')"; }
+warn "$SR_REPO1"
+{ [ "$RC" -eq 0 ] && [[ "$WARN" == "cut from origin/main, whose tip is "*" years ago, while origin/develop is newer ("* ]]; } \
+  && ok "the base warning names the stale default branch with its tip age and the newer origin branch" || no "base warning on a stale default (rc=$RC): $READY $(cat "$T/err")"
+warn "$SR_REPO2"
+{ [ "$RC" -eq 0 ] && [[ "$WARN" == "cut from origin/main, whose tip is "* ]] && [[ "$WARN" != *" is newer "* ]]; } \
+  && ok "the base warning names no newer branch when the default branch is the newest" || no "base warning on a fresh default (rc=$RC): $READY $(cat "$T/err")"
 git -C "$SR_MAIN2" push -q origin main:aaa && git -C "$SR_MAIN2" fetch -q origin
-runin "$SR_MAIN2" "$T_BASEWARN"
-newer=$(printf '%s\n' "$OUT" | awk 'NR == 1 { d = $2; o = $3 } NR == 2 && $1 != d && $2 != o { print $1 }')
-{ [ "$RC" -eq 0 ] && [[ "$(printf '%s' "$OUT" | sed -n 2p)" == "aaa "* ]] && [ -z "$newer" ]; } \
-  && ok "a branch at the default branch's commit that sorts first takes the second line with the same commit, so no newer branch is named" || no "base warning read with a branch at the default's tip (rc=$RC): $OUT $(cat "$T/err")"
+warn "$SR_REPO2"
+{ [ "$RC" -eq 0 ] && [[ "$WARN" == "cut from origin/main, whose tip is "* ]] && [[ "$WARN" != *" is newer "* ]]; } \
+  && ok "a branch at the default branch's commit that sorts first names no newer branch in the base warning" || no "base warning with a branch at the default's tip (rc=$RC): $READY $(cat "$T/err")"
 
 # The handed remote delete names the sha it read, filled and run from each repo's own main checkout, each repo with its own bare origin.
 rdel() { runin "$1" "$(fill "$T_RDEL" "<branch>=$2" "<head sha>=$3")"; }

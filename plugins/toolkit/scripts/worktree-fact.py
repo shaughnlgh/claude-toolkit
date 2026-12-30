@@ -16,20 +16,25 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
-OUTCOMES = {"RECORDED": 0, "WORKTREE": 0, "ROOT": 0, "REUSE": 0, "ADD": 0, "MAIN": 0, "NO_LINKED_WORKTREE": 0, "USAGE": 2, "ENV": 3,
+OUTCOMES = {"RECORDED": 0, "WORKTREE": 0, "MODULE": 0, "ROOT": 0, "REUSE": 0, "ADD": 0, "MAIN": 0, "NO_LINKED_WORKTREE": 0, "USAGE": 2, "ENV": 3,
             "REFUSED_PATH": 10, "WRONG_BRANCH": 11, "NOTLEAD": 12, "BUSY": 13, "NO_FACT": 14, "STALE": 15, "WRONG_PLACE": 16,
             "ENV_OLD": 18, "NEEDS_SETUP": 19, "CHAIN_BROKEN": 20, "WORKER_SESSION": 21, "IN_WORKTREE": 22, "NOT_OWNED": 23,
             "BRANCH_IN_MAIN": 24, "BRANCH_ELSEWHERE": 25, "BAD_REF": 26, "SET_HEAD": 27, "NO_START": 28, "MANY_PLANS": 29,
-            "HELD_DIRTY": 30, "SEVERAL": 31, "WRONG_REPO": 32, "NO_VAULT": 33, "READ_FAILED": 34}
+            "HELD_DIRTY": 30, "SEVERAL": 31, "WRONG_REPO": 32, "NO_VAULT": 33, "READ_FAILED": 34, "FETCH_CONFIG": 35,
+            "OTHER_SESSION": 36}
 EVERY = ("ENV_OLD", "USAGE", "ENV")
 SUBCOMMANDS = {
-    "record": ("RECORDED", "REFUSED_PATH", "WRONG_BRANCH", "NOTLEAD", "BUSY", "NEEDS_SETUP", "WORKER_SESSION"),
-    "of": ("WORKTREE", "ROOT", "NOTLEAD", "BUSY", "NO_FACT", "STALE", "WRONG_PLACE", "NEEDS_SETUP", "CHAIN_BROKEN"),
+    "record": ("RECORDED", "REFUSED_PATH", "WRONG_BRANCH", "NOTLEAD", "BUSY", "NEEDS_SETUP", "WORKER_SESSION", "NO_FACT", "OTHER_SESSION",
+               "READ_FAILED"),
+    "of": ("WORKTREE", "MODULE", "ROOT", "NOTLEAD", "BUSY", "NO_FACT", "STALE", "WRONG_PLACE", "NEEDS_SETUP", "CHAIN_BROKEN", "READ_FAILED",
+           "OTHER_SESSION"),
     "ready": ("REUSE", "ADD", "MAIN", "NO_LINKED_WORKTREE", "REFUSED_PATH", "IN_WORKTREE", "NOT_OWNED", "BRANCH_IN_MAIN", "BRANCH_ELSEWHERE",
-              "BAD_REF", "SET_HEAD", "NO_START", "MANY_PLANS", "HELD_DIRTY", "SEVERAL", "WRONG_REPO", "NO_VAULT", "READ_FAILED"),
+              "BAD_REF", "SET_HEAD", "NO_START", "MANY_PLANS", "HELD_DIRTY", "SEVERAL", "WRONG_REPO", "NO_VAULT", "READ_FAILED",
+              "FETCH_CONFIG"),
 }
 PLAN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
 KIND = "seat-worktree"
+MODULE_KIND = "module-checkout"
 LISTED, SUBJECT_MAX = 50, 100
 # Character categories a commit subject may not print: controls, format and bidi marks, surrogates, private use, unassigned, line and paragraph separators.
 UNPRINTED = ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
@@ -40,6 +45,8 @@ COMMIT_RE = re.compile(SHA_RE.pattern + " ")
 LOG = ("--no-replace-objects", "log", "-z", "--max-count=%d" % LISTED, "--no-decorate", "--no-show-signature", "--format=%H %s")
 COUNT = ("--no-replace-objects", "rev-list", "--count")
 COUNT_RE = re.compile(r"[0-9]+\n")
+# A <source>:<destination> refspec, a refs/ refspec with no destination, or a negative ^refs/ refspec.
+REFSPEC_RE = re.compile(r"\+?([^:\s]+):([^:\s]+)|\+?refs/[^:\s]+:?|\^(refs/[^:\s]+)")
 ST = WR = SO = OBS = VP = TR = None
 
 
@@ -107,6 +114,10 @@ def build_parser():
     who.add_argument("--lead", action=WR.Once)
     for p in subs.values():
         p.add_argument("--detached", action="store_true")
+    for flag in ("--module", "--within"):
+        subs["record"].add_argument(flag, action=WR.Once)
+    subs["of"].add_argument("--exact", action="store_true")
+    subs["of"].add_argument("--path", action=WR.Once)
     p = subs["ready"]
     p.add_argument("--for", dest="for_", choices=["lead", "run", "close"], required=True, action=WR.Once)
     p.add_argument("--run", choices=["fresh", "rerun"], action=WR.Once)
@@ -115,6 +126,7 @@ def build_parser():
         p.add_argument(flag, action=WR.Once)
     for p in (subs["of"], subs["ready"]):
         p.add_argument("--cwd", action=WR.Once)
+        p.add_argument("--repo", action=WR.Once)
     return parser
 
 
@@ -135,11 +147,11 @@ def ref_ok(branch) -> bool:
     return code == 0
 
 
-def git_dirs(path) -> tuple:
-    """The folder's git dir and common dir as git prints them, or empty strings outside a checkout."""
+def git_dirs(path, second="--git-common-dir") -> tuple:
+    """The folder's git dir and common dir, or the read named second, as git prints them, or empty strings outside a checkout."""
     env = {k: v for k, v in os.environ.items() if k not in OBS.LOCATION_VARS}
     env.update(OBS.READ_ENV)
-    done = subprocess.run(["git", "-C", path] + list(OBS.GIT_OPTS) + ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+    done = subprocess.run(["git", "-C", path] + list(OBS.GIT_OPTS) + ["rev-parse", "--path-format=absolute", "--git-dir", second],
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8",
                           errors="replace", timeout=OBS.TIMEOUT)
     lines = done.stdout.splitlines()
@@ -152,7 +164,7 @@ def detached_at(main, path) -> bool:
 
 
 def check_path(path, branch, detached=False) -> str:
-    """Runs every folder and branch check of record and returns the folder's main checkout. A failure raises REFUSED_PATH or WRONG_BRANCH.
+    """Runs every folder and branch check of record and returns the folder's main checkout. A failure raises REFUSED_PATH, WRONG_BRANCH or READ_FAILED.
     With detached, a folder with a detached HEAD passes while git shows the branch in the main checkout or in no worktree."""
     if not OBS.safe_text(path):
         raise Stop("REFUSED_PATH", "unsafe-text: the path holds a quote, backslash or line break")
@@ -171,14 +183,10 @@ def check_path(path, branch, detached=False) -> str:
         raise Stop("REFUSED_PATH", "outside-worktrees: %s is not a folder under %s" % (path, os.path.join(main, OBS.WORKTREES_DIR)))
     try:
         where, found = OBS.observe_worktree(main, branch)
+        if detached and where != "worktree" and detached_at(main, path):
+            return main
     except OBS.Refusal as e:
-        raise Stop("WRONG_BRANCH", "%s: %s" % (branch, e.detail))
-    if detached and where != "worktree":
-        try:
-            if detached_at(main, path):
-                return main
-        except Stop as e:
-            raise Stop("WRONG_BRANCH", "%s: %s" % (branch, e.detail))
+        raise Stop("WRONG_BRANCH" if e.code == "BAD_VALUE" else "READ_FAILED", "%s: %s" % (branch, e.detail))
     if where != "worktree" or not OBS.same_path(found, path):
         raise Stop("WRONG_BRANCH", "%s: git shows that branch %s, not at %s" % (branch, "at " + found if found else "in no worktree", path))
     return main
@@ -197,11 +205,59 @@ def record(args, sid):
         raise Stop("USAGE", "--plan %s is not a plan name" % args.plan)
     if not ref_ok(args.branch):
         raise Stop("USAGE", "--branch %s fails the ref-name rule" % args.branch)
+    if (args.module is None) != (args.within is None):
+        raise Stop("USAGE", "--module and --within go together")
+    if args.module is not None and not OBS.MODULE_NAME_RE.fullmatch(args.module):
+        raise Stop("USAGE", "--module %s is not a package name" % args.module)
     ST.check_location()
     refuse_worker(sid)
     path = args.path
+    if args.module is not None:
+        return record_module(args, sid)
     main = check_path(path, args.branch, args.detached)
     ST.put([{"plan": args.plan, "repo": main, "kind": KIND, "value": {"worktree": path}}], "script", "", ST.BUSY_MS)
+    return "RECORDED", path
+
+
+def module_place(path, within):
+    if not OBS.safe_text(path):
+        raise Stop("REFUSED_PATH", "unsafe-text: the path holds a quote, backslash or line break")
+    checks = (("not-absolute", os.path.isabs(path)), ("not-normalised", os.path.normpath(path) == path),
+              ("symlink", os.path.realpath(path) == path), ("outside-within", path.startswith(within.rstrip("/") + "/")))
+    for check, passed in checks:
+        if not passed:
+            raise Stop("REFUSED_PATH", "%s: %s" % (check, path))
+
+
+def module_repo(path, branch):
+    """Raises REFUSED_PATH unless the folder is its own repo, WRONG_BRANCH unless it sits on the branch, and READ_FAILED on a failed read."""
+    if git_dirs(path, "--show-toplevel") != (os.path.join(path, ".git"), path):
+        raise Stop("REFUSED_PATH", "not-own-repo: %s is not the top of its own repo" % path)
+    try:
+        on = must(OBS.read("git", path, ("branch", "--show-current")), "git branch --show-current").strip()
+    except OBS.Refusal as e:
+        raise Stop("READ_FAILED", e.detail)
+    if on != branch:
+        raise Stop("WRONG_BRANCH", "%s: %s sits on %s" % (branch, path, on or "no branch"))
+
+
+def record_module(args, sid):
+    path, within = args.path, args.within
+    module_place(path, within)
+    try:
+        main = ST.main_checkout(within)
+    except ST.Refused as e:
+        if e.code == "READ_FAILED":
+            raise
+        raise Stop("NO_FACT", "%s is no checkout, so no worktree fact names it" % within)
+    fact = current_fact(ST.get({"plan": args.plan, "kind": KIND, "repo": main}, True)[0])
+    if fact is None or json.loads(fact["value"]).get("worktree") != within:
+        raise Stop("NO_FACT", "%s is not the current worktree fact of %s in %s, ready and record it first" % (within, args.plan, main))
+    if fact["session"] != sid:
+        raise Stop("OTHER_SESSION", "%s was recorded by session %s, not this one, so ready and record it again" % (within, fact["session"][:8]))
+    module_repo(path, args.branch)
+    value = {"package": args.module, "path": path, "branch": args.branch, "within": within}
+    ST.put([{"plan": args.plan, "repo": main, "kind": MODULE_KIND, "value": value}], "script", "", ST.BUSY_MS)
     return "RECORDED", path
 
 
@@ -228,8 +284,12 @@ def chain_ids(lead) -> set:
     return kept
 
 
+def default_branch(branch, plan) -> str:
+    return branch or "worktree-" + plan
+
+
 def branch_of(fm, plan) -> str:
-    return SO.text_key(fm, "branch") or "worktree-" + plan
+    return default_branch(SO.text_key(fm, "branch"), plan)
 
 
 def current_fact(rows):
@@ -243,27 +303,201 @@ def current_fact(rows):
     return cur
 
 
+READ_CODES = ("ENV", "HOST_READ_FAILED")
+
+
+def blocks_of(fm, cwd, plan, code) -> list:
+    try:
+        return SO.repo_set(fm, cwd, plan)[0]
+    except SO.Stop as e:
+        raise Stop(code, e.detail)
+    except OBS.CallRefused as e:
+        raise Stop(code, "the read list refuses %s" % e)
+    except OBS.Refusal as e:
+        raise Stop("READ_FAILED", e.detail)
+
+
+def target(fm, blocks, cwd, plan, name, code) -> tuple:
+    """The main checkout, the branch and whether it is the note's repo, for a top-level repo or an external module package of the repo set."""
+    note_repo = SO.text_key(fm, "repo")
+    for b in blocks:
+        if b["kind"] == "top" and b["name"] == name:
+            return b["main"], b["branch"], name == note_repo
+    mods = [b["module"] for b in blocks if b["kind"] == "module" and b["name"] == name]
+    if not mods:
+        raise Stop("USAGE", "--repo %s names no top-level repo or module package of the note" % name)
+    rec = OBS.module_roots(os.path.join(cwd, note_repo), None, cwd, mods[:1], plan)[0]
+    soft = rec["refusal"]
+    if soft and not soft["yields"]:
+        raise Stop("READ_FAILED" if soft["code"] in READ_CODES else code, "%s: %s" % (name, soft["detail"]))
+    if rec["kind"] == "nested":
+        raise Stop("USAGE", "a nested module is recorded by record --module after the execute report")
+    return rec["main"], rec["branch"], False
+
+
+def seat_rows(args, lead) -> list:
+    """The plan's worktree fact rows: every session's with --exact, else the lead chain's."""
+    rows, _ = ST.get({"plan": args.plan, "kind": KIND}, True)
+    if args.exact:
+        return rows
+    chain = chain_ids(lead)
+    return [r for r in rows if r["session"] in chain]
+
+
+def latest(rows, lead, exact, what):
+    """The current fact of one key's rows. With exact, a fact another session wrote is OTHER_SESSION."""
+    fact = current_fact(rows)
+    if fact is not None and exact and fact["session"] != lead:
+        raise Stop("OTHER_SESSION", "%s: the current fact was recorded by session %s, not %s" % (what, fact["session"][:8], lead[:8]))
+    return fact
+
+
+def worktree_of(fact, branch, detached) -> str:
+    """The fact's worktree once it passes the record checks on the branch and its git common dir sits in the fact's main checkout."""
+    path = str((json.loads(fact["value"]) or {}).get("worktree") or "")
+    main = fact["repo"]
+    try:
+        if not ref_ok(branch):
+            raise Stop("STALE", "%s: the note's branch %s fails the ref-name rule" % (path, branch))
+        if check_path(path, branch, detached) != main:
+            raise Stop("STALE", "%s: its main checkout is not %s" % (path, main))
+        _, common = git_dirs(path)
+        common = os.path.realpath(common)
+        if not common.endswith("/.git") or os.path.dirname(common) != main:
+            raise Stop("STALE", "%s: its git common dir %s does not sit in %s" % (path, common, main))
+    except (Stop, ST.Refused) as e:
+        if e.code == "READ_FAILED":
+            raise Stop("READ_FAILED", e.detail)
+        raise Stop("STALE", e.detail if e.detail.startswith(path) else "%s: %s" % (path, e.detail))
+    return path
+
+
+def repo_fact(args, lead, rows, main, branch, name) -> str:
+    main = os.path.realpath(main)
+    fact = latest([r for r in rows if r["repo"] == main], lead, args.exact, name)
+    if fact is None:
+        who = "session %s" % lead[:8] if args.exact else "the lead chain"
+        raise Stop("NO_FACT", "%s: no worktree fact of %s from %s, ready the worktree again" % (name, args.plan, who))
+    return worktree_of(fact, branch, args.detached)
+
+
+def listed(main, path):
+    try:
+        blocks = worktree_blocks(main)
+    except OBS.Refusal as e:
+        raise Stop("READ_FAILED", e.detail)
+    if not any(b is not None and OBS.same_path(p, path) for p, b in blocks):
+        raise Stop("STALE", "%s: git lists no worktree of %s on a branch there" % (path, main))
+
+
+def module_current(plan, lead, main, v, seen=None):
+    """Raises STALE unless the checkout's within is still the session's current listed worktree fact and the checkout still passes record --module.
+    seen holds the (main, within) pairs already checked in one read."""
+    path, within = str(v.get("path") or ""), str(v.get("within") or "")
+    if seen is None or (main, within) not in seen:
+        seat = current_fact(ST.get({"plan": plan, "kind": KIND, "repo": main}, True)[0])
+        if seat is None or seat["session"] != lead or json.loads(seat["value"]).get("worktree") != within:
+            raise Stop("STALE", "%s: its project worktree %s is no current worktree fact of session %s" % (path, within, lead[:8]))
+        listed(main, within)
+        if seen is not None:
+            seen.add((main, within))
+    try:
+        module_place(path, within)
+        module_repo(path, str(v.get("branch") or ""))
+    except Stop as e:
+        if e.code == "READ_FAILED":
+            raise
+        raise Stop("STALE", e.detail)
+
+
+def module_fact(args, lead, rec, seen):
+    main = os.path.realpath(rec["main"])
+    rows, _ = ST.get({"plan": args.plan, "kind": MODULE_KIND, "repo": main, "key": (rec["name"],)}, True)
+    fact = latest(rows, lead, True, rec["name"])
+    if fact is None:
+        raise Stop("NO_FACT", "%s: no module checkout fact of %s from session %s, record it after the execute report"
+                   % (rec["name"], args.plan, lead[:8]))
+    v = json.loads(fact["value"])
+    if (v.get("path"), v.get("branch")) != (rec["root"], rec["branch"]):
+        raise Stop("STALE", "%s: the fact names %s on %s, not %s on %s" % (rec["name"], v.get("path"), v.get("branch"), rec["root"], rec["branch"]))
+    module_current(args.plan, lead, main, v, seen)
+
+
+def every_fact(args, lead, fm, blocks, cwd):
+    """Raises on the first top-level repo, external module or nested module that holds no current fact of the exact session."""
+    ST.check_location()
+    rows, wts, name, seen = seat_rows(args, lead), {}, "", set()
+    try:
+        for b in blocks:
+            if b["kind"] == "top":
+                name = b["name"]
+                wts[name] = repo_fact(args, lead, rows, b["main"], default_branch(b["branch"], args.plan), name)
+        mods = [b["module"] for b in blocks if b["kind"] == "module"]
+        note_repo = SO.text_key(fm, "repo")
+        for rec in OBS.module_roots(os.path.join(cwd, note_repo), wts.get(note_repo), cwd, mods, args.plan) if mods else []:
+            name, soft = rec["name"], rec["refusal"]
+            if soft and not soft["yields"]:
+                raise Stop("READ_FAILED" if soft["code"] in READ_CODES else "STALE", soft["detail"])
+            if rec["kind"] == "external":
+                repo_fact(args, lead, rows, rec["main"], rec["branch"], name)
+            else:
+                module_fact(args, lead, rec, seen)
+    except Stop as e:
+        raise Stop(e.code, e.detail if e.detail.startswith(name + ":") else "%s: %s" % (name, e.detail))
+
+
+def of_path(args, lead):
+    """The exact session's current worktree or module checkout fact of this plan that names --path, over every main checkout."""
+    d = args.path
+    ST.check_location()
+    hits = []
+    for kind, field in ((KIND, "worktree"), (MODULE_KIND, "path")):
+        groups = {}
+        for r in ST.get({"plan": args.plan, "kind": kind}, True)[0]:
+            groups.setdefault((r["repo"], r["key"]), []).append(r)
+        for rows in groups.values():
+            cur = current_fact(rows)
+            if cur is not None and json.loads(cur["value"]).get(field) == d:
+                hits.append((kind, cur))
+    own = [(k, r) for k, r in hits if r["session"] == lead]
+    if not own and hits:
+        raise Stop("OTHER_SESSION", "%s: the current fact was recorded by session %s, not %s" % (d, hits[0][1]["session"][:8], lead[:8]))
+    if not own:
+        raise Stop("NO_FACT", "%s: no current worktree or module checkout fact of %s names it" % (d, args.plan))
+    kind, fact = own[0]
+    if kind == KIND:
+        listed(fact["repo"], d)
+        return "WORKTREE", d
+    module_current(args.plan, lead, fact["repo"], json.loads(fact["value"]))
+    return "MODULE", d
+
+
 def of(args, lead):
     if not PLAN_RE.match(args.plan):
         raise Stop("USAGE", "--plan %s is not a plan name" % args.plan)
+    if args.path is not None and (not args.exact or args.repo is not None):
+        raise Stop("USAGE", "--path goes only with --exact and never with --repo")
     try:
         fm, _ = SO.read_note(args.note)
     except SO.Stop as e:
         raise Stop("USAGE", "--note %s" % e.detail)
-    if several(fm):
+    if args.path is not None:
+        return of_path(args, lead)
+    sev = several(fm)
+    if args.repo is not None and not sev:
+        raise Stop("USAGE", "--repo goes only with a several-repos note")
+    if sev:
         cwd = os.path.abspath(args.cwd if args.cwd is not None else os.getcwd())
-        try:
-            _, sev, _ = SO.repo_set(fm, cwd, args.plan)
-        except SO.Stop as e:
-            raise Stop("WRONG_PLACE", e.detail)
-        except OBS.CallRefused as e:
-            raise Stop("WRONG_PLACE", "the read list refuses %s" % e)
-        if sev:
-            return "ROOT", cwd
+        blocks = blocks_of(fm, cwd, args.plan, "WRONG_PLACE")
+        if args.repo is not None:
+            main, branch, _ = target(fm, blocks, cwd, args.plan, args.repo, "WRONG_PLACE")
+            ST.check_location()
+            return "WORKTREE", repo_fact(args, lead, seat_rows(args, lead), main, default_branch(branch, args.plan), args.repo)
+        if args.exact:
+            every_fact(args, lead, fm, blocks, cwd)
+        return "ROOT", cwd
     ST.check_location()
-    chain = chain_ids(lead)
-    rows, _ = ST.get({"plan": args.plan, "kind": KIND}, True)
-    rows = [r for r in rows if r["session"] in chain]
+    rows = seat_rows(args, lead)
     repo, branch = SO.text_key(fm, "repo"), branch_of(fm, args.plan)
     if not repo:
         raise Stop("STALE", "%s: the note has no repo key" % args.plan)
@@ -271,25 +505,14 @@ def of(args, lead):
     rows = [r for r in rows if os.path.basename(r["repo"]) == repo]
     mains = sorted({r["repo"] for r in rows})
     if len(mains) > 1:
-        raise Stop("STALE", "the lead chain holds %s facts in more than one main checkout named %s: %s" % (KIND, repo, ", ".join(mains)))
-    fact = current_fact(rows)
+        holder = "the state file" if args.exact else "the lead chain"
+        raise Stop("STALE", "%s holds %s facts in more than one main checkout named %s: %s" % (holder, KIND, repo, ", ".join(mains)))
+    fact = latest(rows, lead, args.exact, repo)
     if fact is None:
         where = ", only in %s, which is not the note's repo %s" % (", ".join(others), repo) if others else ""
-        raise Stop("NO_FACT", "%s: no worktree fact from the lead chain%s, ready the worktree again" % (args.plan, where))
-    path = str((json.loads(fact["value"]) or {}).get("worktree") or "")
-    main = fact["repo"]
-    try:
-        if not ref_ok(branch):
-            raise Stop("STALE", "%s: the note's branch %s fails the ref-name rule" % (path, branch))
-        if check_path(path, branch, args.detached) != main:
-            raise Stop("STALE", "%s: its main checkout is not %s" % (path, main))
-        _, common = git_dirs(path)
-        common = os.path.realpath(common)
-        if not common.endswith("/.git") or os.path.dirname(common) != main or os.path.basename(main) != repo:
-            raise Stop("STALE", "%s: its git common dir %s does not sit in %s" % (path, common, main))
-    except (Stop, ST.Refused) as e:
-        raise Stop("STALE", e.detail if e.detail.startswith(path) else "%s: %s" % (path, e.detail))
-    return "WORKTREE", path
+        who = "session %s" % lead[:8] if args.exact else "the lead chain"
+        raise Stop("NO_FACT", "%s: no worktree fact from %s%s, ready the worktree again" % (args.plan, who, where))
+    return "WORKTREE", worktree_of(fact, branch, args.detached)
 
 
 def q(v) -> str:
@@ -307,6 +530,36 @@ def must(code_out, what):
     return out
 
 
+def fetch_specs(main) -> list:
+    code, out, err = OBS.read("git", main, ("config", "--get-all", "remote.origin.fetch"))
+    if code == 1 and not out:
+        return []
+    return must((code, out, err), "git config --get-all remote.origin.fetch").splitlines()
+
+
+def covers(main, specs, name) -> bool:
+    """True when one fetch refspec maps refs/heads/* or refs/heads/<name> onto the same name under refs/remotes/origin/.
+    A refspec with no destination maps nothing, and a negative refspec that matches refs/heads/<name> stops, because no added line passes it."""
+    hit, ref = False, "refs/heads/" + name
+    for spec in specs:
+        m = REFSPEC_RE.fullmatch(spec)
+        if not m:
+            raise Stop("FETCH_CONFIG", "remote.origin.fetch in %s holds %r, which is no refspec this read takes, so fix the clone's "
+                       "fetch config by hand" % (main, spec))
+        neg = m.group(3)
+        head, star, tail = (neg or "").partition("*")
+        if neg == ref or star and len(ref) >= len(head) + len(tail) and ref.startswith(head) and ref.endswith(tail):
+            raise Stop("FETCH_CONFIG", "remote.origin.fetch in %s holds %r, which excludes %s, so fix the clone's fetch config by hand"
+                       % (main, spec, ref))
+        hit = hit or m.groups()[:2] in (("refs/heads/*", "refs/remotes/origin/*"), (ref, "refs/remotes/origin/" + name))
+    return hit
+
+
+def fetch_lines(main, name) -> list:
+    add = [] if covers(main, fetch_specs(main), name) else [run_line(main, "git remote set-branches --add origin %s" % q(name))]
+    return add + [run_line(main, "git fetch origin %s" % q(name))]
+
+
 def safe_ref(ref) -> bool:
     return bool(ref) and OBS.safe_text(ref) and ref_ok(ref)
 
@@ -317,8 +570,8 @@ def default_of(main):
     return name if safe_ref(name) else None
 
 
-def base_of(fm, main, default) -> tuple:
-    base = SO.text_key(fm, "base_branch") or SO.claude_line(main, "Base branch: ")
+def base_of(fm, main, default, own) -> tuple:
+    base = (SO.text_key(fm, "base_branch") if own else "") or SO.claude_line(main, "Base branch: ")
     if base and not safe_ref(base):
         raise Stop("BAD_REF", "the base branch %s is no safe branch name" % base)
     return (base, True) if base else (default, False)
@@ -474,15 +727,22 @@ def add_case(main, wt, cut, branch, base, named, default, recs):
         raise Stop("READ_FAILED", "git remote get-url exited %d: %s" % (code, err.strip()[:200]))
     origin = code == 0
     if branch and (local or origin and must(OBS.read("git", main, ("ls-remote", "origin", "refs/heads/" + branch)), "git ls-remote").strip()):
-        fetch = [] if local else [run_line(main, "git fetch origin %s" % q(branch))]
-        return "ADD", wt, recs + [("branch", branch)] + fetch + [run_line(main, "git worktree add %s %s" % (q(wt), q(branch)))]
+        if local:
+            return "ADD", wt, recs + [("branch", branch), run_line(main, "git worktree add %s %s" % (q(wt), q(branch)))]
+        return "ADD", wt, recs + [("branch", branch)] + fetch_lines(main, branch) + [
+            run_line(main, "git worktree add --track -b %s %s %s" % (q(branch), q(wt), q("origin/" + branch)))]
     if origin and not base:
         raise Stop("SET_HEAD", "origin/HEAD is not set in %s and no base branch is named" % main,
                    [run_line(main, "git remote set-head origin --auto")])
     if origin:
+        lines = fetch_lines(main, base)
         warning = [] if named else base_warning(main, default)
-        return "ADD", wt, recs + [("branch", cut), run_line(main, "git fetch origin %s" % q(base)),
-                                  run_line(main, "git worktree add --no-track -b %s %s %s" % (q(cut), q(wt), q("origin/" + base)))] + warning
+        return "ADD", wt, recs + [("branch", cut)] + lines + [
+            run_line(main, "git worktree add --no-track -b %s %s %s" % (q(cut), q(wt), q("origin/" + base)))] + warning
+    if named:
+        if not local_tip(main, base):
+            raise Stop("BAD_REF", "the base branch %s has no local branch and %s has no origin" % (base, main))
+        return "ADD", wt, recs + [("branch", cut), run_line(main, "git worktree add -b %s %s %s" % (q(cut), q(wt), q(base)))]
     on = must(OBS.read("git", main, ("branch", "--show-current")), "git branch --show-current").strip()
     if on not in ("main", "master"):
         raise Stop("NO_START", "%s has no origin and sits on %s, so a new branch would carry that branch's commits" % (main, on or "no branch"))
@@ -610,12 +870,20 @@ def close_case(main, wt, cut, recs):
 
 
 def ready_checks(args, fm):
-    plan, branch = SO.text_key(fm, "plan"), SO.text_key(fm, "branch")
-    if several(fm):
-        raise Stop("SEVERAL", "a several-repos note readies by execute-flow section 2b")
+    plan, sev = SO.text_key(fm, "plan"), several(fm)
+    if sev and args.repo is None:
+        raise Stop("SEVERAL", "a several-repos note readies only under --for lead, with --repo <name> once per repo")
+    if args.repo is not None and not sev:
+        raise Stop("USAGE", "--repo goes only with a several-repos note")
     if not PLAN_RE.match(plan):
         raise Stop("REFUSED_PATH", "the note's plan key cannot name a worktree folder")
     cwd = os.path.realpath(args.cwd or os.getcwd())
+    if sev:
+        main, branch, own = target(fm, blocks_of(fm, cwd, plan, "WRONG_REPO"), cwd, plan, args.repo, "WRONG_REPO")
+        git_dir, common = git_dirs(main)
+        if not common or git_dir != common:
+            raise Stop("WRONG_REPO", "%s is no main checkout" % main)
+        return ready_repo(args, fm, main, branch, own)
     git_dir, common = git_dirs(cwd)
     if not common:
         raise Stop("WRONG_REPO", "%s is no checkout" % cwd)
@@ -624,6 +892,11 @@ def ready_checks(args, fm):
         raise Stop("WRONG_REPO", "%s is not the note's repo" % main)
     if git_dir != common:
         raise Stop("IN_WORKTREE", main)
+    return ready_repo(args, fm, main, SO.text_key(fm, "branch"), True)
+
+
+def ready_repo(args, fm, main, branch, own):
+    plan = SO.text_key(fm, "plan")
     if not OBS.safe_text(main):
         raise Stop("USAGE", "the main checkout path cannot enter a command line")
     if branch and not safe_ref(branch):
@@ -634,12 +907,12 @@ def ready_checks(args, fm):
     if not (OBS.seat_path_ok(main, wt) and OBS.safe_text(wt)):
         raise Stop("REFUSED_PATH", "the worktree path is not one folder under the main checkout's .claude/worktrees")
     default = default_of(main)
-    base, named = base_of(fm, main, default)
+    base, named = base_of(fm, main, default, own)
     recs = [("default", default or "unset"), ("base", base or "unset")]
     recs += [] if args.for_ == "close" else [("install", install_of(main, os.path.basename(wt)))]
     seat = seat_of(main, args.self or []) if args.for_ == "run" else None
     recs += seat.records if seat else []
-    cut = branch_of(fm, plan)
+    cut = default_branch(branch, plan)
     if os.path.isdir(wt):
         owned(wt, main, branch, cut, plan, args)
         if args.for_ != "close":
@@ -666,6 +939,8 @@ def ready(args):
         raise Stop("USAGE", "--run fresh or rerun goes with --for run and only with it")
     if args.self and args.for_ != "run":
         raise Stop("USAGE", "--self goes only with --for run")
+    if args.repo is not None and args.for_ != "lead":
+        raise Stop("USAGE", "--repo goes only with --for lead")
     if any(not ST.UUID_RE.match(s) for s in args.self or []):
         raise Stop("USAGE", "--self takes a full session id")
     if args.for_ == "close":
@@ -728,7 +1003,7 @@ def main(argv=None):
     except ST.Outcome as e:
         if e.code in ("NEEDS_SETUP", "REFUSED_LOCATION", "SCHEMA_NEWER"):
             code = "NEEDS_SETUP"
-        elif e.code in ("BUSY", "ENV_OLD", "USAGE"):
+        elif e.code in ("BUSY", "ENV_OLD", "USAGE", "READ_FAILED"):
             code = e.code
         else:
             code = "ENV"
@@ -737,6 +1012,8 @@ def main(argv=None):
         finish("ENV", e.detail, fmt)
     except OBS.CallRefused as e:
         finish("ENV", "the read list refuses %s" % e, fmt)
+    except subprocess.TimeoutExpired as e:
+        finish("READ_FAILED", "%s timed out" % (e.cmd[0] if e.cmd else "a read"), fmt)
     except (OSError, subprocess.SubprocessError) as e:
         finish("ENV", "%s: %s" % (type(e).__name__, e), fmt)
     except ST.sqlite3.Error as e:

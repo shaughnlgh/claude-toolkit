@@ -27,10 +27,12 @@ RUN_OPTIONS_FILE=flow-run-options
 session_run_options_file() { session_scratch_file "$1" "$RUN_OPTIONS_FILE"; }
 # Prints the folder that holds Claude Code's transcript folders, one per project slug.
 projects_root() { printf '%s\n' "${TOOLKIT_PROJECTS_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects}"; }
+# The transcript lines that the worker check reads its first user record from. merge-grant.sh builds its probe's top from the same count.
+TRANSCRIPT_HEAD_LINES=200
 # True when transcript $1 belongs to a worker session: its template line opens its first user record, or worker-spawn.sh named it worker-. A line that is not JSON is skipped.
 transcript_is_worker() {
   [ -f "$1" ] || return 1
-  head -n 200 "$1" | jq -e -n -R '[inputs | fromjson? | select(.type == "user")] | first // {} | ((.message.content | if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end) | startswith("You are the worker session"))' >/dev/null 2>&1 && return 0
+  head -n "$TRANSCRIPT_HEAD_LINES" "$1" | jq -e -n -R '[inputs | fromjson? | select(.type == "user")] | first // {} | ((.message.content | if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end) | startswith("You are the worker session"))' >/dev/null 2>&1 && return 0
   grep -o '"customTitle":"[^"]*"' "$1" 2>/dev/null | tail -n 1 | grep -q '"customTitle":"worker-'
 }
 # Prints the sorted message uuids of transcript $1, which a fork, resume or compact keeps.
