@@ -845,8 +845,8 @@ check "token: a PR template holding a@b.c: comes back byte-identical" \
 
 # several repos:
 # srx: a several-repos fixture from several-repos-fixture.sh, shop on a github.com origin served from its bare repo, payments on a
-# local path origin that reads as gitlab, each main checkout with its own Base branch line, and a note with the gate fields.
-# SR_NX holds extra frontmatter lines for the note.
+# local path origin that reads as gitlab, each main checkout with its own Base branch line, a note with the gate fields, and each
+# repo's worktree fact recorded as session L. SR_NX holds extra frontmatter lines for the note and SR_BODY its body lines.
 srx() {
   N=$((N + 1))
   F="$T/f$N"
@@ -858,9 +858,15 @@ srx() {
   } >/dev/null 2>&1 || { echo "FATAL: several-repos fixture push failed" >&2; exit 3; }
   printf 'Base branch: main\n' > "$SR_MAIN1/CLAUDE.md"
   printf 'Base branch: develop\n' > "$SR_MAIN2/CLAUDE.md"
-  SR_MODS="" SR_SEATS="$(printf 'Seat: worktree %s\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
+  SR_MODS="" SR_BODY=""
+  TOOLKIT_STATE_DIR="$SD" several_repos_facts "$L" "$T/s/$L/scratchpad" || { echo "FATAL: several-repos facts failed" >&2; exit 3; }
   srnote
   fo execute-finished s-one
+}
+# srnofact <main> [kind] [key]: withdraws that main checkout's fact of the kind, seat-worktree by default, as session L.
+srnofact() {
+  env CLAUDE_CODE_SESSION_ID="$L" TOOLKIT_STATE_DIR="$SD" python3 -I "$STATE" withdraw --writer script --plan "$PLAN" --kind "${2:-seat-worktree}" \
+    --repo "$1" ${3:+--key "$3"} --reason 'suite case' >/dev/null || { echo "FATAL: srnofact of $1 failed" >&2; exit 3; }
 }
 srnote() {
   {
@@ -872,7 +878,7 @@ srnote() {
       printf 'repos:\n  - repo: %s\n    branch: %s\n    mr:\n  - repo: %s\n    branch: %s\n    mr:\n' "$SR_REPO1" "$SR_BRANCH1" "$SR_REPO2" "$SR_BRANCH2"
     fi
     printf 'sessions:\n%s\n---\n# Plan: %s\n\n## Plan Changes During Execution\n\n%s\n' "$(entry s-one worker-execute-a "${SR_SUMMARY:-execute-flow finished: ok}")" \
-      "$SR_PLAN" "$SR_SEATS"
+      "$SR_PLAN" "$SR_BODY"
   } > "$SR_NOTE"
 }
 SR_TOP_BRANCH=""
@@ -886,14 +892,14 @@ check "several repos: each block reads its own Base branch line" "$(jf '[r["base
 check "several repos: each block has its own startAt" "$(jf '[r["startAt"] for r in d["records"]]')" '["mr", "push"]'
 check "several repos: repoRoot is the projects root" "$(jf 'd["repoRoot"]')" "$SR_PROJECTS"
 check "several repos: several is true" "$(jf 'd["several"]')" true
-lacks "several repos: per-repo lines open the note with no NO_WORKTREE" "$OUT" NO_WORKTREE
-check "several repos: that run's state folder holds no seat-worktree fact" \
-  "$(st get --plan "$SR_PLAN" --kind seat-worktree --format json | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["records"]))')" 0
-SR_SEATS="$(printf 'Seat: worktree %s, holder worker-execute-z (running) kept the main checkout\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
+lacks "several repos: per-repo worktree facts open the note with no NO_WORKTREE" "$OUT" NO_WORKTREE
+check "several repos: that run's state folder holds only the two recorded seat-worktree facts" \
+  "$(st get --plan "$SR_PLAN" --kind seat-worktree --format json | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["records"]))')" 2
+SR_BODY="Seat: worktree $SR_MAIN1/.claude/worktrees/other"
 srnote
-ex OPENED "several repos: the holder form of a per-repo line goes on" ship
-check "several repos: the holder form roots at its path" "$(rec root 0)" "$SR_WT1"
-SR_SEATS="$(printf 'Seat: worktree %s\nSeat: worktree %s' "$SR_WT1" "$SR_WT2")"
+op ship
+check "several repos: a Seat: worktree note line naming another folder is ignored and the root is the fact" "$OC/$(rec root 0)" "OPENED/$SR_WT1"
+SR_BODY=""
 SR_SUMMARY='ship-flow stopped: at commit (shop)'
 srnote
 fo ship-stopped-at-commit s-one
@@ -938,11 +944,14 @@ check "several repos: that ask holds the merged repo and the release" "$(rec res
 SR_STATUS=""
 srx
 git -C "$SR_MAIN2" worktree remove --force "$SR_WT2" && git -C "$SR_MAIN2" switch -q "$SR_BRANCH2" || { echo "FATAL: several-repos switch failed" >&2; exit 3; }
-SR_SEATS="Seat: worktree $SR_WT1"
+srnofact "$SR_MAIN2"
+ex NO_WORKTREE "several repos: a repo with no worktree fact and its branch in the main checkout refuses" ship
+has "several repos: that NO_WORKTREE names the repo and the missing fact" "$(detail)" "$SR_REPO2: no worktree fact is recorded for this repo"
+has "several repos: that NO_WORKTREE routes to worktree-fact.py ready --repo" "$(detail)" 'worktree-fact.py ready --repo'
+SR_BODY="Seat: worktree $SR_WT2"
 srnote
-ex NO_WORKTREE "several repos: a repo with no per-repo line and its branch in the main checkout refuses" ship
-has "several repos: that NO_WORKTREE names the missing Seat line" "$(detail)" 'the note records no Seat line for this repo'
-has "several repos: that NO_WORKTREE routes to section 2b" "$(detail)" 'section 2b'
+ex NO_WORKTREE "several repos: a Seat: worktree note line with no worktree fact is ignored" ship
+SR_BODY=""
 srx
 printf 'Base branch: main\n' > "$SR_MAIN2/CLAUDE.md"
 op ship
@@ -990,24 +999,33 @@ check "several repos: that kept-remote repo's result is merged and the other sta
 
 # modules:
 # mdx [nested|external]: a several-repos fixture whose note ships shop with one module acme/pay. A nested module is a checkout at
-# <shop worktree>/vendor/acme/pay on MB. An external module is the checkout <projects>/pay with a plan worktree, named by the
-# Module checkout path line and shop's composer.lock.
+# <shop worktree>/vendor/acme/pay on MB with its module checkout fact. An external module is the checkout <projects>/pay with a plan
+# worktree and its worktree fact, named by the Module checkout path line and shop's composer.lock.
 mdx() {
   srx
-  P="$SR_MAIN1" PW="$SR_WT1" MP="$SR_WT1/vendor/acme/pay" MB="feature/mod" SR_TOP_BRANCH="$SR_BRANCH1" SR_SEATS="Seat: worktree $SR_WT1"
+  P="$SR_MAIN1" PW="$SR_WT1" MP="$SR_WT1/vendor/acme/pay" MB="feature/mod" SR_TOP_BRANCH="$SR_BRANCH1"
   if [ "$1" = nested ]; then
     {
       git init -q -b main "$MP" && git init -q --bare -b main "$F/origins/pay.git" && git -C "$MP" commit -q --allow-empty -m init \
         && git -C "$MP" remote add origin "$F/origins/pay.git" && git -C "$MP" push -q origin main && git -C "$MP" remote set-head origin main \
         && git -C "$MP" switch -q -c "$MB"
     } >/dev/null 2>&1 || { echo "FATAL: nested module fixture failed" >&2; exit 3; }
+    modfact
   else
     several_repos_module pay || { echo "FATAL: external module fixture failed" >&2; exit 3; }
     MB="$SR_MOD_BRANCH" MW="$SR_MOD_WT" C="$SR_MOD_MAIN"
+    seat "$MW" "$MB"
     printf 'Module checkout path: <repo>\n' > "$P/CLAUDE.md"
     lock "$F/origins/pay.git" > "$P/composer.lock"
   fi
   modnote acme/pay vendor/acme/pay
+}
+# modfact: the nested module's checkout fact, recorded through worktree-fact.py record --module as session L.
+modfact() {
+  local out
+  out="$(env CLAUDE_CODE_SESSION_ID="$L" TOOLKIT_STATE_DIR="$SD" python3 -I "$WTF" record --module acme/pay --within "$PW" \
+    --scratchpad "$T/s/$L/scratchpad" --plan "$PLAN" --path "$MP" --branch "$MB" 2>&1)"
+  case "$out" in RECORDED*) ;; *) echo "FATAL: module record of $MP printed: $out" >&2; exit 3 ;; esac
 }
 lock() { printf '{"packages":[{"name":"acme/pay","source":{"type":"git","url":"%s"}}]}\n' "$1"; }
 modnote() {
@@ -1015,12 +1033,11 @@ modnote() {
   srnote
 }
 mdx nested
-SR_SEATS="Seat: worktree $SR_MAIN1/elsewhere"
-srnote
+M="$SR_MAIN1"
+seatfx "$SR_MAIN1/elsewhere"
 ex BAD_VALUE "modules: a project seat path failing the seat path rule refuses with its own reason" ship
 has "modules: that refusal names the seat path" "$(detail)" "$SR_MAIN1/elsewhere"
-SR_SEATS="Seat: worktree $SR_WT1"
-srnote
+seat "$SR_WT1" "$SR_BRANCH1"
 printf 'Base branch: mod-base\n' > "$MP/CLAUDE.md"
 ex OPENED "modules: a nested module on its branch opens" ship
 check "modules: the nested module's root is the worktree plus its path" "$(rec root 0)" "$MP"
@@ -1032,6 +1049,16 @@ printf 'vendor/acme/pay/new.txt\n' > "$F/paths"
 op ship --paths-file "$F/paths"
 check "modules: a dirty staging path under a nested module starts that module at commit" "$(rec startAt 0)" commit
 check "modules: that path does not start the project at commit" "$(rec startAt 1)" mr
+srnofact "$P" module-checkout acme/pay
+ex REFUSED_MODULE "modules: a nested module with no module checkout fact refuses" ship
+has "modules: that refusal names the package" "$(detail)" 'acme/pay: the module checkout fact names no checkout'
+MS3="$(git -C "$MP" rev-parse HEAD)"
+mr merged "$MS3" "$MB"
+pms "$P" acme/pay "$MS3" red
+ex OPENED "modules: a merged nested module with no module checkout fact that starts at release opens" ship
+check "modules: that nested module starts at release" "$(rec startAt 0)" release
+rm -f "$F/pr/$(printf '%s' "$MB" | tr '/' '_')"
+modfact
 git -C "$MP" switch -q main
 ex REFUSED_MODULE "modules: a nested module on the wrong branch refuses" ship
 git -C "$MP" switch -q "$MB"
@@ -1074,6 +1101,11 @@ ex LOCK_UNREADABLE "modules: a missing lock refuses" ship
 printf '{not json\n' > "$P/composer.lock"
 ex LOCK_UNREADABLE "modules: a malformed lock refuses" ship
 lock "$F/origins/pay.git" > "$P/composer.lock"
+git -C "$C" worktree add -q -b other "$C/.claude/worktrees/other" main
+seat "$C/.claude/worktrees/other" other
+ex REFUSED_MODULE "modules: an external module whose checkout's worktree fact names another folder refuses" ship
+has "modules: that refusal names the package and the other folder" "$(detail)" "acme/pay: the worktree fact of $C names $C/.claude/worktrees/other"
+seat "$MW" "$MB"
 git -C "$C" worktree remove --force "$MW"
 ex REFUSED_MODULE "modules: an external module with no worktree on its branch refuses" ship
 has "modules: that refusal names the module checkout" "$(detail)" "$C"
@@ -1268,21 +1300,21 @@ $FXA" cleanup
 check "carried validation: the closing cleanup ask sets no carried-validation reason" "$(rec stopsAtMrReasons)/$(rec carriedCheck)" '[]/null'
 srx
 PFX1="${SR_WT1#"$SR_PROJECTS"/}/"
-SR_BASE_SEATS="$SR_SEATS"
-SR_SEATS="$SR_BASE_SEATS
+SR_BASE_BODY="$SR_BODY"
+SR_BODY="$SR_BASE_BODY
 - Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
 - shop: Carried fix: aaaaaaa for src/a.py: Null widget"
 srnote
 op ship
 check "carried validation: a several-repos note stops every record at mr" "$(jf '[r["stopsAtMr"] for r in d["records"]]')" '[true, true]'
 check "carried validation: several repos: carriedCheck reads only the lines of the record's own name" "$(cc sha 0)/$(rec carriedCheck 1)" aaaaaaa/null
-SR_SEATS="$SR_SEATS
+SR_BODY="$SR_BODY
 - shop: Carried validation: aaaaaaa passed: 1, not rerun: none"
 srnote
 op ship
 check "carried validation: several repos: a prefixed Carried fix and a later prefixed passed line lift the cap on every record" \
   "$(jf '[r["stopsAtMrReasons"] for r in d["records"]]')" '[[], []]'
-SR_SEATS="$SR_BASE_SEATS
+SR_BODY="$SR_BASE_BODY
 - Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
 - shop: Carried fix: aaaaaaa for src/a.py: Null widget
 - shop: Carried validation: aaaaaaa failed: 2, not rerun: none
@@ -1291,7 +1323,7 @@ srnote
 op ship
 check "carried validation: several repos: a prefixed failed line and the user's accepted line lift the cap on every record" \
   "$(jf '[r["stopsAtMrReasons"] for r in d["records"]]')" '[[], []]'
-SR_SEATS="$SR_BASE_SEATS
+SR_BODY="$SR_BASE_BODY
 - Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
 - other: Carried fix: aaaaaaa for src/a.py: Null widget"
 srnote
@@ -1299,7 +1331,7 @@ op ship
 check "carried validation: several repos: a Carried fix line under an unknown name matches no key and keeps the cap" \
   "$(jf '[r["stopsAtMr"] for r in d["records"]]')" '[true, true]'
 PFX2="${SR_WT2#"$SR_PROJECTS"/}/"
-SR_SEATS="$SR_BASE_SEATS
+SR_BODY="$SR_BASE_BODY
 - Finding for the PR: ${PFX1}src/a.py: Null widget [important, score 0.7, final 0.7]: crashes on null
 - shop: Carried fix: aaaaaaa for src/a.py: Null widget
 - shop: Carried validation: aaaaaaa failed: 2, not rerun: none
@@ -1311,8 +1343,7 @@ srnote
 op ship
 check "carried validation: several repos: one repo's failure-fix finding leaves another repo's fixOwed true" "$(cc fixOwed 0)/$(cc fixOwed 1)" false/true
 mdx nested
-SR_SEATS="Seat: worktree $SR_WT1
-- shop: Carried fix: aaaaaaa for src/a.py: Null widget"
+SR_BODY="- shop: Carried fix: aaaaaaa for src/a.py: Null widget"
 srnote
 op ship
 check "carried validation: a note with modules and an unsettled carried fix lists both reasons" "$(rec stopsAtMrReasons 1)" '["modules", "carried-validation"]'

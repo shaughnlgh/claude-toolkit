@@ -60,7 +60,8 @@ ADOPT_CODES = {"ADOPTED": 0, "USAGE": 2, "ENV": 3, "BAD_ID": 11, "BUSY": 13, "EN
                "NO_ENTRY": 33}
 SPAWN_WORDS = {("READY", 0): "ready", ("NOBG", 12): "nobg", ("NOMODE", 13): "nomode", ("UNRECORDED", 14): "unrecorded",
                ("INMAIN", 15): "inmain", ("UNTRUSTED", 16): "untrusted", ("SEATED", 18): "seated", ("NOWORKTREE", 19): "noworktree",
-               ("STALEWORKTREE", 19): "noworktree", ("CWDDIFFERS", 19): "cwddiffers", ("NOTROOT", 19): "notroot"}
+               ("STALEWORKTREE", 19): "noworktree", ("CWDDIFFERS", 19): "cwddiffers", ("NOTROOT", 19): "notroot", ("REREADY", 19): "reready",
+               ("READFAILED", 19): "readfailed"}
 WAKE_WORDS = {("NOBG", 12): "wake_nobg", ("UNRECORDED", 14): "wake_unrecorded", ("UNTRUSTED", 16): "wake_untrusted", ("NOTLEAD", 17): "notlead",
               ("UNKNOWN", 17): "wake_unknown", ("NOTOWNED", 17): "wake_notowned", ("ACTIVE", 17): "wake_active", ("WAITING", 17): "wake_waiting",
               ("LIMITED", 17): "wake_limited", ("NOLIST", 17): "wake_nolist"}
@@ -550,10 +551,17 @@ def advice(ctx: Ctx, case: str, data: dict) -> tuple[str, str, str]:
         "seated": ("start no closing ship worker while a seat run holds %s, and offer it again after the seat run's report" % (rest or "it"),
                    "the closing cleanup runs in the main checkout"),
         "noworktree": ("ready the plan's worktree again by plan-guide, After approval, Readying the worktree, which records the worktree fact, "
-                       "then %s" % again, "a ship worker starts only in the worktree that a worktree fact of the lead's chain records"),
+                       "or, when the line before it says a module has no module checkout fact, run that module's owed `record --module` from this session, "
+                       "then %s" % again, "a ship worker starts only in the worktree that a worktree fact of the lead's chain records, and a "
+                       "--merge ship worker only on this session's module checkout facts too"),
         "cwddiffers": ("%s with --cwd set to the path this line names" % again, "the worktree fact records another folder than the --cwd passed"),
         "notroot": ("%s from the projects root that holds every repo of the note" % again,
                     "a ship worker of a several-repos note starts in the projects root"),
+        "reready": ("ready each repo again by plan-guide, After approval, Readying the worktree, record each one from this session, run every "
+                    "owed `record --module` again, then %s" % again, "a --merge ship worker starts only on worktree and module checkout facts "
+                    "that this lead session recorded"),
+        "readfailed": ("name the failed read from the line before it and start nothing", "a repo or state read failed, so the plan's worktree "
+                       "fact could not be checked"),
         "spawn_failed": ("say in one line why the start failed, from its error: line when it printed one, name the user's fix (a single quote "
                          "in a path is one such case) and %s, and never offer the lead's own session as the place to run the flow" % again,
                          "worker-spawn.sh exits 2 on a refused argument and 3 on a failed step, and no worker started"),

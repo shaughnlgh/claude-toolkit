@@ -4,7 +4,7 @@ summary: The checked list of line kinds that flows write under a plan note's Pla
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-30
 source_refs:
   - plugins/toolkit/skills/execute-flow/SKILL.md
   - plugins/toolkit/skills/ship-flow/SKILL.md
@@ -17,14 +17,12 @@ source_refs:
   - plugins/toolkit/commands/topic.md
   - plugins/toolkit/doctrine/orchestration.md
   - plugins/toolkit/scripts/validate-plan.py
-  - plugins/toolkit/scripts/ship-opening.py
   - plugins/toolkit/scripts/run-rulings.py
   - plugins/toolkit/scripts/note-record.py
   - plugins/toolkit/scripts/direct-steps.py
   - plugins/toolkit/scripts/state.py
   - plugins/toolkit/scripts/worker-spawn.sh
   - plugins/toolkit/hooks/remember-guard.sh
-  - plugins/toolkit/hooks/merge-guard.sh
   - plugins/toolkit/workflows/execute-runner.js
   - plugins/toolkit/workflows/ship-runner.js
 ---
@@ -75,7 +73,6 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Resume from journal:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | resume-from-journal | execute run |
 | `Execute cap raised:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | execute-cap-raised | execute run |
 | `Validation step accepted:` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/scripts/validate-plan.py` | validation-step-accepted | execute run |
-| `Seat: worktree` | `plugins/toolkit/skills/execute-flow/SKILL.md` section 2b, on a several-repos note only | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/scripts/ship-opening.py` in several_seat_lines, `plugins/toolkit/hooks/merge-guard.sh`, each on a several-repos note | seat-worktree | seat run and worktree |
 | `Seat holder at start:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | none | seat run and worktree |
 | `Worktree install:` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md` | none | seat run and worktree |
 | `Base branch warning:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | none | seat run and worktree |
@@ -94,7 +91,6 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Seat fix:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | none | seat run and worktree |
 | `Seat fix commit:` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | none | seat run and worktree |
 | `Seat fix blocked:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md` | none | seat run and worktree |
-| `Module checkout:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/hooks/merge-guard.sh` | none | seat run and worktree |
 | `Reviewed by user:` | `plugins/toolkit/doctrine/orchestration.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | reviewed-by-user | ship flow |
 | `Thread verdict:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | none | ship flow |
 | `Thread human reply:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/doctrine/orchestration.md` | none | ship flow |
@@ -125,6 +121,8 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `shipping record` | `plugins/toolkit/skills/execution-guide/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/workflows/ship-runner.js` | none | straight to execute |
 
 Some lines carry no label, so they have no row. Execute-flow section 6 copies runner fields such as blocked reasons, panel entries and diff hashes as plain lines, and a blocked run's section 7 writes one line that names its remember material file. Both move with `execute run`. Ship-flow section 8 writes the commit sha, each fix sha, the merge sha, the tag and the threads lists as plain lines, which move with `ship flow`, and the commit sha line records the same event as the `ship-commit` fact. The `Carried test dirs:` row's writer, ship-flow section 8, writes one line per `testFixes` entry of the runner result.
+
+A plan's worktrees and nested module checkouts are facts only, `seat-worktree` and `module-checkout`, which the session that readied them records through `worktree-fact.py record` on a single-repo and a several-repos note alike, so no flow writes a `Seat: worktree` or `Module checkout:` line and no reader reads one.
 
 The step states and changed files of a straight to execute note are facts that `direct-steps.py` writes and reads. The seat run re-owes `build`, and each of `tests`, `red team` and `docs` that was done, by writing `reopened` facts through `direct-steps.py`, and any other step the user skipped stays skipped. The script refuses a note started on an older toolkit version. For `Step skipped:` and `Validation deferred:` it writes the note line before the fact, so the line that holds the ship flow's seat cap is never missing while the fact says deferred.
 

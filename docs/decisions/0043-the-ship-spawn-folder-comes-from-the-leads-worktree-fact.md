@@ -15,6 +15,8 @@ Status: Accepted
 
 Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has every re-entry read the same fact, and the session that readied the worktree records it, the lead on the worker path or a session that is not a worker on the run-here path.
 
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the lead ready and record one worktree fact per repo on a several-repos note, so the ship worker still starts in the projects root while the ship opening and the merge guard read those facts.
+
 ## Context
 
 A ship worker's start folder is the `CWD` line of its spawn, and [0028](0028-merge-grant-comes-from-the-leads-spawn-call.md) has the merge guard bound the worker's merge to that folder. The lead took the folder from the plan note's last `Seat: worktree` line, and no script recorded the worktree the lead readied.

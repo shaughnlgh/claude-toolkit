@@ -4,7 +4,7 @@ summary: How hooks/tests/run-all.sh counts the cases of the check files it sourc
 type: context
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-29
+last_reviewed: 2026-12-30
 source_refs:
   - plugins/toolkit/hooks/tests/run-all.sh
   - plugins/toolkit/hooks/tests/merge-guard-check.sh
@@ -32,6 +32,7 @@ source_refs:
 
 - `_mg_real` in `merge-guard-check.sh` runs the real `worker-spawn.sh` against stubs and writes the rendered prompt as the new worker's first transcript record. A case that leaves out `_mg_call "$RL"` gets a worker whose prompt reads up to the ceiling `merge` while the lead's transcript holds no spawn call, and the guard denies it because no `worker-spawn.sh --merge` call of the lead started the session.
 - `_mg_spawn` records the starter's worktree fact before a ship spawn and lists the started worker in its stub session list, because `worker-spawn.sh` starts a ship worker only in a worktree fact's folder and prints the full id on the `STARTED` line only when its record reads the worker's row. A `STARTED` line that a case writes by hand carries the worker's full session id after its name, because the grant needs it.
+- `_mg_worker` writes a worker transcript by hand whose first prompt carries a `Lead transcript offset:` line, 0 unless a case passes another offset or `-` for no line, because the guard reads the grant only in a window at that offset. `_mg_rec` records a worktree or module checkout fact as the session it names and fails unless the record prints `RECORDED`, because the guard's `cd` form reads only the granting lead's own facts.
 - An environment assignment written before a call of the `_mg_hook` shell function reaches the guard process, because bash exports an assignment that precedes a function call to the commands the function runs.
 
 ## Isolation

@@ -151,8 +151,14 @@ gq() { git -c commit.gpgsign=false -c user.name=t -c user.email=t@t.test "$@" >/
 # Records the worktree fact as lead $4 (default the suite's lead) from its own scratchpad: $1 plan, $2 worktree, $3 branch.
 fact() { CLAUDE_CODE_SESSION_ID="${4:-$LEAD}" python3 -I "$WF" record --scratchpad "$T/sessions/${4:-$LEAD}/scratchpad" --plan "$1" --path "$2" --branch "$3" >/dev/null || no "fact $1 $2" "worktree-fact.py record failed"; }
 unfact() { CLAUDE_CODE_SESSION_ID="$3" python3 -I "$STATE" withdraw --writer script --plan "$1" --kind seat-worktree --repo "$2" --reason gone >/dev/null || no "unfact $1" "state.py withdraw failed"; }
-# Runs a ship spawn as lead SL (default the suite's lead) from its scratchpad with --cwd at the plan's worktree, then any extra arguments.
-ship() { local sl=${SL:-$LEAD}; CLAUDE_CODE_SESSION_ID=$sl run "${BASE[@]}" --scratchpad "$T/sessions/$sl/scratchpad" --type ship --cwd "$SWT" "$@"; }
+# Gives lead $1 a transcript when it has none, because a --merge spawn sizes it for the offset line.
+lt_for() { local f="$HOME/.claude/projects/sessions/$1.jsonl"; mkdir -p "${f%/*}"; [ -s "$f" ] || printf '{"type":"user","uuid":"ffffffff-0000-4000-8000-000000000000","message":{"content":"lead"}}\n' > "$f"; }
+# Runs a ship spawn as lead SL (default the suite's lead) from its scratchpad with --cwd at the plan's worktree, then any extra arguments. A --merge spawn gets a lead transcript.
+ship() {
+  local sl=${SL:-$LEAD}
+  case " $* " in *" --merge "*) lt_for "$sl" ;; esac
+  CLAUDE_CODE_SESSION_ID=$sl run "${BASE[@]}" --scratchpad "$T/sessions/$sl/scratchpad" --type ship --cwd "$SWT" "$@"
+}
 # The ship worker of plan proj-12 starts in the worktree that the lead's worktree fact names.
 SMAIN="$T/projects/proj"; SWT="$SMAIN/.claude/worktrees/proj-12"
 gq init -q -b main "$SMAIN" && gq -C "$SMAIN" commit -q --allow-empty --no-verify -m init && gq -C "$SMAIN" worktree add -q -b proj-12-br "$SWT" main || no "the ship worktree fixture did not build"
@@ -577,6 +583,12 @@ case_; run "${BASE[@]}" --type ship --note "$MNOTE"
 { [ "$RC" -eq 2 ] && no_spawn && [ "$(nent)" -eq 0 ] && [[ $ERR == *--merge* ]]; } && ok "ship on a ceiling-merge note with no --merge exits 2, starts nothing and names --merge" || no "ship merge note without --merge (rc=$RC): $OUT $ERR"
 case_; listed a1b2c3d4-0000-4000-8000-0000000000a2 a1b2c3d4 worker-ship-proj-12; ship --note "$MNOTE" --merge
 { [ "$RC" -eq 0 ] && [ "$OUT" = "STARTED a1b2c3d4 worker-ship-proj-12 a1b2c3d4-0000-4000-8000-0000000000a2" ] && grep -qF 'up to the ceiling merge' "$CASE/prompt"; } && ok "ship with --merge on a ceiling-merge note starts and its prompt holds the ceiling merge" || no "ship --merge (rc=$RC): $OUT $ERR"
+ORIGW=$PWD; cd "$T" || no "cd $T"
+case_; ship --note "notes/plan - merge-12.md" --merge; cd "$ORIGW" || no "cd back"
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"bad --note: a --merge spawn takes the plan note's absolute path"* ]]; } \
+  && ok "ship with --merge and a relative --note exits 2 and starts nothing" || no "ship --merge relative note (rc=$RC): $OUT $ERR"
+case_; ship --note "$T/notes//plan - merge-12.md" --merge
+{ [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"bad --note: a --merge spawn"* ]]; } && ok "ship with --merge and a --note holding a double slash exits 2 and starts nothing" || no "ship --merge double slash (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE" --merge
 { [ "$RC" -eq 2 ] && no_spawn && [[ $ERR == *"only a ship worker merges"* ]]; } && ok "execute with --merge exits 2, starts nothing and says only a ship worker merges" || no "execute --merge (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --note "$MNOTE"
@@ -896,13 +908,66 @@ case_; cd "$T/repo" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type shi
 { [ "$RC" -eq 0 ] && [ "$FULL" = "CWD $SWT"$'\n'"STARTED a1b2c3d4 worker-ship-proj-12" ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } \
   && ok "ship-folder: a single-repo ship spawn run from a folder outside any checkout starts in the fact's worktree" || no "outside checkout (rc=$RC): $FULL $ERR"
 SRA=(--plan "$SR_PLAN" --note "$SR_NOTE" --merge)
-case_; listed a1b2c3d4-0000-4000-8000-0000000000b1 a1b2c3d4 worker-ship-proj-12; cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
+several_repos_facts "$LEAD" "$SP" || no "ship-folder: the lead's several-repos facts were not recorded"
+case_; lt_for "$LEAD"; listed a1b2c3d4-0000-4000-8000-0000000000b1 a1b2c3d4 worker-ship-proj-12; cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
 { [ "$RC" -eq 0 ] && [ "$FULL" = "CWD $SR_PROJECTS"$'\n'"STARTED a1b2c3d4 worker-ship-proj-12 a1b2c3d4-0000-4000-8000-0000000000b1" ] && [ "$(cat "$CASE/pwd")" = "$SR_PROJECTS" ]; } \
   && ok "ship-folder: a several-repos ship spawn from a projects root that holds two repos starts there" || no "several repos root (rc=$RC): $FULL $ERR"
 case_; cd "$SR_MAIN1" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
 { [ "$RC" -eq 19 ] && [ "$OUT" = "NOTROOT $SR_MAIN1" ] && no_spawn; } && ok "ship-folder: a several-repos ship spawn from inside a checkout gives NOTROOT and starts nothing" || no "several repos in a checkout (rc=$RC): $OUT $ERR"
 case_; run "${BASE[@]}" --type ship --main --plan nofact-12 --cwd "$SMAIN"
 { [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SMAIN" ]; } && ok "ship-folder: a --main ship spawn still starts in the main checkout with no worktree fact" || no "--main no fact (rc=$RC): $OUT $ERR"
+O9=f9f9f9f9-0000-4000-8000-000000000001
+case_; CLAUDE_CODE_SESSION_ID=$O9 python3 -I "$WF" record --scratchpad "$T/sessions/$O9/scratchpad" --plan "$SR_PLAN" --path "$SR_WT1" --branch "$SR_BRANCH1" >/dev/null \
+  || no "ship-folder: another session's several-repos fact was not recorded"
+cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "REREADY $SR_PLAN" ] && grep -qF "$SR_REPO1: the current fact was recorded by session ${O9:0:8}" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a several-repos --merge spawn where one repo's current fact is another session's gives REREADY naming that repo and starts nothing" || no "several repos other session (rc=$RC): $OUT $ERR"
+# A later session of the lead chain over an earlier session's fact: a --merge spawn must ready again, a spawn without --merge reads the chain.
+MN="$T/notes/plan - rr-12.md"; printf -- '---\nstatus: approved\nceiling: merge\nrepo: proj\nbranch: proj-12-br\n---\n' > "$MN"
+L9=49494949-0000-4000-8000-000000000001 P9=b9b9b9b9-0000-4000-8000-000000000001
+seed lead-succession "$L9" "{\"session\":\"$L9\",\"previous\":\"$P9\"}"; fact rr-12 "$SWT" proj-12-br "$P9"
+case_; use_sp "$T/sessions/$L9/scratchpad"; SL=$L9 ship --plan rr-12 --note "$MN" --merge
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "REREADY rr-12" ] && grep -qF "record it from this session and run every owed record --module again" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a --merge spawn whose current fact an earlier chain session wrote gives REREADY exit 19, says to ready and record again and starts nothing" || no "merge earlier session (rc=$RC): $OUT $ERR"
+case_; use_sp "$T/sessions/$L9/scratchpad"; SL=$L9 ship --plan rr-12
+{ [ "$RC" -eq 0 ] && [ "$(cat "$CASE/pwd")" = "$SWT" ]; } && ok "ship-folder: a spawn without --merge over an earlier chain session's fact still starts in that worktree" || no "no merge earlier session (rc=$RC): $OUT $ERR"
+case_; ship --plan nf-13 --note "$MN" --merge
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE nf-13" ] && no_spawn; } && ok "ship-folder: a --merge spawn whose plan has no worktree fact still gives NOWORKTREE" || no "merge no fact (rc=$RC): $OUT $ERR"
+# A git whose worktree list read fails.
+case_; mkdir -p "$CASE/bin"
+printf '#!/bin/bash\ncase " $* " in *" worktree list "*) echo "fatal: cannot list worktrees" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$CASE/bin/git"
+chmod +x "$CASE/bin/git"; PATH="$CASE/bin:$PATH" ship
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "READFAILED proj-12" ] && grep -qF "cannot list worktrees" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a ship spawn whose git read fails gives READFAILED exit 19 and starts nothing" || no "read failed (rc=$RC): $OUT $ERR"
+# The ship worker's first prompt carries the lead transcript's byte size, read before the start.
+LTX="$HOME/.claude/projects/sessions/$LEAD.jsonl"; mkdir -p "${LTX%/*}"
+case_; printf '{"type":"user","uuid":"00000001-0000-0000-0000-000000000000","message":{"content":"hello"}}\n' > "$LTX"; LTSIZE=$(wc -c < "$LTX" | tr -d ' '); ship
+{ [ "$RC" -eq 0 ] && grep -qxF "Lead transcript offset: $LTSIZE" "$CASE/prompt"; } && ok "ship-folder: the ship worker's first prompt names the lead transcript's byte size as its offset" || no "offset (rc=$RC): $(grep -F 'offset' "$CASE/prompt") $ERR"
+rm -f "$LTX"
+case_; ship
+{ [ "$RC" -eq 0 ] && grep -qxF "Lead transcript offset: unknown" "$CASE/prompt"; } && ok "ship-folder: the ship worker's first prompt names the offset unknown when the lead transcript is missing" || no "offset unknown (rc=$RC): $(grep -F 'offset' "$CASE/prompt") $ERR"
+case_; CLAUDE_CODE_SESSION_ID=$LEAD run "${BASE[@]}" --type ship --cwd "$SWT" --note "$MN" --merge
+{ [ "$RC" -eq 3 ] && no_spawn && grep -qF "could not be sized, so the merge guard could not read this spawn's merge grant" "$CASE/err"; } \
+  && ok "ship-folder: a --merge spawn whose lead transcript is missing exits 3 and starts nothing" || no "merge offset unknown (rc=$RC): $OUT $ERR"
+# A several-repos note with a nested module: every fact must be this session's, the nested module checkout fact included.
+mkdir -p "$T/sr2"; several_repos_fixture "$T/sr2" || no "the second several-repos fixture did not build"
+MB=feature/mod MP="$SR_WT1/vendor/acme/pay"
+printf -- '---\nplan: %s\nrepo: %s\nstatus: in-progress\nceiling: merge\nbranch:\nrepos:\n  - repo: %s\n    branch: %s\n  - repo: %s\n    branch: %s\nmodules:\n  - name: acme/pay\n    path: vendor/acme/pay\n    branch: %s\n---\n# Plan: %s\n' \
+  "$SR_PLAN" "$SR_REPO1" "$SR_REPO1" "$SR_BRANCH1" "$SR_REPO2" "$SR_BRANCH2" "$MB" "$SR_PLAN" > "$SR_NOTE"
+gq init -q -b main "$MP" && gq -C "$MP" commit -q --allow-empty --no-verify -m init && gq -C "$MP" switch -q -c "$MB" || no "the nested module fixture did not build"
+several_repos_facts "$LEAD" "$SP" || no "ship-folder: the lead's facts on the second several-repos fixture were not recorded"
+SRA=(--plan "$SR_PLAN" --note "$SR_NOTE" --merge)
+case_; cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$LEAD run "${NOCWD[@]}" --type ship "${SRA[@]}"; cd "$ORIG2"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "NOWORKTREE $SR_PLAN" ] && grep -qF "acme/pay: no module checkout fact" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a several-repos --merge spawn with a nested module that has no fact gives NOWORKTREE naming the package" || no "nested no fact (rc=$RC): $OUT $ERR"
+CLAUDE_CODE_SESSION_ID=$LEAD python3 -I "$WF" record --module acme/pay --within "$SR_WT1" --scratchpad "$SP" --plan "$SR_PLAN" --path "$MP" --branch "$MB" >/dev/null \
+  || no "ship-folder: the lead's nested module fact was not recorded"
+L10=4a4a4a4a-0000-4000-8000-000000000001; SP10="$T/sessions/$L10/scratchpad"
+seed lead-succession "$L10" "{\"session\":\"$L10\",\"previous\":\"$LEAD\"}"
+case_; use_sp "$SP10"; several_repos_facts "$L10" "$SP10" || no "ship-folder: the later session's top-level facts were not recorded"
+cd "$SR_PROJECTS" && CLAUDE_CODE_SESSION_ID=$L10 run "${NOCWD[@]}" --type ship "${SRA[@]}" --scratchpad "$SP10"; cd "$ORIG2"
+{ [ "$RC" -eq 19 ] && [ "$OUT" = "REREADY $SR_PLAN" ] && grep -qF "acme/pay: the current fact was recorded by session ${LEAD:0:8}" "$CASE/err" && no_spawn; } \
+  && ok "ship-folder: a several-repos --merge spawn whose nested module fact an earlier session recorded, after the lead re-recorded every top-level fact, gives REREADY naming the package" || no "nested earlier session (rc=$RC): $OUT $ERR"
 fi
 
 # The STARTED line carries the worker's full session id when the record names it, which the merge grant reads.

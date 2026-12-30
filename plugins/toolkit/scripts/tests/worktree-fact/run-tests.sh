@@ -252,8 +252,9 @@ if suite_case ready; then
 
 case_; orepo; g -C "$MR" push -q origin main:refs/heads/feat/r; rnote "branch: feat/r
 "; rd --for lead
-ready_ok "ready: a branch on origin with no folder gives ADD with the fetch and the add of that branch" ADD "branch: feat/r" \
-  "$(r "git fetch origin 'feat/r'")" "$(r "git worktree add '$WTR' 'feat/r'")"
+ready_ok "ready: a branch on origin with no folder gives ADD with the fetch and the tracking add of that branch" ADD "branch: feat/r" \
+  "$(r "git fetch origin 'feat/r'")" "$(r "git worktree add --track -b 'feat/r' '$WTR' 'origin/feat/r'")"
+if ! grep -q 'set-branches' <<<"$OUT"; then ok "ready: a full clone prints no set-branches line"; else no "ready full clone set-branches" "$OUT"; fi
 case_; orepo; rnote ""; rd --for lead
 ready_ok "ready: no branch gives ADD that cuts worktree-<plan> from the default branch" ADD "branch: worktree-$RP" \
   "$(r "git fetch origin 'main'")" "$(r "git worktree add --no-track -b 'worktree-$RP' '$WTR' 'origin/main'")"
@@ -290,6 +291,63 @@ case_; orepo; g -C "$MR" push -q origin main:refs/heads/feat/r; printf 'Worktree
 : > "$MR/package-lock.json"; rnote "branch: feat/r
 "; rd --for lead; ready_ok "ready: a Worktree install: line wins over the lockfile defaults" ADD "install: make deps .claude/worktrees/$RP"
 case_; orepo; rnote ""; rd --for lead; ready_ok "ready: no lockfile gives install none" ADD "install: none"
+
+# sclone: MR as a single-branch clone of main from a source whose branches feat-x and release only origin holds.
+sclone() {
+  MR="$C/p/shop" RP="rp-$N"; WTR="$MR/.claude/worktrees/$RP"
+  repo "$C/src" && g -C "$C/src" branch feat-x && g -C "$C/src" branch release && g clone -q --single-branch --branch main "$C/src" "$MR" \
+    || { echo "FATAL: single-branch fixture failed" >&2; exit 3; }
+}
+FETCHED='+refs/heads/main:refs/remotes/origin/main'
+ALLRUN=""
+case_; sclone; rnote "branch: feat-x
+"; rd --for lead; ALLRUN="$ALLRUN$OUT"$'\n'
+ready_ok "ready: a single-branch clone prints the set-branches line before the fetch of an origin-only branch" ADD \
+  "$(r "git remote set-branches --add origin 'feat-x'")" "$(r "git fetch origin 'feat-x'")" "$(r "git worktree add --track -b 'feat-x' '$WTR' 'origin/feat-x'")"
+if [ "$(grep -n '^run: ' <<<"$OUT" | head -1)" = "$(grep -n -xF -- "$(r "git remote set-branches --add origin 'feat-x'")" <<<"$OUT")" ]; then
+  ok "ready: the set-branches line is the first run: line"; else no "ready set-branches order" "$OUT"; fi
+runall
+[ "$(git -C "$WTR" branch --show-current 2>&1)" = feat-x ] && ok "ready: the single-branch clone's run: lines leave a worktree on feat-x" \
+  || no "ready single-branch worktree" "$(git -C "$WTR" branch --show-current 2>&1)"
+[ "$(git -C "$MR" config --get-all remote.origin.fetch)" = "$FETCHED"$'\n''+refs/heads/feat-x:refs/remotes/origin/feat-x' ] \
+  && ok "ready: the set-branches line keeps the old fetch line and adds one" || no "ready fetch config" "$(git -C "$MR" config --get-all remote.origin.fetch)"
+case_; sclone; g -C "$MR" config --add remote.origin.fetch '+refs/heads/feat-x:refs/remotes/origin/feat-x'; rnote "branch: feat-x
+"; rd --for lead; ALLRUN="$ALLRUN$OUT"$'\n'
+if [ "${STATUS%% *}" = ADD ] && ! grep -q 'set-branches' <<<"$OUT" && grep -qxF -- "$(r "git fetch origin 'feat-x'")" <<<"$OUT"; then
+  ok "ready: a single-branch clone whose fetch config names the branch prints no set-branches line"; else no "ready covered branch" "$OUT"; fi
+case_; sclone; g -C "$MR" config --add remote.origin.fetch 'garbage'; rnote "branch: feat-x
+"; rd --for lead
+if [ "${STATUS%% *}" = FETCH_CONFIG ] && want_code FETCH_CONFIG && grep -q 'garbage' <<<"$STATUS" && ! grep -qE '^(run|install): ' <<<"$OUT"; then
+  ok "ready: a fetch config line that is no refspec gives FETCH_CONFIG naming it"; else no "ready FETCH_CONFIG" "$OUT (exit $CODE)"; fi
+case_; sclone; g -C "$MR" config --add remote.origin.fetch '^refs/heads/dependabot/*'; g -C "$MR" config --add remote.origin.fetch 'refs/heads/main'
+rnote "branch: feat-x
+"; rd --for lead
+if [ "${STATUS%% *}" = ADD ] && grep -qxF -- "$(r "git remote set-branches --add origin 'feat-x'")" <<<"$OUT"; then
+  ok "ready: a negative refspec of another branch and a refspec with no destination give no FETCH_CONFIG and leave the branch uncovered"; else no "ready negative and colon-less refspecs" "$OUT (exit $CODE)"; fi
+case_; sclone; g -C "$MR" config --add remote.origin.fetch '^refs/heads/feat-*'; rnote "branch: feat-x
+"; rd --for lead
+if [ "${STATUS%% *}" = FETCH_CONFIG ] && grep -qF 'excludes refs/heads/feat-x' <<<"$STATUS" && ! grep -qE '^(run|install): ' <<<"$OUT"; then
+  ok "ready: a negative refspec that matches the branch gives FETCH_CONFIG naming the excluded ref"; else no "ready excluded branch" "$OUT (exit $CODE)"; fi
+case_; sclone; rnote "base_branch: release
+"; rd --for lead; ALLRUN="$ALLRUN$OUT"$'\n'
+ready_ok "ready: a single-branch clone with a blank branch and an origin-only base prints its set-branches line and cuts from it" ADD \
+  "$(r "git remote set-branches --add origin 'release'")" "$(r "git fetch origin 'release'")" \
+  "$(r "git worktree add --no-track -b 'worktree-$RP' '$WTR' 'origin/release'")"
+runall
+[ "$(git -C "$WTR" rev-parse HEAD 2>&1)" = "$(git -C "$C/src" rev-parse release)" ] && ok "ready: the cut from the origin-only base runs and starts at its tip" \
+  || no "ready origin-only base cut" "$(git -C "$WTR" rev-parse HEAD 2>&1)"
+case_; orepo; rnote "branch: feat/r
+"; g -C "$MR" push -q origin main:refs/heads/feat/r; rd --for lead; ALLRUN="$ALLRUN$OUT"$'\n'
+RUNL="$(grep -E '^run: ' <<<"$ALLRUN")"
+if ! grep -qE -- '--force|\+refs/' <<<"$RUNL"; then ok "ready: no printed run: line holds a + refspec or --force"; else no "ready force refspec" "$ALLRUN"; fi
+case_; plain; g -C "$MR" branch rel; g -C "$MR" switch -q -c topic; g -C "$MR" commit -q --allow-empty --no-verify -m t; rnote "base_branch: rel
+"; rd --for lead
+ready_ok "ready: no origin and a named local base cuts from that base" ADD "$(r "git worktree add -b 'worktree-$RP' '$WTR' 'rel'")"
+runall
+[ "$(git -C "$WTR" rev-parse HEAD 2>&1)" = "$(git -C "$MR" rev-parse rel)" ] && ok "ready: the no-origin cut starts at the named base's tip" \
+  || no "ready no-origin base tip" "$(git -C "$WTR" rev-parse HEAD 2>&1)"
+case_; plain; rnote "base_branch: rel
+"; rd --for lead; no_lines "ready: no origin and a named base with no local branch gives BAD_REF" BAD_REF
 
 case_; orepo; g -C "$MR" remote set-url origin "$C/missing"; rnote "branch: feat/r
 "; rd --for lead; no_lines "ready: an origin URL at a missing path gives READ_FAILED" READ_FAILED
@@ -837,6 +895,44 @@ line_ok "run-here: B then reads its own fact" "WORKTREE $WT"
 
 fi
 
+if suite_case read-failed; then
+
+# listfail: a git shim in C whose worktree list read fails, the real git otherwise.
+listfail() {
+  local real; real="$(command -v git)"; mkdir -p "$C/bin"
+  printf '#!/bin/bash\ncase " $* " in *" worktree list "*) echo "fatal: cannot list worktrees" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$real" > "$C/bin/git"
+  chmod +x "$C/bin/git"
+}
+# hangshim: a git shim in C that hangs only on main_checkout's common dir read, so the git_dirs read passes at once.
+hangshim() {
+  local real; real="$(command -v git)"; mkdir -p "$C/bin"
+  printf '#!/bin/bash\ncase " $* " in *" rev-parse --path-format=absolute --git-common-dir "*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$real" > "$C/bin/git"
+  chmod +x "$C/bin/git"
+}
+# timed <name> <command...>: runs the command and passes when it finished in under 10 seconds.
+timed() {
+  local n=$1 t0 t1; shift; t0="$(date +%s)"; "$@"; t1="$(date +%s)"
+  [ $((t1 - t0)) -lt 10 ] && ok "$n" || no "$n" "$((t1 - t0)) s"
+}
+
+case_; listfail; PATH="$C/bin:$PATH" rec "$L" "$WT"; refused "record: a failed worktree list read gives READ_FAILED and writes nothing" READ_FAILED
+case_; rec "$L" "$WT"; listfail; PATH="$C/bin:$PATH" of_ "$NOTE"; code_ok "of: a failed worktree list read gives READ_FAILED, not STALE" READ_FAILED
+case_; hangshim
+PATH="$C/bin:$PATH" TOOLKIT_STATE_GIT_SECONDS=1 timed "record: a hung main checkout read finishes in under 10 seconds" rec "$L" "$WT"
+refused "record: a hung main checkout read gives READ_FAILED and writes nothing" READ_FAILED
+case_; rec "$L" "$WT"; hangshim
+PATH="$C/bin:$PATH" TOOLKIT_STATE_GIT_SECONDS=1 timed "of: a hung main checkout read finishes in under 10 seconds" of_ "$NOTE"
+code_ok "of: a hung main checkout read gives READ_FAILED, not STALE" READ_FAILED
+case_; plain; rnote "branch: feat/r
+"; hangshim
+PATH="$C/bin:$PATH" TOOLKIT_STATE_GIT_SECONDS=1 timed "ready: a hung main checkout read finishes in under 10 seconds" rd --for lead
+no_lines "ready: a hung main checkout read gives READ_FAILED" READ_FAILED
+grep -qx 'record READ_FAILED 34' <<<"$(python3 -I "$WF" --outcomes record)" && ok "--outcomes record lists READ_FAILED" || no "--outcomes record lists READ_FAILED"
+grep -qx 'of READ_FAILED 34' <<<"$(python3 -I "$WF" --outcomes of)" && ok "--outcomes of lists READ_FAILED" || no "--outcomes of lists READ_FAILED"
+grep -qx 'ready READ_FAILED 34' <<<"$(python3 -I "$WF" --outcomes ready)" && ok "--outcomes ready lists READ_FAILED" || no "--outcomes ready lists READ_FAILED"
+
+fi
+
 if suite_case several-repos; then
 
 case_; several_repos_fixture "$C" || { echo "FATAL: several-repos fixture failed" >&2; exit 3; }
@@ -853,6 +949,117 @@ run python3 -I "$WF" of --lead "$L" --plan "$SR_PLAN" --note "$SR_NOTE" --cwd "$
 line_ok "several-repos: of --lead with the lead's id gives the root" "ROOT $SR_PROJECTS"
 wentry "$W" "$L"; run env CLAUDE_CODE_SESSION_ID="$W" python3 -I "$WF" record --scratchpad "$(pad "$W")" --plan "$SR_PLAN" --path "$SR_WT1" --branch "$SR_BRANCH1"
 refused "several-repos: record from a session with a worker entry on repo 1's worktree is refused and writes nothing" WORKER_SESSION
+
+# srn [<module branch>]: a several-repos note with a plan key for shop and payments, base_branch develop and, with a branch given,
+# module acme/pay at vendor/acme/pay on that branch. Sets SN.
+srn() {
+  SN="$C/plan - $SR_PLAN.md"
+  {
+    printf -- '---\nplan: %s\nrepo: %s\nstatus: in-progress\nbranch:\nbase_branch: develop\nrepos:\n' "$SR_PLAN" "$SR_REPO1"
+    printf '  - repo: %s\n    branch: %s\n' "$SR_REPO1" "$SR_BRANCH1" "$SR_REPO2" "$SR_BRANCH2"
+    [ -z "${1:-}" ] || printf 'modules:\n  - name: acme/pay\n    path: vendor/acme/pay\n    branch: %s\n' "$1"
+    printf -- '---\n# Plan: %s\n' "$SR_PLAN"
+  } > "$SN"
+}
+srfix() { case_; several_repos_fixture "$C" || { echo "FATAL: several-repos fixture failed" >&2; exit 3; }; srn "$@"; }
+# srrd <args>: ready --for lead on SN from the projects root.
+srrd() { run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for lead --note "$SN" --cwd "$SR_PROJECTS" "$@"; }
+# srrec <session> <path> <branch>: record as that session. srmod <session> <within> <path> <branch>: record --module acme/pay.
+srrec() { run env CLAUDE_CODE_SESSION_ID="$1" python3 -I "$WF" record --scratchpad "$(pad "$1")" --plan "$SR_PLAN" --path "$2" --branch "$3"; }
+srmod() {
+  run env CLAUDE_CODE_SESSION_ID="$1" python3 -I "$WF" record --module acme/pay --within "$2" --scratchpad "$(pad "$1")" --plan "$SR_PLAN" \
+    --path "$3" --branch "$4"
+}
+# srof <lead> [args]: of on SN for that lead from the projects root.
+srof() { local l=$1; shift; run python3 -I "$WF" of --lead "$l" --plan "$SR_PLAN" --note "$SN" --cwd "$SR_PROJECTS" "$@"; }
+# named <name> <code> <text>: the status code and its exit match and the status line holds the text.
+named() { if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && grep -qF -- "$3" <<<"$STATUS"; then ok "$1"; else no "$1" "$STATUS (exit $CODE)"; fi; }
+# mrefused <name> <code> [<text>]: the status code and exit match, the status line holds the text, and no module checkout fact was written.
+mrefused() {
+  if [ "${STATUS%% *}" = "$2" ] && want_code "$2" && grep -qF -- "${3:-$2}" <<<"$STATUS" \
+    && grep -q '"records":\[\]' <<<"$(python3 -I "$STATE" get --kind module-checkout --history --format json)"
+  then ok "$1"; else no "$1" "$STATUS (exit $CODE)"; fi
+}
+
+srfix; g -C "$SR_MAIN1" worktree remove "$SR_WT1"; g -C "$SR_MAIN2" worktree remove "$SR_WT2"
+srrd --repo "$SR_REPO1"
+ready_ok "several-repos: ready --repo prints ADD with the repo's own branch, the note's base branch and its run line" ADD "branch: $SR_BRANCH1" \
+  "base: develop" "run: cd '$SR_MAIN1' && git worktree add '$SR_WT1' '$SR_BRANCH1'"
+runall; srrd --repo "$SR_REPO1"; line_ok "several-repos: ready --repo gives REUSE after its run lines ran" "REUSE $SR_WT1"
+srrd --repo "$SR_REPO2"
+ready_ok "several-repos: ready --repo for the second repo prints its own branch and its own base, not the note's" ADD "branch: $SR_BRANCH2" \
+  "base: main" "run: cd '$SR_MAIN2' && git worktree add '$SR_WT2' '$SR_BRANCH2'"
+runall; srrd --repo "$SR_REPO2"; ready_ok "several-repos: ready --repo for the second repo gives REUSE on its own branch" REUSE "branch: $SR_BRANCH2"
+srrec "$L" "$SR_WT1" "$SR_BRANCH1"; srrec "$L" "$SR_WT2" "$SR_BRANCH2"
+srof "$L" --repo "$SR_REPO1"; line_ok "several-repos: of --repo returns the first repo's worktree" "WORKTREE $SR_WT1"
+srof "$L" --repo "$SR_REPO2"; line_ok "several-repos: of --repo returns the second repo's worktree" "WORKTREE $SR_WT2"
+srof "$L" --exact; line_ok "several-repos: of --exact gives ROOT when the lead recorded every repo" "ROOT $SR_PROJECTS"
+srof "$L" --exact --path "$SR_WT1"; line_ok "several-repos: of --exact --path gives WORKTREE for a top-level worktree" "WORKTREE $SR_WT1"
+srof "$L" --path "$SR_WT1"; code_ok "several-repos: of --path without --exact is USAGE" USAGE
+srof "$L" --exact --path "$C/unrecorded"; named "several-repos: of --exact --path gives NO_FACT naming an unrecorded folder" NO_FACT "$C/unrecorded"
+srrec "$O" "$SR_WT1" "$SR_BRANCH1"
+srof "$L" --exact
+named "several-repos: of --exact gives OTHER_SESSION naming the repo when a second session recorded the latest top-level fact" OTHER_SESSION "$SR_REPO1:"
+srof "$L" --exact --path "$SR_WT1"; code_ok "several-repos: of --exact --path gives OTHER_SESSION for another session's row" OTHER_SESSION
+run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for lead --note "$NOTE" --cwd "$M" --repo shop
+code_ok "several-repos: ready --repo on a single-repo note is USAGE" USAGE
+run env TOOLKIT_AGENTS_FILE="$T/agents-free" python3 -I "$WF" ready --for run --run fresh --note "$SN" --cwd "$SR_PROJECTS" --repo "$SR_REPO1"
+code_ok "several-repos: ready --repo with --for run is USAGE" USAGE
+
+srfix; srrec "$L" "$SR_WT1" "$SR_BRANCH1"
+srof "$L" --exact; named "several-repos: of --exact gives NO_FACT naming the one repo with no fact" NO_FACT "$SR_REPO2:"
+
+srfix; srrec "$L" "$SR_WT1" "$SR_BRANCH1"; g -C "$SR_WT1" switch -q --detach
+srof "$L" --repo "$SR_REPO1"; code_ok "several-repos: of --repo on a worktree left detached at its branch tip gives STALE" STALE
+srof "$L" --repo "$SR_REPO1" --detached; line_ok "several-repos: of --repo --detached gives WORKTREE for that worktree" "WORKTREE $SR_WT1"
+
+srfix; g -C "$SR_WT1" switch -q -c "$SR_BRANCH2"; srrec "$L" "$SR_WT1" "$SR_BRANCH2"
+srof "$L" --repo "$SR_REPO1"; code_ok "several-repos: of --repo gives STALE for a worktree that holds another repo's branch" STALE
+
+srfix; several_repos_module pay || { echo "FATAL: external module fixture failed" >&2; exit 3; }
+srn "$SR_MOD_BRANCH"
+printf 'Module checkout path: <repo>\n' > "$SR_MAIN1/CLAUDE.md"
+printf '{"packages":[{"name":"acme/pay","source":{"type":"git","url":"%s"}}]}\n' "$C/origins/pay.git" > "$SR_MAIN1/composer.lock"
+g -C "$SR_MOD_MAIN" worktree remove "$SR_MOD_WT"
+srrd --repo acme/pay
+ready_ok "several-repos: ready --repo for an external module readies its own checkout" ADD "branch: $SR_MOD_BRANCH" \
+  "run: cd '$SR_MOD_MAIN' && git worktree add '$SR_MOD_WT' '$SR_MOD_BRANCH'"
+runall; srrd --repo acme/pay; line_ok "several-repos: ready --repo for an external module gives REUSE after its run lines ran" "REUSE $SR_MOD_WT"
+srrec "$L" "$SR_WT1" "$SR_BRANCH1"; srrec "$L" "$SR_WT2" "$SR_BRANCH2"; srrec "$L" "$SR_MOD_WT" "$SR_MOD_BRANCH"
+srof "$L" --repo acme/pay; line_ok "several-repos: of --repo with an external package returns that module's worktree" "WORKTREE $SR_MOD_WT"
+srof "$L" --exact; line_ok "several-repos: of --exact gives ROOT when the lead recorded every repo and external module" "ROOT $SR_PROJECTS"
+srof "$L" --exact --path "$SR_MOD_WT"; line_ok "several-repos: of --exact --path gives WORKTREE for an external module worktree" "WORKTREE $SR_MOD_WT"
+
+MB=feature/mod; srfix "$MB"; MP="$SR_WT1/vendor/acme/pay"
+g init -q -b main "$MP" && g -C "$MP" commit -q --allow-empty --no-verify -m init && g -C "$MP" switch -q -c "$MB" \
+  || { echo "FATAL: nested module fixture failed" >&2; exit 3; }
+srrd --repo acme/pay; named "several-repos: ready --repo for a nested module is USAGE" USAGE "record --module"
+srrec "$L" "$SR_WT1" "$SR_BRANCH1"
+srmod "$L" "$SR_WT2" "$SR_WT2/vendor/acme/pay" "$MB"; mrefused "several-repos: record --module within a worktree with no fact is NO_FACT" NO_FACT
+srrec "$O" "$SR_WT2" "$SR_BRANCH2"
+srmod "$L" "$SR_WT2" "$SR_WT2/vendor/acme/pay" "$MB"
+mrefused "several-repos: record --module within a worktree another session recorded is OTHER_SESSION" OTHER_SESSION
+srrec "$L" "$SR_WT2" "$SR_BRANCH2"
+srof "$L" --exact; named "several-repos: of --exact gives NO_FACT naming a nested module with no module checkout fact" NO_FACT "acme/pay:"
+ln -s "$SR_WT1/vendor/acme" "$SR_WT1/vendor/link"
+srmod "$L" "$SR_WT1" "$SR_WT1/vendor/link/pay" "$MB"; mrefused "several-repos: record --module refuses a path through a symlink" REFUSED_PATH symlink:
+srmod "$L" "$SR_WT1" "$C/elsewhere/pay" "$MB"; mrefused "several-repos: record --module refuses a path outside within" REFUSED_PATH outside-within:
+mkdir -p "$SR_WT1/vendor/plain"
+srmod "$L" "$SR_WT1" "$SR_WT1/vendor/plain" "$MB"
+mrefused "several-repos: record --module refuses a subfolder of the project worktree that is not its own repo" REFUSED_PATH not-own-repo:
+srmod "$L" "$SR_WT1" "$MP" other-branch; mrefused "several-repos: record --module refuses a checkout on another branch" WRONG_BRANCH
+srmod "$L" "$SR_WT1" "$MP" "$MB"; line_ok "several-repos: record --module records a nested checkout on its branch" "RECORDED $MP"
+srof "$L" --exact; line_ok "several-repos: of --exact gives ROOT when the lead recorded every repo and nested module" "ROOT $SR_PROJECTS"
+srof "$L" --exact --path "$MP"; line_ok "several-repos: of --exact --path gives MODULE for a nested checkout" "MODULE $MP"
+g -C "$MP" switch -q -c other-branch
+srof "$L" --exact --path "$MP"; code_ok "several-repos: of --exact --path gives STALE after the module checkout switches branch" STALE
+g -C "$MP" switch -q "$MB"
+srrec "$O" "$SR_WT1" "$SR_BRANCH1"; srrec "$O" "$SR_WT2" "$SR_BRANCH2"
+srof "$O" --exact
+named "several-repos: of --exact gives OTHER_SESSION naming the package when a second session re-recorded the top-level facts" OTHER_SESSION "acme/pay:"
+grep -qx 'record NO_FACT 14' <<<"$(python3 -I "$WF" --outcomes record)" && ok "--outcomes record lists NO_FACT" || no "--outcomes record lists NO_FACT"
+grep -qx 'record OTHER_SESSION 36' <<<"$(python3 -I "$WF" --outcomes record)" && ok "--outcomes record lists OTHER_SESSION" \
+  || no "--outcomes record lists OTHER_SESSION"
 
 fi
 

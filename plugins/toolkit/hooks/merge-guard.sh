@@ -1,8 +1,8 @@
 #!/bin/bash
-# PreToolUse hook (Bash): merge guard. A merge command passes only as the one pinned line, alone in its call or behind a cd to a checkout the plan note records, from a worker session
+# PreToolUse hook (Bash): merge guard. A merge command passes only as the one pinned line, alone in its call or behind a cd to a checkout that the lead recorded for the plan, from a worker session
 # whose first prompt grants the ceiling merge and whose lead's own transcript records the worker-spawn.sh --merge call that started this
 # session, for a PR or MR whose head, base, checks, threads and requested review the host confirms.
-# When that spawn call printed the canonical folder it started the worker in on a CWD line, the merge folder of either form must equal or sit under it, and inside that bound a note line names where to read and never grants.
+# When that spawn call printed the canonical folder it started the worker in on a CWD line, the merge folder of either form must equal or sit under it, and inside that bound the lead's record names where to read and never grants.
 # A lead never merges, and a session that is neither lead nor worker is asked. Every read is time-bounded and a failed read denies.
 # Without jq it denies any input that holds a merge command in the leading-word shape and passes the rest.
 
@@ -17,6 +17,10 @@ READ=${MERGE_GUARD_READ_SECONDS:-8}
 case $READ in '' | *[!0-9]*) READ=8 ;; esac
 TOTAL=${MERGE_GUARD_TOTAL_SECONDS:-20}
 case $TOTAL in '' | *[!0-9]*) TOTAL=20 ;; esac
+FACT=${MERGE_GUARD_FACT_SECONDS:-5}
+case $FACT in '' | *[!0-9]*) FACT=5 ;; esac
+# The fact read stays one second under the per-read bound, or one second when that bound is one second, because a bound takes whole seconds.
+((FACT >= READ)) && FACT=$((READ > 1 ? READ - 1 : 1))
 
 INPUT=$(cat 2>/dev/null)
 case $INPUT in *merge*) ;; *) exit 0 ;; esac
@@ -120,7 +124,7 @@ if [[ $CMD =~ $PIN_CD ]]; then
   { [[ $r =~ $PIN_GH ]] || [[ $r =~ $PIN_GL ]]; } && DIR=$d MERGE=$r SEGS=1
 fi
 if [ "$SEGS" -gt 1 ] || ! { [[ $MERGE =~ $PIN_GH ]] || [[ $MERGE =~ $PIN_GL ]]; }; then
-  deny "a merge runs only as '$PINNED', alone in its call, with no other command, prefix or flag, or as cd '<checkout>' && that line, with a checkout that the plan note records."
+  deny "a merge runs only as '$PINNED', alone in its call, with no other command, prefix or flag, or as cd '<checkout>' && that line, with a checkout that the lead recorded for the plan."
 fi
 CANON="must be written as its canonical path, with no . or .. component, no symlink component, no trailing slash and no double slash, so a merge cannot run there."
 case $DIR/ in */./* | */../*) deny "the checkout $DIR $CANON" ;; esac
@@ -130,14 +134,17 @@ SHA=${MERGE##* }
 [ "$KIND" = glab ] && SHA=$W6
 
 OUT=$(mktemp) || deny "no temporary file could be made."
-trap 'rm -f "$OUT" "$OUT.a" "$OUT.b"' EXIT
+trap 'rm -f "$OUT" "$OUT.a" "$OUT.b" "$OUT.r" "$OUT.g/raw" "$OUT.g/head" "$OUT.g/top" "$OUT.g/win" "$OUT.g/probe"; rmdir "$OUT.g" 2>/dev/null' EXIT
 # The output goes to a file, because a child that outlives the alarm would hold a pipe open and stall the substitution.
-rd() {
-  local left=$((START + TOTAL - $(date +%s)))
-  [ "$left" -gt "$READ" ] && left=$READ
+# $1 the cap in seconds of this read, which the total deadline can shorten.
+rd_in() {
+  local left=$((START + TOTAL - $(date +%s))) cap=$1
+  shift
+  [ "$left" -gt "$cap" ] && left=$cap
   [ "$left" -gt 0 ] || return 124
   perl -e 'alarm shift; exec @ARGV' "$left" "$@" >"$OUT" 2>/dev/null
 }
+rd() { rd_in "$READ" "$@"; }
 jo() { jq "$@" "$OUT" 2>/dev/null; }
 
 LIB="$(dirname "${BASH_SOURCE[0]}")/lib/session-scratchpad.sh"
@@ -159,7 +166,7 @@ PLUGIN_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 [ "$ROLE" = worker ] || emit ask "this session is neither a lead nor a worker, so the merge '$MERGE' needs your yes."
 
 FIRST_USER='[inputs | fromjson? | select(.type == "user")] | first // {} | (.message.content | if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end)'
-NOTE="" FLOWS="" LEADID="" n=0
+NOTE="" FLOWS="" LEADID="" OFFSET="" n=0
 LEAD_RE='session id ([0-9a-f-]{36})[.]$'
 SID=$(basename "$JT" .jsonl)
 rd bash -c 'head -n 200 "$2" | jq -r -n -R "$1"' _ "$FIRST_USER" "$JT" || deny "the worker's first prompt could not be read in time."
@@ -169,6 +176,7 @@ while IFS= read -r line; do
   n=$((n + 1))
   [[ $line == "Plan note: "* ]] && NOTE=${line#Plan note: }
   [[ $line == "Flows granted:"* ]] && FLOWS=$line
+  [[ $line == "Lead transcript offset: "* ]] && OFFSET=${line#Lead transcript offset: }
 done <"$OUT"
 # $1 a frontmatter key of the plan note. Prints its value, or nothing when the note has no such key.
 note_key() {
@@ -179,14 +187,16 @@ HAVE_NOTE=0
 { [ -n "$NOTE" ] && [ "$NOTE" != none ]; } && HAVE_NOTE=1
 
 GRANT="$(dirname "${BASH_SOURCE[0]}")/lib/merge-grant.sh"
-# Denies unless the first prompt grants the ceiling merge and the lead's own --merge spawn call started this session, and keeps the CWD line of that call's result in BOUND.
-BOUND=""
+# Denies unless the first prompt grants the ceiling merge and the lead's own --merge spawn call started this session, keeps the CWD line of that call's result in BOUND, the call's --plan and --note values in GPLAN and GNOTE and the cwd of its record in GCWD.
+BOUND="" GPLAN="" GNOTE="" GCWD=""
 grant() {
   [[ $FLOWS =~ up\ to\ the\ ceiling\ merge([^A-Za-z]|$) ]] || deny "the run grants no merge: the worker's first prompt reads no 'up to the ceiling merge'. To merge, the lead starts a fresh ship worker with worker-spawn.sh --merge on the user's typed merge word or the user's standing grant, or the user runs '$MERGE' with ! in their own session."
-  rd bash -c '. "$1" && . "$2" && lead_granted_merge "$3" "$4"' _ "$LIB" "$GRANT" "$LEADID" "$SID"
+  # The grant read's folder belongs to this hook, so a read that the alarm stops leaves nothing behind.
+  mkdir "$OUT.g" 2>/dev/null || deny "no temporary folder could be made."
+  rd bash -c '. "$1" && . "$2" && lead_granted_merge "$3" "$4" "$5" "$6"' _ "$LIB" "$GRANT" "$LEADID" "$SID" "$OFFSET" "$OUT.g"
   case $? in
     0)
-      BOUND=$(<"$OUT")
+      BOUND=$(grep '^CWD ' "$OUT") GPLAN=$(sed -n 's/^PLAN //p' "$OUT") GNOTE=$(sed -n 's/^NOTE //p' "$OUT") GCWD=$(sed -n 's/^LEADCWD //p' "$OUT")
       [ -z "$BOUND" ] || [[ $BOUND =~ ^CWD\ (/[^[:cntrl:]]*)$ ]] || deny "the result of the lead's worker-spawn.sh --merge call that started this session holds no single absolute CWD line directly before its STARTED line, so the merge folder cannot be bounded. Run '$MERGE' yourself with ! in your own session."
       BOUND=${BOUND#CWD }
       ;;
@@ -197,25 +207,56 @@ grant() {
     3) deny "no readable transcript of the lead that the worker's first prompt names was found, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
     6) deny "more than one transcript carries the session id of the lead that the worker's first prompt names, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
     7) deny "the lead's transcript could not be parsed, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+    8) deny "the worker's first prompt holds no lead transcript offset that is a whole number, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+    9) deny "the lead's transcript is shorter than the offset recorded at spawn, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+    10) deny "the lead's transcript holds no first user record that ends inside its first 200 lines and the fixed read, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
+    11) deny "the lead's transcript could not be read, so the merge grant cannot be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
     *) deny "the merge grant could not be confirmed. Run '$MERGE' yourself with ! in your own session." ;;
   esac
 }
+# Denies unless the worker's first prompt names the plan note that the granting call passed as --note, made absolute as worker-spawn.sh makes it: a leading ~/ read as the shell expands it, a relative path read from the lead's cwd at that call, and the folder read as its logical path.
+same_note() {
+  local why="so the plan cannot be confirmed. Run '$MERGE' yourself with ! in your own session."
+  [ "$GNOTE" != - ] || GNOTE=none
+  [[ $GNOTE != "~/"* ]] || GNOTE=$HOME/${GNOTE#"~/"}
+  if [ -n "$GNOTE" ] && [ "$GNOTE" != none ]; then
+    [[ $GNOTE == /* ]] || [[ $GCWD == /* ]] || deny "the --note of the lead's worker-spawn.sh --merge call that started this session is a relative path and the lead's transcript records no working directory for that call, $why"
+    [[ $GNOTE == /* ]] || GNOTE=$GCWD/$GNOTE
+    rd bash -c 'cd -- "$(dirname -- "$1")" && printf "%s/%s" "$PWD" "$(basename -- "$1")"' _ "$GNOTE" || deny "the --note of the lead's worker-spawn.sh --merge call that started this session could not be read as the path of a note, $why"
+    GNOTE=$(<"$OUT")
+  fi
+  { [ -n "$GNOTE" ] && [ "$GNOTE" = "$NOTE" ]; } || deny "the plan note in the worker's first prompt is not the --note of the lead's worker-spawn.sh --merge call that started this session, $why"
+}
 
-# The cd form names its checkout, which the plan note must record and which must sit in the bound, because a worker can write the note. Every read below runs there.
+# The cd form names its checkout, which a current record of the granting lead for the granted plan must name and which must sit in the bound, because a worker can write the note. Every read below runs there.
 REC=""
 if [ -n "$DIR" ]; then
   [ "$HAVE_NOTE" = 1 ] || deny "the worker's first prompt names no plan note, so the checkout $DIR cannot be checked."
-  rd awk -v d="$DIR" 'NR == 1 && $0 == "---" { fm = 1; next } fm { if ($0 == "---") fm = 0; next }
-    $0 == "Seat: worktree " d || index($0, "Seat: worktree " d ", holder ") == 1 { print "seat"; exit }
-    index($0, "Module checkout: ") == 1 { r = substr($0, 18); p = index(r, " at " d " on "); t = substr(r, p + length(d) + 8)
-      if (p > 1 && substr(r, 1, p - 1) !~ / / && t ~ /^[^ ]+( \(worktree of .+\))?$/) { print "module"; exit } }' "$NOTE" || deny "the plan note $NOTE could not be read in time."
-  REC=$(<"$OUT")
-  [ -n "$REC" ] || deny "the plan note records no checkout at $DIR, so a merge cannot run there."
   grant
   [ -n "$BOUND" ] || deny "the lead's worker-spawn.sh --merge call that started this session printed no CWD line, so the checkout $DIR cannot be bounded. Run '$MERGE' yourself with ! in your own session."
+  same_note
+  BY="Run cd '$DIR' && $MERGE yourself with ! in your own session."
+  PLAN=$GPLAN
+  [ "$PLAN" != - ] || deny "the lead's worker-spawn.sh --merge call that started this session names no plan, so the checkout $DIR cannot be checked. $BY"
+  command -v python3 >/dev/null 2>&1 || deny "python3 is missing, so the lead's record of the checkout $DIR cannot be read. $BY"
+  # The script runs from this plugin's own root, never from the checkout under review.
+  rd_in "$FACT" python3 -I "$PLUGIN_ROOT/scripts/worktree-fact.py" of --exact --lead "$LEADID" --plan "$PLAN" --note "$NOTE" --path "$DIR" --format json
+  rc=$? O=""
+  case $rc in 124 | 142) ;; *) O=$(jo -r '.outcome // empty') ;; esac
+  case $rc:$O in
+    0:WORKTREE) REC=seat ;;
+    0:MODULE) REC=module ;;
+    124:* | 142:*) deny "the read of the lead's record of the checkout $DIR did not finish in time, so a merge cannot run there. $BY" ;;
+    *:NO_FACT) deny "the lead recorded no worktree or module checkout of plan $PLAN at $DIR, so a merge cannot run there. $BY" ;;
+    *:OTHER_SESSION) deny "the current record of $DIR for plan $PLAN was written by a session other than the lead that started this session, so a merge cannot run there. $BY" ;;
+    *:STALE) deny "the lead's record of $DIR for plan $PLAN no longer matches the checkout there, so a merge cannot run there. $BY" ;;
+    *:READ_FAILED) deny "a git read failed while the lead's record of $DIR was checked, so a merge cannot run there. $BY" ;;
+    *) deny "the lead's record of $DIR for plan $PLAN could not be read (${O:-no outcome}, exit $rc), so a merge cannot run there. $BY" ;;
+  esac
   CWD=$DIR
 else
   grant
+  same_note
   CWD=$(field .cwd)
 fi
 # Without a CWD line, from a spawn of an older plugin, the plain form runs where the session sits.
@@ -231,7 +272,7 @@ if [ -n "$BOUND" ]; then
     4) deny "$WD resolves to a path that holds a control character, so a merge cannot run there." ;;
     5)
       [ -z "$DIR" ] || deny "$DIR is outside $BOUND, the folder that the lead's worker-spawn.sh --merge call started this session in, so a merge cannot run there."
-      deny "the working directory $WD is outside $BOUND, the folder that the lead's worker-spawn.sh --merge call started this session in, so a merge cannot run there. A merge in another checkout runs as cd '<checkout>' && $MERGE, with a checkout under that folder that the plan note records."
+      deny "the working directory $WD is outside $BOUND, the folder that the lead's worker-spawn.sh --merge call started this session in, so a merge cannot run there. A merge in another checkout runs as cd '<checkout>' && $MERGE, with a checkout under that folder that the lead recorded for the plan."
       ;;
     124 | 142) deny "$WD could not be resolved in time." ;;
     *) deny "$WD could not be resolved." ;;
@@ -242,8 +283,8 @@ rd git branch --show-current
 case $? in
   0) ;;
   128)
-    [ -n "$DIR" ] && deny "the plan note records $DIR, which is no checkout, so the checked-out branch could not be read."
-    deny "the working directory $CWD is no checkout, so the checked-out branch could not be read. On a several-repos note the merge runs as cd '<checkout>' && $MERGE, with a checkout that the plan note records."
+    [ -n "$DIR" ] && deny "the lead's record names $DIR, which is no checkout, so the checked-out branch could not be read."
+    deny "the working directory $CWD is no checkout, so the checked-out branch could not be read. On a several-repos note the merge runs as cd '<checkout>' && $MERGE, with a checkout that the lead recorded for the plan."
     ;;
   *) deny "the checked-out branch could not be read." ;;
 esac
@@ -257,13 +298,13 @@ BOT="" CFGBASE=""
 rd git show "$REF:CLAUDE.md"
 case $? in
   0)
-    BOT=$(grep -m1 '^MR review bot:' "$OUT"); BOT=${BOT#MR review bot:}; BOT=${BOT//[[:space:]]/}; BOT=${BOT%\[bot\]}
+    BOT=$(grep -m1 '^MR review bot:' "$OUT"); BOT=${BOT#MR review bot:}; BOT=${BOT//[[:space:]]/}
     CFGBASE=$(grep -m1 '^Base branch:' "$OUT"); CFGBASE=${CFGBASE#Base branch:}; CFGBASE=${CFGBASE//[[:space:]]/}
     ;;
   128) ;;
   *) deny "CLAUDE.md of $REF could not be read in time." ;;
 esac
-# The expected base is the plan note's base_branch, which on the cd form binds only a Seat: worktree checkout of the note's repo, else the committed Base branch: line, else the default branch.
+# The expected base is the plan note's base_branch, which on the cd form binds only a recorded worktree of the note's repo, else the committed Base branch: line, else the default branch.
 NOTEBASE="" OWN=1
 if [ "$REC" = module ]; then OWN=0
 elif [ "$REC" = seat ]; then
@@ -281,7 +322,7 @@ unreadable() { deny "the host read for $KIND #$NUM $1 failed or timed out."; }
 
 if [ "$KIND" = gh ]; then
   FIELDS=headRefName,headRefOid,baseRefName,isCrossRepository,statusCheckRollup
-  [ -z "$BOT" ] || FIELDS=$FIELDS,commits,reviews
+  [ -z "$BOT" ] || FIELDS=$FIELDS,commits
   rd gh pr view "$NUM" --json "$FIELDS" || unreadable "view"
   cp "$OUT" "$OUT.a"
   V=$(jo -r '[.headRefName, .headRefOid, .baseRefName, (.isCrossRepository | tostring)] | @tsv') || unreadable "view"
@@ -312,25 +353,61 @@ else
   [ "$V" = 0 ] || deny "$KIND #$NUM has an unresolved discussion."
 fi
 
+# The ship runner's landed-review rule, bound to the commits of the PR read at the pinned head.
+# A login ending [bot] matches only a Bot account and a plain login only a User, case-insensitively with [bot] removed on both sides.
+# A User's reviews do not count while that User's latest verdict is CHANGES_REQUESTED, nor on a read past one page, which cannot show the latest verdict.
+# Prints landed, else mismatch with the line's account type and the type of a same-name review on a commit of the PR or receipt comment naming one, as the runner's MISMATCH reads them, else none.
+REVIEWS_Q='query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviews(first:100,after:$endCursor){pageInfo{hasNextPage hasPreviousPage endCursor} nodes{databaseId state body commit{oid} author{login __typename} comments(first:100){nodes{replyTo{databaseId}}}}}}}}'
+RECEIPT='<!-- codex-review-receipt:v1 -->'
+COMPLETION='["<!-- codex-review-receipt:v1 -->"]'
+PROOF='
+def refused: ((.body // "") | .[0:1000] | gsub("\\s+"; " ") | test("^ ?copilot [^.]{0,40}(was unable to review|wasn.t able to review any files in) this pull request"; "i")) or ((.body // "") | contains("rate limited by coderabbit.ai"));
+def prose: ascii_downcase | gsub("<!--[\\s\\S]*?-->"; "") | sub("<!--[\\s\\S]*$"; "") | split("\n") | map(select(test("\\|") | not)) | join("\n");
+($bot | ascii_downcase) as $w | ($w | rtrimstr("[bot]")) as $name | (if ($w | endswith("[bot]")) then "Bot" else "User" end) as $type
+| ([$a[0].headRefOid] + [$a[0].commits[]?.oid] | map(select(type == "string" and test("^[0-9a-fA-F]{7,64}$")) | ascii_downcase)) as $c
+| def by(l): ((l // "") | ascii_downcase | rtrimstr("[bot]")) == $name;
+  def hit: ((. // "") | ascii_downcase) as $h | ($h | length) >= 7 and any($c[]; . as $x | ($x | startswith($h)) or ($h | startswith($x)));
+  def marked: ((.body // "") | contains($receipt)) and any((.body // "") | prose | scan("[0-9a-z]+") | select(test("^[0-9a-f]{7,40}$")); hit);
+  def live: .state != "PENDING" and .state != "DISMISSED" and (.commit.oid | hit);
+  [$r[] | .data.repository.pullRequest.reviews] as $pages | [$pages[].nodes[]?] as $nodes
+| (($pages | length) > 1 or any($pages[]; .pageInfo.hasNextPage == true or .pageInfo.hasPreviousPage == true)
+    or ([$nodes[] | select(by(.author.login) and .author.__typename == "User" and (.state == "APPROVED" or .state == "CHANGES_REQUESTED"))] | last | .state) == "CHANGES_REQUESTED") as $held
+| (any($nodes[]; by(.author.login) and .author.__typename == $type and live
+    and ((.author.__typename == "User" and $held) | not) and (refused | not)
+    and (([.comments.nodes[]? | select(.replyTo == null)] | length) > 0
+      or (.author.__typename == "User" and .state == "APPROVED")
+      or (.author.__typename == "User" and ((.body // "") | gsub("[[:space:]]"; "") | length) > 0)
+      or (.author.__typename == "Bot" and ((.body // "") as $t | any($completion[]; . as $m | $t | contains($m))))))
+  or any(($b | add // [])[]; by(.user.login) and .user.type == $type and marked)) as $landed
+| if $landed then "landed" else (first(($nodes[] | select(by(.author.login) and .author.__typename != $type and live) | .author.__typename),
+    (($b | add // [])[] | select(by(.user.login) and .user.type != $type and marked) | .user.type)) | "mismatch \($type) \(tostring | gsub("[^A-Za-z]"; ""))") // "none" end'
 if [ -n "$BOT" ]; then
   if [ "$KIND" = gh ]; then
+    rd gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -F number="$NUM" -f query="$REVIEWS_Q" || unreadable "reviews"
+    cp "$OUT" "$OUT.r"
     rd gh api 'repos/{owner}/{repo}/issues/'"$NUM"'/comments?per_page=100' --paginate || unreadable "comments"
-    jq -e -n --arg bot "$BOT" --slurpfile a "$OUT.a" --slurpfile b "$OUT" '
-      ($a[0].commits | map(.oid)) as $oids
-      | (($a[0].reviews // []) | any(.[]; ((.author.login // "") | sub("\\[bot\\]$"; "")) == $bot and (.commit.oid as $o | ($oids | index($o)) != null)))
-        or (($b | add // []) | any(.[]; ((.user.login // "") | sub("\\[bot\\]$"; "")) == $bot and ((.body // "") as $t | $oids | any(.[]; . as $o | $t | contains($o[0:7])))))' >/dev/null 2>&1
-    rc=$?
+    V=$(jq -r -n --arg bot "$BOT" --arg receipt "$RECEIPT" --argjson completion "$COMPLETION" --slurpfile a "$OUT.a" --slurpfile r "$OUT.r" --slurpfile b "$OUT" "$PROOF" 2>/dev/null) || unreadable "review proof"
+    case $V in
+      landed) rc=0 ;;
+      none) rc=1 ;;
+      mismatch\ *)
+        read -r _ WT OT <<<"$V"
+        deny "no finished review or receipt comment from $BOT has landed on a commit of $KIND #$NUM, and CLAUDE.md asks for one. A ${OT:-other} account of that name has one on a commit of the PR, while the MR review bot line names a $WT account. A review bot line names an app account as the host spells it, on GitHub with the [bot] suffix."
+        ;;
+      *) unreadable "review proof" ;;
+    esac
   else
     rd glab api --paginate "projects/$PID/merge_requests/$NUM/commits?per_page=100" || unreadable "commits"
     cp "$OUT" "$OUT.a"
     rd glab api "projects/$PID/merge_requests/$NUM/approvals" || unreadable "approvals"
-    jq -e -n --arg bot "$BOT" --slurpfile c "$OUT.a" --slurpfile n "$OUT.b" --slurpfile p "$OUT" '
+    jq -e -n --arg bot "${BOT%\[bot\]}" --slurpfile c "$OUT.a" --slurpfile n "$OUT.b" --slurpfile p "$OUT" '
+      def nb: (. // "") | sub("\\[bot\\]$"; "");
       ([$c[][]?.id]) as $ids
-      | (($p[0].approved_by // []) | any(.[]; (.user.username // "") == $bot))
-        or ([$n[][]?.notes[]?] | any(.[]; (.system | not) and (.author.username // "") == $bot and ((.body // "") as $t | $ids | any(.[]; . as $o | $t | contains($o[0:7])))))' >/dev/null 2>&1
+      | (($p[0].approved_by // []) | any(.[]; (.user.username | nb) == $bot))
+        or ([$n[][]?.notes[]?] | any(.[]; (.system | not) and (.author.username | nb) == $bot and ((.body // "") as $t | $ids | any(.[]; . as $o | $t | contains($o[0:7])))))' >/dev/null 2>&1
     rc=$?
   fi
-  case $rc in 0) ;; 1) deny "no review or receipt comment from $BOT names a commit of $KIND #$NUM, and CLAUDE.md asks for one." ;; *) unreadable "review proof" ;; esac
+  case $rc in 0) ;; 1) deny "no finished review or receipt comment from $BOT has landed on a commit of $KIND #$NUM, and CLAUDE.md asks for one." ;; *) unreadable "review proof" ;; esac
 fi
 
 [ "$HAVE_NOTE" = 1 ] || deny "the worker's first prompt names no plan note, so no merge was authorized. To merge, run '$MERGE' yourself with ! in your own session."

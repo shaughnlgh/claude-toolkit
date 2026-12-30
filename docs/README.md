@@ -78,8 +78,9 @@ Every page under `docs/`, with what each covers. The root [`README.md`](../READM
 - [`0047`](decisions/0047-the-merge-gate-reads-plan-paths-from-record-commits.md): The merge gate reads plan paths from record commits.
 - [`0048`](decisions/0048-the-ship-runner-keeps-the-remote-branch.md): The ship runner keeps the remote branch. Amends [`0006`](decisions/0006-ship-flow-merges-unattended.md).
 - [`0049`](decisions/0049-public-text-strict-stops-the-carried-commit-for-a-read.md): Public text strict stops the carried commit for a read.
-- [`0050`](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md): The worktree fact is the one source of the plan worktree. Amends [`0009`](decisions/0009-seat-queue-in-the-git-common-dir.md), [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md), [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md) and [`0043`](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md).
+- [`0050`](decisions/0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md): The worktree fact is the one source of the plan worktree. Amends [`0009`](decisions/0009-seat-queue-in-the-git-common-dir.md), [`0010`](decisions/0010-plans-span-several-repos.md), [`0022`](decisions/0022-lead-makes-the-worktree-for-every-file-writing-worker.md), [`0034`](decisions/0034-ship-opening-reads-facts-and-checks-worktrees.md) and [`0043`](decisions/0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.md).
 - [`0051`](decisions/0051-runner-results-carry-codes.md): Runner results carry codes.
+- [`0052`](decisions/0052-the-merge-grant-is-read-in-a-window-at-the-spawn-offset.md): The merge grant is read in a window at the spawn offset. Amends [`0028`](decisions/0028-merge-grant-comes-from-the-leads-spawn-call.md).
 
 ## Context notes
 

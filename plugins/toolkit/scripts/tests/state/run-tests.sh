@@ -80,6 +80,15 @@ inproc_seat() {
 s = importlib.util.spec_from_file_location("st", sys.argv[1]); st = importlib.util.module_from_spec(s); s.loader.exec_module(st)
 print(st.put([{"plan": "fixture-plan", "repo": sys.argv[2], "kind": "seat-worktree", "value": {"worktree": sys.argv[3]}}], "script", "", st.BUSY_MS))' "$STATE" "$1" "$2"
 }
+# Puts one module-checkout fact for fixture-plan in process, as worktree-fact.py record --module does: $1 repo, $2 value JSON. Prints the row count or the refusal code.
+inproc_module() {
+  env HOME="$H" TOOLKIT_STATE_DIR="$D" CLAUDE_CODE_SESSION_ID="$SID" python3 -I -c 'import importlib.util, json, sys
+s = importlib.util.spec_from_file_location("st", sys.argv[1]); st = importlib.util.module_from_spec(s); s.loader.exec_module(st)
+try:
+    print(st.put([{"plan": "fixture-plan", "repo": sys.argv[2], "kind": "module-checkout", "value": json.loads(sys.argv[3])}], "script", "", st.BUSY_MS))
+except st.Outcome as e:
+    print(e.code)' "$STATE" "$1" "$2"
+}
 closed() { st put --plan "${1:-fixture-plan}" --kind plan-closed --value '{}' --writer script; }
 make_v1() { closed >/dev/null && closed >/dev/null && st downgrade --to 1 >/dev/null; }
 # Waits up to 30 s for the given pids, kills any left and prints the count left alive.
@@ -216,7 +225,7 @@ lead-watch-state	1	hook,script	empty	empty	lead_session	0	lead-watch-state expec
 KINDS_EOF
 )"
 run st kinds
-check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	' -e '^workflow-run	' -e '^direct-step	' -e '^direct-changed-path	')" "$EARLIER_KINDS"
+check "run-ruling leaves the fifteen earlier kinds rows unchanged" "$(records | grep -v -e '^run-ruling	' -e '^seat-worktree	' -e '^module-checkout	' -e '^workflow-run	' -e '^direct-step	' -e '^direct-changed-path	')" "$EARLIER_KINDS"
 labels="$(python3 -I -c 'import importlib.util,sys
 spec = importlib.util.spec_from_file_location("state", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 print("\n".join(k["label"] for k in m.KINDS.values() if "label" in k))' "$STATE")"
@@ -351,7 +360,7 @@ run st put --stdin --writer script <<< "{\"plan\":\"-\",\"kind\":\"test-watch-st
 check "a stdin line with plan - writes a fact with no plan" "$STATUS" "WROTE 1"
 D=""; H="$T/kinds-home"; mkdir -p "$H"
 run st kinds
-{ [ "$STATUS" = "KINDS 20" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
+{ [ "$STATUS" = "KINDS 21" ] && ! grep -q '^test-' <<<"$(records)"; } && ok "a test kind file is ignored while TOOLKIT_STATE_DIR is unset" || no "test kinds without state dir" "$STATUS"
 fresh; H="$HOME"; TK="$T/bad-kinds.json"
 printf '{"bogus":{"writers":["script"],"plan":"required","repo":"empty","key":[],"timed":false,"version":1,"forms":{"1":{}}}}\n' > "$TK"
 expect REFUSED_KIND "a non-test name in the test kind file prints REFUSED_KIND" kinds
@@ -926,6 +935,35 @@ run st prune --plan "x/scripts/state.py get y"
 check "prune with a toolkit script path in --plan is refused with every plan's fact count unchanged" \
   "$STATUS $(sql "$D/state.db" "SELECT plan, count(*) FROM facts GROUP BY plan ORDER BY plan")" "$PATHREF $counts"
 expect PRUNED "prune with a plain plan name still prunes" prune --plan other-plan
+
+# module-checkout is record-only and keeps all four fields
+fresh; MC="$T/mc-repo"; git init -q "$MC"
+MCV="{\"package\":\"acme/fixture-module\",\"path\":\"$MC/.claude/worktrees/fixture-plan/vendor/acme/fixture-module\",\"branch\":\"fixture-plan\",\"within\":\"$MC/.claude/worktrees/fixture-plan\"}"
+SID=fixture-session
+run st put --plan fixture-plan --kind module-checkout --repo "$MC" --value "$MCV" --writer script
+check "module-checkout refuses a command-line put, which only worktree-fact.py record --module writes" "$STATUS" "REFUSED_WRITER module-checkout is written only by worktree-fact.py record --module, which asks the user"
+check "module-checkout accepts a script fact through put in process" "$(inproc_module "$MC" "$MCV")" "1"
+j="$(st get --plan fixture-plan --kind module-checkout --repo "$MC" --format json)"
+check "a module-checkout row reads back with its package, path, branch and within" \
+  "$(pyq 'd["records"][0]["value"]' "$j")" "$MCV"
+check "module-checkout refuses a form with no within" \
+  "$(inproc_module "$MC" '{"package":"acme/fixture-module","path":"/x/m","branch":"fixture-plan"}')" "REFUSED_VALUE"
+SID=""
+
+# A hung git read ends in READ_FAILED inside the bound, never empty text
+fresh; HG="$T/hung-git"; mkdir -p "$HG"; REALGIT="$(command -v git)"
+printf '#!/bin/bash\ncase " $* " in *" rev-parse --path-format=absolute --git-common-dir "*) case " $* " in *" --git-dir "*) ;; *) exec sleep 30 ;; esac ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$HG/git"
+chmod +x "$HG/git"
+t0="$(date +%s)"
+PATH="$HG:$PATH" TOOLKIT_STATE_GIT_SECONDS=1 run st get --plan fixture-plan --kind seat-worktree --repo "$MC"
+t1="$(date +%s)"
+{ [ "${STATUS%% *}" = READ_FAILED ] && want_code READ_FAILED; } && ok "get --repo on a hung git read prints READ_FAILED, not REFUSED_VALUE" || no "hung git read" "$STATUS (exit $CODE)"
+[ $((t1 - t0)) -lt 10 ] && ok "the hung git read finishes in under 10 seconds" || no "hung git read time" "$((t1 - t0)) s"
+[[ $STATUS == *"git -C $MC rev-parse"* ]] && ok "the hung git read's READ_FAILED detail names the repo path it read" || no "hung git read detail" "$STATUS"
+TOOLKIT_STATE_GIT_SECONDS=abc run st get --plan fixture-plan --kind seat-worktree --repo "$MC"
+[ "$CODE" = 0 ] && ok "a git read bound seam that is no whole number falls back to the default bound" || no "non-numeric git bound seam" "$STATUS (exit $CODE)"
+check "--outcomes put lists READ_FAILED" "$(python3 -I "$STATE" --outcomes put | grep -cx 'put READ_FAILED 20')" "1"
+check "--outcomes get lists READ_FAILED" "$(python3 -I "$STATE" --outcomes get | grep -cx 'get READ_FAILED 20')" "1"
 
 # workflow-run refuses a command-line put with its own writer in the detail
 fresh; SID=6f1c2a4e-8b3d-4e5f-9a7b-0c1d2e3f4a5b

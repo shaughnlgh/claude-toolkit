@@ -862,7 +862,7 @@ if [ -n "$mv_keys" ] && [[ " $mv_keys " != *" version "* ]]; then ok "marketplac
 if [ -n "$pv" ] && grep -qF "id=\"v$pv\"" "$ROOT/site/release-notes.html"; then ok "site/release-notes.html holds an entry for plugin.json version $pv"; else no "site/release-notes.html holds no entry with id=\"v$pv\" for the plugin.json version"; fi
 
 echo "== Hook behavior (fixture suite is authoritative) =="
-both_take "hook fixture suite" hooks 764
+both_take "hook fixture suite" hooks 843
 # spot-confirm session-start's two injections directly (no fixture asserts the pair)
 ss="$(echo '{}' | bash "$P/hooks/session-start.sh" 2>/dev/null)"
 want "session-start injects a write-time rule" "$ss" "Verify behavior, not implementation"
@@ -962,7 +962,7 @@ echo "== slice-capture =="
 take "slice-capture behavior suite" slice-capture 30
 
 echo "== several-repos commands =="
-take "several-repos commands suite" several-repos 68
+take "several-repos commands suite" several-repos 71
 
 echo "== git-ro execution boundary =="
 take "git-ro behavior suite" git-ro 12
@@ -986,7 +986,7 @@ echo "== seat-queue order and watcher =="
 take "seat-queue behavior suite" seat-queue 65
 
 echo "== worker sessions =="
-both_take "worker-spawn behavior suite" worker-spawn 285
+both_take "worker-spawn behavior suite" worker-spawn 294
 # Judges each written worker start on its own, from "worker-spawn.sh" to the next backtick, next "worker-spawn.sh" or sentence end. When that span holds no --type, it judges the rest of the sentence, which covers a start written across backticks. It prints file:line of each start of a type that writes repo files that passes no --cwd or exactly the main checkout, unless it is an execute start with --seat in its own span. It prints a marker when it gets no file or finds no start to judge. The types come from WRITES_REPO_TYPES in worker-spawn.sh.
 worker_start_bad() {
   local types; types=$(sed -n 's/^WRITES_REPO_TYPES="\([^"]*\)".*$/\1/p' "$P/scripts/worker-spawn.sh")
@@ -1048,9 +1048,9 @@ plugins/toolkit/skills/execute-flow/SKILL.md|On a several-repos note, each of th
 plugins/toolkit/skills/ship-flow/SKILL.md|on a several-repos note `remove <own name> with worker-remove.sh, then start a seat worker in the projects root, then start a fresh ship worker in the projects root for the push`
 docs/glossary.md|or with `--seat` and `--cwd` in the projects root on a several-repos note
 docs/context/context-worktree-seat.md|A seat worker starts with `--seat` and `--cwd` in the main checkout, or in the projects root on a several-repos note.
-docs/context/context-worktree-seat.md|or on a several-repos note starts it in the projects root, where it makes the worktrees
-docs/scripts.md|or, on a several-repos note, in the projects root, where it makes its own worktrees
-docs/skills.md|or, on a several-repos note, starts it in the projects root, where it makes the worktrees
+docs/context/context-worktree-seat.md|or on a several-repos note starts it in the projects root, where it adopts the worktrees the lead readied
+docs/scripts.md|or, on a several-repos note, in the projects root, where it adopts the worktrees the lead readied
+docs/skills.md|or, on a several-repos note, starts it in the projects root, where it adopts the worktrees the lead readied
 EOF
 if grep -qF "Each pass-2 launch also passes \`mergeInRepoRoot: true\` with the repo's root as \`repoRoot\`" "$P/skills/ship-flow/SKILL.md"; then ok "ship-flow 3b pass 2 passes mergeInRepoRoot: true with the repo's root"; else no "ship-flow 3b pass 2 lost mergeInRepoRoot: true"; fi
 cr_7b="$(sed -n '/^## 7b\./,/^## 8\./p' "$P/skills/ship-flow/SKILL.md")"; cr_sr="$(cat "$P/workflows/ship-runner.js")"; cr_miss=""
@@ -1071,7 +1071,7 @@ both_take "worker-remove behavior suite" worker-remove 56
 both_take "worker-records behavior suite" worker-records 401
 both_take "run-rulings behavior suite" run-rulings 77
 both_take "ship-wait behavior suite" ship-wait 66
-both_take "lead-next behavior suite" lead-next 315
+both_take "lead-next behavior suite" lead-next 319
 both_take "brief-items behavior suite" brief-items 63
 
 echo "== resolve-models layering =="
@@ -1120,6 +1120,7 @@ sr = read(os.path.join(plug, "workflows", "ship-runner.js"))
 sw_p = os.path.join(plug, "scripts", "ship-wait.py")
 sw = read(sw_p)
 wm = read(os.path.join(plug, "scripts", "watch-mr.sh"))
+mg = read(os.path.join(plug, "hooks", "merge-guard.sh"))
 rr = read(os.path.join(plug, "scripts", "run-rulings.py"))
 sf = read(os.path.join(plug, "skills", "ship-flow", "SKILL.md"))
 def py_const(text, name):
@@ -1236,12 +1237,12 @@ if not rb:
 for t in ("noThreadReplies", "ruledThreads"):
     if rb and t not in rb[0]:
         bad("launch", "the section 7b rebuild sentence lacks %s" % t)
-# The receipt and completion marks and the reviews query hold one text in the runner, the watch and the shared table.
+# The receipt and completion marks and the reviews query hold one text in the runner, the watch, the merge guard and the shared table.
 def js_str(name):
     m = re.search(r"^const %s = '([^'\\]*)'$" % name, sr, re.M)
     return m.group(1) if m else None
-def sh_str(name):
-    m = re.search(r"^%s='([^']*)'$" % name, wm, re.M)
+def sh_str(name, text=wm):
+    m = re.search(r"^%s='([^']*)'$" % name, text, re.M)
     return m.group(1) if m else None
 table = json.loads(read(os.path.join(plug, "scripts", "tests", "lib", "review-landing.json")))
 receipt = js_str("RECEIPT_MARKER")
@@ -1249,14 +1250,17 @@ cm = re.search(r"^const COMPLETION_MARKS = Object\.freeze\((\[.*\])\)$", sr, re.
 try:
     sr_marks = json.loads(re.sub(r"'([^'\\]*)'", lambda x: json.dumps(x.group(1)), cm.group(1)).replace("RECEIPT_MARKER", json.dumps(receipt))) if cm and receipt else None
     wm_marks = json.loads(sh_str("COMPLETION") or "null")
+    mg_marks = json.loads(sh_str("COMPLETION", mg) or "null")
 except ValueError as e:
-    sr_marks, wm_marks = None, "unparsed: %s" % e
-if not receipt or len({receipt, sh_str("RECEIPT"), table.get("receiptMarker")}) != 1:
-    bad("marks", "RECEIPT_MARKER, RECEIPT and receiptMarker differ: %r %r %r" % (receipt, sh_str("RECEIPT"), table.get("receiptMarker")))
-if not sr_marks or sr_marks != wm_marks or sr_marks != table.get("completionMarks"):
-    bad("marks", "COMPLETION_MARKS, COMPLETION and completionMarks differ: %r %r %r" % (sr_marks, wm_marks, table.get("completionMarks")))
-if not js_str("GH_REVIEWS_QUERY") or js_str("GH_REVIEWS_QUERY") != sh_str("REVIEWS_Q"):
-    bad("marks", "GH_REVIEWS_QUERY differs from REVIEWS_Q")
+    sr_marks, wm_marks, mg_marks = None, "unparsed: %s" % e, None
+if not receipt or len({receipt, sh_str("RECEIPT"), sh_str("RECEIPT", mg), table.get("receiptMarker")}) != 1:
+    bad("marks", "RECEIPT_MARKER, RECEIPT in watch-mr.sh and merge-guard.sh and receiptMarker differ: %r %r %r %r"
+        % (receipt, sh_str("RECEIPT"), sh_str("RECEIPT", mg), table.get("receiptMarker")))
+if not sr_marks or sr_marks != wm_marks or sr_marks != mg_marks or sr_marks != table.get("completionMarks"):
+    bad("marks", "COMPLETION_MARKS, COMPLETION in watch-mr.sh and merge-guard.sh and completionMarks differ: %r %r %r %r"
+        % (sr_marks, wm_marks, mg_marks, table.get("completionMarks")))
+if not js_str("GH_REVIEWS_QUERY") or len({js_str("GH_REVIEWS_QUERY"), sh_str("REVIEWS_Q"), sh_str("REVIEWS_Q", mg)}) != 1:
+    bad("marks", "GH_REVIEWS_QUERY differs from REVIEWS_Q in watch-mr.sh or merge-guard.sh")
 # The watch's bound def and the runner's hit def keep one rule: the 7 character floor on the review's sha, then either side as the prefix of a lowercased commit $c.
 FLOOR = r'\(\(\. // ""\) \| ascii_downcase\) as \$(\w+) \| \(\$\1 \| length\) >= 7 and [^\n]*?\(\$c \| startswith\(\$\1\)\) or \(\$\1 \| startswith\(\$c\)\)'
 for what, text, d in (("ship-runner.js hit", sr, "def hit: "), ("watch-mr.sh bound", wm, "def bound: ")):
@@ -1294,7 +1298,7 @@ sc_report prose "every backticked result code in ship-flow, plan-guide, orchestr
 sc_report s8 "ship-flow section 8 names Ruled thread <id>, verify.fresh and carried.verify.fresh"
 sc_report codes "ship-flow section 9 holds the Codes: line that names <other review shas, and the orchestration Review stop bullet names Codes:, review-not-landed and --also-sha"
 sc_report launch "ship-flow section 7 carriedVerify names ruledThreads, ruledThreads names run-rulings.py threads and --several, section 7b names ship-wait.py decide with --plugin-root, and its rebuild sentence names noThreadReplies and ruledThreads"
-sc_report marks "the receipt marker, the completion marks and the reviews query hold one text in ship-runner.js, watch-mr.sh and review-landing.json"
+sc_report marks "the receipt marker, the completion marks and the reviews query hold one text in ship-runner.js, watch-mr.sh, merge-guard.sh and review-landing.json"
 sc_report floor "the watch's bound def and the runner's hit def both bind no review sha shorter than 7 characters"
 sc_report ids "ship-runner.js RULED_ID, run-rulings.py THREAD_ID and RULED_KEY hold one thread id class"
 sc_report readonly "ship-wait.py names no subprocess, os.system, os.replace, os.rename, .write( or state.py and opens no file to write or append"
@@ -1311,7 +1315,7 @@ take "post-mr-comments token-guard suite" post-mr-comments 5
 
 echo "== state file =="
 # The floor leaves out the system-interpreter case, which skips on a machine with no Python 3.9 interpreter.
-both_take "state behavior suite" state 379
+both_take "state behavior suite" state 389
 # The floor leaves out the letter-case lock key case, which skips on a case-sensitive volume.
 both_take "note-record behavior suite" note-record 288
 both_take "run-options behavior suite" run-options 146
@@ -1319,7 +1323,7 @@ both_take "run-files behavior suite" run-files 67
 both_take "plan-naming behavior suite" plan-naming 73
 both_take "plan-note behavior suite" plan-note 288
 # The floor leaves out the sha256 repo case, which skips on a machine whose git cannot make a sha256 repo, and the two case-variant ref cases, which skip on a filesystem that tells ref names apart by case.
-both_take "worktree-fact behavior suite" worktree-fact 179
+both_take "worktree-fact behavior suite" worktree-fact 241
 both_take "direct-steps behavior suite" direct-steps 197
 both_take "compact-state behavior suite" compact-state 39
 both_take "read-back behavior suite" read-back 74
@@ -1331,7 +1335,7 @@ et_types="$(sed -nE 's/.*"type": \{"type": "one of", "values": \[([a-z", ]+)\]\}
 
 echo "== ship opening =="
 # The floor leaves out the two python3.8 cases, which skip on a machine with no python3.8.
-take "ship-opening behavior suite" ship-opening 384
+take "ship-opening behavior suite" ship-opening 388
 # One pass prints "<check>\t<problem>" lines, and "clause-lines\t<n>" with the count of summary write lines it matched.
 # A function holds the heredoc, because /bin/bash 3.2 misreads a backtick in a heredoc written inside $(...).
 so_checks() {
@@ -1455,19 +1459,10 @@ for p in (sf, pg):
     for m in re.finditer(r"<copy-root>/([^\s`'\"),;]+)", read(p)):
         if m.group(1).rstrip(".") not in copy:
             bad("copyroot", "%s names <copy-root>/%s" % (os.path.relpath(p, plug), m.group(1)))
-# Seat: worktree only inside several_seat_lines, the several-repos read.
 so_lines, ob_lines = read(so).split("\n"), read(ob).split("\n")
-span = [(a, b) for n, a, b in funcs(so) if n == "several_seat_lines"]
-for i, l in enumerate(so_lines, 1):
-    if "Seat: worktree" in l and not (span and span[0][0] <= i <= span[0][1]):
-        bad("seat", "ship-opening.py:%d names Seat: worktree outside several_seat_lines" % i)
-if not span:
-    bad("seat", "ship-opening.py has no several_seat_lines function")
-if any("Seat: worktree" in l for l in ob_lines):
-    bad("seat", "lib/observe.py names Seat: worktree")
 for nm, lines in (("ship-opening.py", so_lines), ("lib/observe.py", ob_lines)):
     for i, l in enumerate(lines, 1):
-        for w in ("Module checkout:", "merge-permission-recorded"):
+        for w in ("Seat: worktree", "Module checkout:", "merge-permission-recorded"):
             if w in l:
                 bad("names", "%s:%d names %s" % (nm, i, w))
         if re.search(r"os\.(system|popen|exec|spawn)|\bpty\b", l):
@@ -1501,8 +1496,7 @@ so_report section1 "execute-flow section 1 names note-record.py outcome and hold
 so_report accepted "ship-opening.py ACCEPTED equals the backticked codes after none of the accepted codes in ship-flow, and EXECUTE_OWNED names only FLOW_OUTCOMES codes"
 so_report copyset "ship-flow section 1 names each COPY_SET file, and every file ship-opening.py, lib/observe.py, state.py, validate-plan.py, note-record.py and vault-fs.sh name by path sits in COPY_SET, apart from the plan-index.py and vault-index.py that only the index and topic-index arms of vault-fs.sh run"
 so_report copyroot "every <copy-root>/<path> in ship-flow and plan-guide names a COPY_SET file"
-so_report seat "ship-opening.py names Seat: worktree only in several_seat_lines, and lib/observe.py never names it"
-so_report names "ship-opening.py and lib/observe.py name no Module checkout: line and no merge-permission-recorded kind"
+so_report names "ship-opening.py and lib/observe.py name no Seat: worktree line, no Module checkout: line and no merge-permission-recorded kind"
 so_report proc "only lib/observe.py read names subprocess, and neither opening file names os.system, os.popen, os.exec, os.spawn or pty"
 so_mg="$(grep -lF 'ship-opening' "$P/hooks/merge-guard.sh" "$P"/hooks/lib/* 2>/dev/null)"
 [ -z "$so_mg" ] && ok "hooks/merge-guard.sh and hooks/lib name no ship-opening" || no "ship-opening named in: $(printf '%s' "$so_mg" | tr '\n' ' ' | sed "s#$P/##g")"
@@ -1793,6 +1787,10 @@ for f in sys.argv[1:]:
             miss = [x.strip() for x in need if x not in call]
             if sub == "of" and "--scratchpad " not in call and "--lead " not in call:
                 miss.append("--scratchpad or --lead")
+            if sub == "record" and re.search(r"--module\b", call) and "--within " not in call:
+                miss.append("--within")
+            if sub == "of" and re.search(r"--path\b", call) and not re.search(r"--exact\b", call):
+                miss.append("--exact")
             if miss:
                 print("%s:%d: worktree-fact.py %s lacks %s" % (f, i, sub, ", ".join(miss)))
 PY
@@ -1801,9 +1799,13 @@ wc_dir="$(mktemp -d)"
 printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py ready --for lead`.' > "$wc_dir/ready.md"
 printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py ready --for run --note "<note>" --self <id>`.' > "$wc_dir/run.md"
 printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py record --scratchpad <s> --plan <p> --path <wt>`.' > "$wc_dir/record.md"
+printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py record --scratchpad <s> --plan <p> --module <m> --path <m> --branch <b>`.' > "$wc_dir/module.md"
+printf '%s\n' 'Run `python3 -I <plugin-root>/scripts/worktree-fact.py of --lead <id> --plan <p> --note <n> --path <wt>`.' > "$wc_dir/path.md"
 case "$(worktree_calls_bad "$wc_dir/ready.md")" in *'ready.md:1: worktree-fact.py ready lacks --note'*) ok "the worktree call check fails a ready line with no --note" ;; *) no "the worktree call check passes a ready line with no --note" ;; esac
 case "$(worktree_calls_bad "$wc_dir/run.md")" in *'run.md:1: worktree-fact.py ready lacks --run'*) ok "the worktree call check fails a --for run line with no --run" ;; *) no "the worktree call check passes a --for run line with no --run" ;; esac
 case "$(worktree_calls_bad "$wc_dir/record.md")" in *'record.md:1: worktree-fact.py record lacks --branch'*) ok "the worktree call check fails a record line with no --branch" ;; *) no "the worktree call check passes a record line with no --branch" ;; esac
+case "$(worktree_calls_bad "$wc_dir/module.md")" in *'module.md:1: worktree-fact.py record lacks --within'*) ok "the worktree call check fails a record --module line with no --within" ;; *) no "the worktree call check passes a record --module line with no --within" ;; esac
+case "$(worktree_calls_bad "$wc_dir/path.md")" in *'path.md:1: worktree-fact.py of lacks --exact'*) ok "the worktree call check fails an of --path line with no --exact" ;; *) no "the worktree call check passes an of --path line with no --exact" ;; esac
 rm -rf "$wc_dir"
 wc_files=(); while IFS= read -r f; do wc_files+=("$f"); done < <(find "$P/skills" "$P/doctrine" "$P/templates" "$P/commands" -type f | sort)
 wc_bad="$(worktree_calls_bad ${wc_files[@]+"${wc_files[@]}"})"
@@ -2036,24 +2038,55 @@ rm -rf "$pn_dir"
 
 echo "== merge permission is never read as a grant =="
 # Permanent: the grant library never names the state file, because a recorded merge permission is never a grant source.
-GUARD_STATE_BAN='state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings|worktree-fact[.]py|seat-worktree|run-files[.]py|workflow-run'
+GUARD_STATE_BAN='state[.]py|TOOLKIT_STATE_DIR|state[.]db|run-rulings|worktree-fact[.]py|seat-worktree|module-checkout|run-files[.]py|workflow-run'
+# The one state read merge-guard.sh may make: its worktree fact read of the exact lead.
+GUARD_FACT_READ='rd_in "$FACT" python3 -I "$PLUGIN_ROOT/scripts/worktree-fact.py" of --exact --lead "$LEADID" '
+# guard_ban_bad: file. Prints each ban hit in a merge-guard.sh copy, which must name worktree-fact.py on exactly one line that starts with GUARD_FACT_READ and names no other ban word.
+guard_ban_bad() {
+  python3 -I - "$1" "$GUARD_STATE_BAN" "$GUARD_FACT_READ" <<'PY'
+import re, sys
+f, ban, allow = sys.argv[1:4]
+with open(f, encoding="utf-8", errors="replace") as fh:
+    lines = fh.read().split("\n")
+named = [i for i, l in enumerate(lines, 1) if re.search(r"worktree-fact[.]py", l)]
+if len(named) != 1:
+    print("%s: %d lines name worktree-fact.py, wanted 1" % (f, len(named)))
+for i, l in enumerate(lines, 1):
+    s = l.lstrip()
+    if named == [i] and s.startswith(allow):
+        s = s[len(allow):]
+    if re.search(ban, s):
+        print("%s:%d: %s" % (f, i, l.strip()))
+PY
+}
 mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/lib/merge-grant.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run" || no "hooks/lib/merge-grant.sh names the state file, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run, or grep could not read it (exit $mg_rc): $mg_hits"
-# TODO(toolkit): this ban covers every state file name in merge-guard.sh. Narrow it to "never reads the merge-permission-recorded kind", with its own test, when the worker list or the run options move into the state file and merge-guard.sh reads them.
-mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/merge-guard.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/merge-guard.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run" || no "hooks/merge-guard.sh names the state file, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run, or grep could not read it (exit $mg_rc): $mg_hits"
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/merge-grant.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py, seat-worktree, module-checkout, run-files.py or workflow-run" || no "hooks/lib/merge-grant.sh names the state file, run-rulings, worktree-fact.py, seat-worktree, module-checkout, run-files.py or workflow-run, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_hits="$(guard_ban_bad "$P/hooks/merge-guard.sh")"; mg_rc=$?
+[ "$mg_rc" -eq 0 ] && [ -z "$mg_hits" ] && ok "hooks/merge-guard.sh names worktree-fact.py only in its one of --exact --lead fact read, and names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, seat-worktree, module-checkout, run-files.py or workflow-run" || no "hooks/merge-guard.sh names a ban word outside its one fact read, or the check could not read it (exit $mg_rc): $mg_hits"
 mg_hits="$(grep -nE "$GUARD_STATE_BAN" "$P/hooks/lib/session-scratchpad.sh")"; mg_rc=$?
-[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run" || no "hooks/lib/session-scratchpad.sh names the state file, run-rulings, worktree-fact.py, seat-worktree, run-files.py or workflow-run, or grep could not read it (exit $mg_rc): $mg_hits"
-mg_sc="$(mktemp -d)"; mkdir "$mg_sc/a" "$mg_sc/b" "$mg_sc/c" "$mg_sc/d"
+[ "$mg_rc" -eq 1 ] && ok "hooks/lib/session-scratchpad.sh names no state.py, TOOLKIT_STATE_DIR, state.db, run-rulings, worktree-fact.py, seat-worktree, module-checkout, run-files.py or workflow-run" || no "hooks/lib/session-scratchpad.sh names the state file, run-rulings, worktree-fact.py, seat-worktree, module-checkout, run-files.py or workflow-run, or grep could not read it (exit $mg_rc): $mg_hits"
+mg_sc="$(mktemp -d)"; mkdir "$mg_sc/a" "$mg_sc/b" "$mg_sc/c" "$mg_sc/d" "$mg_sc/e"
 for f in lib/merge-grant.sh merge-guard.sh lib/session-scratchpad.sh; do
   { cat "$P/hooks/$f"; echo 'python3 -I "$P/scripts/worktree-fact.py" of'; } > "$mg_sc/a/${f##*/}"
   { cat "$P/hooks/$f"; echo 'kind=seat-worktree'; } > "$mg_sc/b/${f##*/}"
   { cat "$P/hooks/$f"; echo 'python3 -I "$P/scripts/run-files.py" show'; } > "$mg_sc/c/${f##*/}"
   { cat "$P/hooks/$f"; echo 'kind=workflow-run'; } > "$mg_sc/d/${f##*/}"
 done
-mg_n="$(grep -lE "$GUARD_STATE_BAN" "$mg_sc"/a/*.sh "$mg_sc"/b/*.sh "$mg_sc"/c/*.sh "$mg_sc"/d/*.sh | wc -l | tr -d ' ')"
+mg_fr="$(grep -F "$GUARD_FACT_READ" "$P/hooks/merge-guard.sh" | head -1)"
+{ cat "$P/hooks/merge-guard.sh"; printf '%s\n' "$mg_fr"; } > "$mg_sc/e/twice.sh"
+sed 's#/worktree-fact[.]py" of --exact#/worktree-fact.py" record --exact#' "$P/hooks/merge-guard.sh" > "$mg_sc/e/record.sh"
+sed 's#/worktree-fact[.]py" of --exact --lead#/worktree-fact.py" of --lead#' "$P/hooks/merge-guard.sh" > "$mg_sc/e/noexact.sh"
+{ cat "$P/hooks/merge-guard.sh"; echo 'kind=module-checkout'; } > "$mg_sc/e/module.sh"
+{ cat "$P/hooks/merge-guard.sh"; echo 'export TOOLKIT_STATE_DIR="$x"'; } > "$mg_sc/e/statedir.sh"
+mg_n=0
+for f in "$mg_sc"/a/*.sh "$mg_sc"/b/*.sh "$mg_sc"/c/*.sh "$mg_sc"/d/*.sh "$mg_sc"/e/*.sh; do
+  case "${f##*/}" in
+    merge-grant.sh|session-scratchpad.sh) grep -qE "$GUARD_STATE_BAN" "$f" && mg_n=$((mg_n + 1)) ;;
+    *) [ -n "$(guard_ban_bad "$f")" ] && mg_n=$((mg_n + 1)) ;;
+  esac
+done
 rm -rf "$mg_sc"
-[ "$mg_n" = 12 ] && ok "self-check: the guard state-file ban reports each guard copy that names worktree-fact.py, seat-worktree, run-files.py or workflow-run" || no "self-check: the guard state-file ban reported $mg_n of the 12 guard copies that name worktree-fact.py, seat-worktree, run-files.py or workflow-run"
+[ "$mg_n" = 17 ] && ok "self-check: the guard state-file ban reports each of the 12 guard copies that name worktree-fact.py, seat-worktree, run-files.py or workflow-run, and each merge-guard.sh copy with a second fact read, a record read, a fact read with no --exact, module-checkout or TOOLKIT_STATE_DIR" || no "self-check: the guard state-file ban reported $mg_n of the 17 guard copies that name a ban word outside the one allowed fact read"
 # Permanent: neither the merge guard nor any lib it sources names the recorded merge permission kind, a worker kind or worker-records.py.
 WORKER_KINDS='worker-entry|lead-succession|message-sent|message-receipt|worker-watch-state|lead-watch-state'
 mg_libs=(); while IFS= read -r l; do mg_libs+=("$P/hooks/$l"); done < <(grep -oE 'lib/[a-z-]+[.]sh' "$P/hooks/merge-guard.sh" | sort -u)
@@ -2452,6 +2485,7 @@ if so_has "$lm_c13" 'merge-guard.sh' 'hooks.json'; then ok "setup check 13 names
 lm_or_lc="$(tr 'A-Z' 'a-z' < "$OR")"
 lm_close="$(printf '%s\n' "$lm_or_lc" | grep '^- close\. ')"; lm_grant="$(printf '%s\n' "$lm_or_lc" | grep '^- grant\. ')"
 if so_has "$lm_close" 'a standing grant never covers' && so_has "$lm_grant" 'a standing grant never covers'; then ok "orchestration.md holds a standing grant never covers in its Close and Grant bullets"; else no "orchestration.md lost a standing grant never covers in its Close or Grant bullet"; fi
+if so_has "$(grep '^- Grant\. ' "$OR")" '`MR review bot:`' '`MR review comment:`'; then ok "the orchestration Grant bullet keys a standing grant on both the MR review bot: and the MR review comment: lines"; else no "the orchestration Grant bullet lost the MR review bot: or the MR review comment: line"; fi
 if so_has "$(grep '^- Questions\. ' "$OR")" 'ticket create' 'remember consent' 'Where does the ship flow stop?' 'plan approval'; then ok "the orchestration Questions bullet names ticket create, remember consent, the ceiling question and plan approval"; else no "the orchestration Questions bullet lost ticket create, remember consent, the ceiling question or plan approval"; fi
 if so_has "$EG_DIRECT" 'Step skipped: check (e2e: skip)'; then ok "execution-guide records Step skipped: check (e2e: skip)"; else no "execution-guide lost Step skipped: check (e2e: skip)"; fi
 lm_ns=""

@@ -60,10 +60,10 @@ _mg_deny_reason() {
 
 _mg_user() { jq -nc --arg c "$1" '{type:"user",message:{role:"user",content:$c}}'; }
 
-# $1 transcript, $2 Bash command, $3 its stdout, $4 isSidechain of both records, default false, $5 isSidechain of the result record, default $4. Appends the assistant tool_use record and the user tool_result record that pairs with it.
+# $1 transcript, $2 Bash command, $3 its stdout, $4 isSidechain of both records, default false, $5 isSidechain of the result record, default $4, $6 cwd of the tool_use record, none when empty. Appends the assistant tool_use record and the user tool_result record that pairs with it.
 _mg_call() {
   MG_CALLS=$((MG_CALLS + 1))
-  jq -nc --arg i "toolu_$MG_CALLS" --arg c "$2" --argjson s "${4:-false}" '{type:"assistant",isSidechain:$s,message:{role:"assistant",content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}}' >> "$1"
+  jq -nc --arg i "toolu_$MG_CALLS" --arg c "$2" --argjson s "${4:-false}" --arg w "${6:-}" '{type:"assistant",isSidechain:$s,message:{role:"assistant",content:[{type:"tool_use",id:$i,name:"Bash",input:{command:$c}}]}} + (if $w == "" then {} else {cwd:$w} end)' >> "$1"
   jq -nc --arg i "toolu_$MG_CALLS" --arg o "$3" --argjson s "${5:-${4:-false}}" '{type:"user",isSidechain:$s,message:{role:"user",content:[{type:"tool_result",tool_use_id:$i,content:$o}]}}' >> "$1"
 }
 
@@ -75,7 +75,7 @@ _mg_spawn() {
   sp="$MG_TMP/sp/-mg/$starter/scratchpad"; task="$sp/task.md"; rec="$sp/worker-spawn-mode"
   dir="$MG_TMP/spdir/$wid"; mkdir -p "$sp" "$dir"
   if [[ " $* " == *" --seat "* ]]; then git init -q "$dir"; else dir=${MG_SPAWN_DIR:-$MG_WT}; fi
-  [ "$type" != ship ] || HOME="$MG_TMP/home" CLAUDE_CODE_SESSION_ID=$starter python3 -I "$ROOT/../scripts/worktree-fact.py" record --scratchpad "$sp" --plan mgpath --path "$dir" --branch "${MG_SPAWN_BRANCH:-feat/x}" >/dev/null \
+  [ "$type" != ship ] || HOME="$MG_TMP/home" CLAUDE_CODE_SESSION_ID=$starter TOOLKIT_PROJECTS_DIR="$MG_TMP/projects" python3 -I "$ROOT/../scripts/worktree-fact.py" record --scratchpad "$sp" --plan mgpath --path "$dir" --branch "${MG_SPAWN_BRANCH:-feat/x}" >/dev/null \
     || echo "FATAL: the worktree fact for $dir was not recorded" >&2
   printf '[{"id":"%s","sessionId":"%s","name":"mg-listed","kind":"background","pid":4242,"cwd":"%s","status":"idle","state":"working"}]\n' "${wid:0:8}" "$wid" "$dir" > "$MG_TMP/agents.json"
   printf 'do the thing\n' > "$task"; touch -t 202001010000 "$task"; printf 'permission_mode: auto\n' > "$rec"
@@ -95,8 +95,12 @@ _mg_real() {
   _mg_user "$(cat "$MG_TMP/spawned/prompt")" > "$RW"
 }
 
-# $1 path, $2 plan note path or none, $3 flows line
-_mg_worker() { mkdir -p "${1%/*}"; printf '%s\n' "$(_mg_user "$MG_OPEN"$'\nTask: ship it\nPlan note: '"$2"$'\nFlows granted: '"$3")" > "$1"; }
+# $1 path, $2 plan note path or none, $3 flows line, $4 lead transcript offset, default 0, or - for no offset line, $5 lead session id, default MG_LEAD
+_mg_worker() {
+  local o="${4:-0}" x=""
+  [ "$o" = - ] || x=$'\nLead transcript offset: '"$o"
+  mkdir -p "${1%/*}"; printf '%s\n' "$(_mg_user "${MG_OPEN/$MG_LEAD/${5:-$MG_LEAD}}"$'\nTask: ship it\nPlan note: '"$2"$'\nFlows granted: '"$3$x")" > "$1"
+}
 
 # $1 dir, $2 CLAUDE.md text or empty, committed on main. A repo on feat/x whose origin HEAD is main and whose origin also holds develop.
 _mg_repo() {
@@ -108,6 +112,23 @@ _mg_repo() {
   ) >/dev/null 2>&1
 }
 
+# $1 recording session, $2 plan, $3 checkout, $4 its branch, $5 and $6 the package and the top-level worktree of a nested module. Records the fact as that session from its own scratchpad and fails unless it reads RECORDED.
+_mg_rec() {
+  local sp="$MG_TMP/sp/-mg/$1/scratchpad" o; local -a m=()
+  mkdir -p "$sp"
+  [ -z "${5:-}" ] || m=(--module "$5" --within "$6")
+  o=$(HOME="$MG_TMP/home" CLAUDE_CODE_SESSION_ID=$1 TOOLKIT_PROJECTS_DIR="$MG_TMP/projects" python3 -I "$ROOT/../scripts/worktree-fact.py" record --scratchpad "$sp" \
+    --plan "$2" --path "$3" --branch "$4" ${m[@]+"${m[@]}"} 2>/dev/null)
+  [ "${o%% *}" = RECORDED ]
+}
+
+# $1 folder, $2 branch. A repo of its own with one commit and a bare origin at $1.git whose HEAD is main, on that branch.
+_mg_nested() {
+  { git init -q -b main "$1" && git init -q --bare -b main "$1.git" \
+    && git -C "$1" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --allow-empty --no-verify -m init \
+    && git -C "$1" remote add origin "$1.git" && git -C "$1" push -q origin main && git -C "$1" remote set-head origin main && git -C "$1" switch -q -c "$2"; } >/dev/null 2>&1
+}
+
 # $1 base the GitHub stub reports for the PR, $2 base the GitLab stub reports for the MR, default $1. Overwrites the green view answers.
 _mg_bases() {
   echo '{"headRefName":"feat/x","headRefOid":"abc1234def00","baseRefName":"'"$1"'","isCrossRepository":false,"statusCheckRollup":[]}' > "$MG_TMP/gh/view-main.json"
@@ -117,13 +138,38 @@ _mg_bases() {
 # $1 head branch the GitHub stub reports for the PR, $2 its base, default main. Overwrites the green view answer.
 _mg_head() { echo '{"headRefName":"'"$1"'","headRefOid":"abc1234def00","baseRefName":"'"${2:-main}"'","isCrossRepository":false,"statusCheckRollup":[]}' > "$MG_TMP/gh/view-main.json"; }
 
+# $1 JSON array of GraphQL review nodes. Writes them as the one page the GitHub stub serves for the reviews read.
+_mg_reviews() { jq -c '{data:{repository:{pullRequest:{reviews:{pageInfo:{hasNextPage:false,hasPreviousPage:false,endCursor:null},nodes:.}}}}}' <<<"$1" > "$MG_TMP/gh/reviews.json"; }
+
+MG_TABLE="$ROOT/../scripts/tests/lib/review-landing.json"
+# $1 row index of the shared review table, $2 head branch the GitHub stub reports. Serves that row's payloads for a PR at the table's head.
+# The row's run commits are served as commits of the PR, because the guard binds a review to the PR's commits read at the pinned head.
+_mg_row() {
+  local th; th=$(jq -r .head "$MG_TABLE")
+  _mg_reset
+  jq -nc --arg b "$2" --arg h "$th" '{headRefName:$b,headRefOid:$h,baseRefName:"main",isCrossRepository:false,statusCheckRollup:[]}' > "$MG_TMP/gh/view-main.json"
+  jq -c --arg h "$th" ".rows[$1] | {commits: ([\$h] + .runShas | map({oid: .}))}" "$MG_TABLE" > "$MG_TMP/gh/view-bot.json"
+  _mg_reviews "$(jq -c ".rows[$1].reviews" "$MG_TABLE")"
+  jq -c ".rows[$1].comments" "$MG_TABLE" > "$MG_TMP/gh/comments.json"
+}
+
+# $1 label, $2 the row's expect, $3 hook output. A landed row passes, a mismatch row is the review deny that names the other account type, and any other row is the review deny.
+_mg_landing() {
+  case $2 in
+    landed) _mg_check "$1" pass "$3" ;;
+    mismatch) _mg_deny_reason "$1" "account of that name has one on a commit of the PR, while the MR review bot line names a" "$3" ;;
+    *) _mg_deny_reason "$1" "has landed on a commit of gh #5" "$3" ;;
+  esac
+}
+
 # Writes the green stub answers and clears every sleep and fail marker.
 _mg_reset() {
   local g="$MG_TMP/gh" l="$MG_TMP/gl"
   rm -f "$g"/sleep-* "$g"/fail-* "$l"/fail-*
   echo '{"headRefName":"feat/x","headRefOid":"abc1234def00","baseRefName":"main","isCrossRepository":false,"statusCheckRollup":[{"conclusion":"SUCCESS","status":"COMPLETED"},{"state":"SUCCESS"}]}' > "$g/view-main.json"
   echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":true}]}}}}}' > "$g/threads.json"
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[]}' > "$g/view-bot.json"
+  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}]}' > "$g/view-bot.json"
+  _mg_reviews '[]'
   echo '[]' > "$g/comments.json"
   echo '{"source_branch":"feat/x","sha":"abc1234def00","target_branch":"main","source_project_id":9,"target_project_id":9}' > "$l/view.json"
   echo '{"detailed_merge_status":"mergeable"}' > "$l/status.json"
@@ -161,7 +207,7 @@ STUB
 #!/bin/sh
 case "$1 $2" in
   "pr view") f=view-main.json; case "$*" in *commits*) g=view-bot.json ;; esac ;;
-  "api graphql") f=threads.json ;;
+  "api graphql") f=reviews.json; case "$*" in *reviewThreads*) f=threads.json ;; esac ;;
   "api repos/"*) f=comments.json ;;
   *) exit 2 ;;
 esac
@@ -195,7 +241,7 @@ STUB
   printf -- '---\nceiling: merge\n---\n' > "$MG_TMP/plan-ceiling.md"
   printf -- '---\nceiling: merge\nbase_branch: develop\n---\n' > "$MG_TMP/plan-dev.md"
   lead="$MG_TMP/projects/-mg/$MG_LEAD.jsonl"; mkdir -p "${lead%/*}"; _mg_user 'ship the thing' > "$lead"
-  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key demo --plan demo --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${MG_SID:0:8} worker-ship-demo $MG_SID"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key demo --plan demo --note '$MG_TMP/plan-ceiling.md' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${MG_SID:0:8} worker-ship-demo $MG_SID"
   w="$MG_TMP/wk/$MG_SID.jsonl"; _mg_worker "$w" "$MG_TMP/plan-ceiling.md" 'run the ship flow on the plan note up to the ceiling merge.'
 
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
@@ -328,25 +374,28 @@ STUB
   MG_REPO="$MG_TMP/repob"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a worker's pinned line with no review or receipt comment from the review bot is denied" deny "$out"
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[{"author":{"login":"chatgpt-codex-connector"},"commit":{"oid":"1111111aaaa0"}}]}' > "$MG_TMP/gh/view-bot.json"
+  _mg_reviews '[{"state":"COMMENTED","body":"","commit":{"oid":"1111111aaaa0"},"author":{"login":"chatgpt-codex-connector","__typename":"Bot"},"comments":{"nodes":[{"replyTo":null}]}}]'
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a review from the bot on an earlier commit with green checks and no open thread passes" pass "$out"
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[{"author":{"login":"someone-else"},"commit":{"oid":"abc1234def00"}}]}' > "$MG_TMP/gh/view-bot.json"
+  _mg_reviews '[{"state":"COMMENTED","body":"","commit":{"oid":"abc1234def00"},"author":{"login":"someone-else","__typename":"Bot"},"comments":{"nodes":[{"replyTo":null}]}}]'
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a review from another account does not count" deny "$out"
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[]}' > "$MG_TMP/gh/view-bot.json"
-  echo '[{"user":{"login":"chatgpt-codex-connector[bot]"},"body":"Reviewed abc1234."}]' > "$MG_TMP/gh/comments.json"
+  _mg_reviews '[]'
+  echo '[{"user":{"login":"chatgpt-codex-connector[bot]","type":"Bot"},"body":"<!-- codex-review-receipt:v1 -->\nReviewed abc1234."}]' > "$MG_TMP/gh/comments.json"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a receipt comment from the bot that names a commit of the PR passes" pass "$out"
+  _mg_reset; : > "$MG_TMP/gh/fail-reviews.json"
+  out="$(_mg_hook "$w" "$MG_GH_LINE")"
+  _mg_deny_reason "a failed reviews read is denied as unreadable" "the host read for gh #5 reviews failed or timed out" "$out"
   _mg_reset; : > "$MG_TMP/gh/sleep-view-bot.json"
   out="$(MERGE_GUARD_READ_SECONDS=1 _mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "with MERGE_GUARD_READ_SECONDS=1 a review read that sleeps 30 s is denied" deny "$out"
   _mg_reset
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[{"author":{"login":"chatgpt-codex-connector"},"commit":{"oid":"9999999zzzz0"}}]}' > "$MG_TMP/gh/view-bot.json"
+  _mg_reviews '[{"state":"COMMENTED","body":"","commit":{"oid":"9999999aaaa0"},"author":{"login":"chatgpt-codex-connector","__typename":"Bot"},"comments":{"nodes":[{"replyTo":null}]}}]'
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a review from the bot on a commit outside the PR does not count" deny "$out"
-  echo '{"commits":[{"oid":"1111111aaaa0"},{"oid":"abc1234def00"}],"reviews":[]}' > "$MG_TMP/gh/view-bot.json"
-  echo '[{"user":{"login":"chatgpt-codex-connector[bot]"},"body":"Reviewing..."}]' > "$MG_TMP/gh/comments.json"
+  _mg_reviews '[]'
+  echo '[{"user":{"login":"chatgpt-codex-connector[bot]","type":"Bot"},"body":"<!-- codex-review-receipt:v1 -->\nReviewing..."}]' > "$MG_TMP/gh/comments.json"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a comment from the bot that names no commit does not count" deny "$out"
   _mg_reset
@@ -373,8 +422,24 @@ STUB
   echo '{"approved_by":[{"user":{"username":"chatgpt-codex-connector"}}]}' > "$MG_TMP/gl/approvals.json"
   out="$(_mg_hook "$w" "$MG_GL_LINE")"
   _mg_check "a GitLab approval from the bot passes" pass "$out"
+  echo '{"approved_by":[{"user":{"username":"chatgpt-codex-connector[bot]"}}]}' > "$MG_TMP/gl/approvals.json"
+  out="$(_mg_hook "$w" "$MG_GL_LINE")"
+  _mg_check "a GitLab approval from the bot's username with [bot] passes" pass "$out"
   _mg_reset
   MG_REPO="$MG_TMP/repo"
+
+  # Every row of the shared review table that the ship runner harness and the watch suite also run, each from a repo whose MR review bot line names the row's asked login.
+  local tline rows i name asked want rv
+  tline="gh pr merge 5 --merge --match-head-commit $(jq -r .head "$MG_TABLE")"; rows=$(jq '.rows | length' "$MG_TABLE")
+  for ((i = 0; i < rows; i++)); do
+    name=$(jq -r ".rows[$i].name" "$MG_TABLE"); asked=$(jq -r ".rows[$i].asked" "$MG_TABLE"); want=$(jq -r ".rows[$i].expect" "$MG_TABLE")
+    rv="$MG_TMP/rv/$(printf %s "$asked" | cksum | cut -d' ' -f1)"
+    [ -d "$rv" ] || _mg_repo "$rv" "MR review bot: $asked" || { echo "FATAL: the review table repo for $asked failed" >&2; return 1; }
+    _mg_row "$i" feat/x
+    out="$(_mg_hook "$w" "$tline" "" "$rv")"
+    _mg_landing "review table: $name" "$want" "$out"
+  done
+  _mg_reset
 
   echo '{"source_branch":"feat/x","sha":"fff9999def00","target_branch":"main","source_project_id":9,"target_project_id":9}' > "$MG_TMP/gl/view.json"
   out="$(_mg_hook "$w" "$MG_GL_LINE")"
@@ -387,12 +452,14 @@ STUB
   _mg_check "a GitLab fork MR is denied" deny "$out"
   _mg_reset
 
-  _mg_worker "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_TMP/plan-dev.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  local devsid; devsid=$(_mg_id 1010)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key dev --plan dev --note '$MG_TMP/plan-dev.md' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${devsid:0:8} worker-ship-dev $devsid"
+  _mg_worker "$MG_TMP/wdev/$devsid.jsonl" "$MG_TMP/plan-dev.md" 'run the ship flow on the plan note up to the ceiling merge.'
   _mg_bases develop
   MG_REPO="$MG_TMP/repod"
   out="$(_mg_hook "$w" "$MG_GH_LINE")"
   _mg_check "a Base branch: develop line on the default branch and a PR aimed at develop passes" pass "$out"
-  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$devsid.jsonl" "$MG_GH_LINE")"
   _mg_check "a Base branch: develop line and a note holding base_branch: develop with a PR aimed at develop passes" pass "$out"
   out="$(_mg_hook "$w" "$MG_GL_LINE")"
   _mg_check "a Base branch: develop line and a GitLab MR aimed at develop passes" pass "$out"
@@ -403,10 +470,10 @@ STUB
   _mg_check "a Base branch: develop line and a GitLab MR aimed at main is denied" deny "$out"
   MG_REPO="$MG_TMP/repo"
   _mg_bases develop
-  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$devsid.jsonl" "$MG_GH_LINE")"
   _mg_check "a note holding base_branch: develop with no Base branch: line and a PR aimed at develop passes" pass "$out"
   _mg_bases main
-  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$devsid.jsonl" "$MG_GH_LINE")"
   _mg_check "a note holding base_branch: develop and a PR aimed at main is denied" deny "$out"
   printf 'Base branch: develop\n' > "$MG_TMP/repo/CLAUDE.md"
   _mg_bases develop
@@ -419,7 +486,7 @@ STUB
   _mg_check "a worker at ceiling merge whose plan note cannot be read is denied" deny "$out"
   MG_REPO="$MG_TMP/repob"
   _mg_bases develop
-  out="$(_mg_hook "$MG_TMP/wdev/$MG_SID.jsonl" "$MG_GH_LINE")"
+  out="$(_mg_hook "$MG_TMP/wdev/$devsid.jsonl" "$MG_GH_LINE")"
   _mg_check "a note that names the base does not drop the review bot requirement" deny "$out"
   MG_REPO="$MG_TMP/repo"
   _mg_reset
@@ -452,27 +519,31 @@ STUB
   out="$(_mg_hook "$MG_TMP/w-spoof.jsonl" "$MG_GH_LINE")"
   _mg_check "a Flows granted line inside the task text does not grant the merge" deny "$out"
   mkdir -p "$MG_TMP/wspoof2"
-  _mg_user "$MG_OPEN"$'\nTask: quote\nPlan note: '"$MG_TMP/plan-dev.md"$'\nPlan note: '"$MG_TMP/plan-ceiling.md"$'\nFlows granted: run the ship flow on the plan note up to the ceiling merge.' > "$MG_TMP/wspoof2/$MG_SID.jsonl"
+  _mg_user "$MG_OPEN"$'\nTask: quote\nPlan note: '"$MG_TMP/plan-dev.md"$'\nPlan note: '"$MG_TMP/plan-ceiling.md"$'\nFlows granted: run the ship flow on the plan note up to the ceiling merge.\nLead transcript offset: 0' > "$MG_TMP/wspoof2/$MG_SID.jsonl"
   out="$(_mg_hook "$MG_TMP/wspoof2/$MG_SID.jsonl" "$MG_GH_LINE")"
   _mg_check "a Plan note line inside the task text does not move the base_branch read" pass "$out"
   printf -- '---\nceiling: merge\n---\nbase_branch: develop\n' > "$MG_TMP/plan-body.md"
-  _mg_worker "$MG_TMP/wbody/$MG_SID.jsonl" "$MG_TMP/plan-body.md" 'run the ship flow on the plan note up to the ceiling merge.'
-  out="$(_mg_hook "$MG_TMP/wbody/$MG_SID.jsonl" "$MG_GH_LINE")"
+  local bodysid; bodysid=$(_mg_id 1011)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key body --plan body --note '$MG_TMP/plan-body.md' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${bodysid:0:8} worker-ship-body $bodysid"
+  _mg_worker "$MG_TMP/wbody/$bodysid.jsonl" "$MG_TMP/plan-body.md" 'run the ship flow on the plan note up to the ceiling merge.'
+  out="$(_mg_hook "$MG_TMP/wbody/$bodysid.jsonl" "$MG_GH_LINE")"
   _mg_check "a base_branch line in the note body does not move the base" pass "$out"
 
   . "$ROOT/../scripts/tests/lib/several-repos-fixture.sh" && mkdir -p "$MG_TMP/sr" && several_repos_fixture "$MG_TMP/sr" \
     || { echo "FATAL: the several-repos fixture failed" >&2; return 1; }
-  local srsid sw shape="a merge runs only as" up="run the ship flow on the plan note up to the ceiling merge."
+  { _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_WT1" "$SR_BRANCH1" && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_WT2" "$SR_BRANCH2"; } \
+    || { echo "FATAL: the several-repos worktree records failed" >&2; return 1; }
+  local srsid sw shape="a merge runs only as" up="run the ship flow on the plan note up to the ceiling merge." nofact="the lead recorded no worktree or module checkout of plan $SR_PLAN at"
   srsid=$(_mg_id 1002); sw="$MG_TMP/wsr/$srsid.jsonl"
-  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key sr --plan sr --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srsid:0:8} worker-ship-sr $srsid"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key sr --plan $SR_PLAN --note '$SR_NOTE' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srsid:0:8} worker-ship-sr $srsid"
   _mg_worker "$sw" "$SR_NOTE" "$up"
   _mg_head "$SR_BRANCH1"
   out="$(_mg_hook "$sw" "$MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: the plain pinned line from the projects root is denied as no checkout and names the cd form" "$SR_PROJECTS is no checkout, so the checked-out branch could not be read. On a several-repos note the merge runs as cd '<checkout>' && $MG_GH_LINE" "$out"
   out="$(_mg_hook "$sw" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: the cd form naming the first repo's recorded worktree from the projects root passes" pass "$out"
+  _mg_check "several repos: the cd form naming the first repo's worktree that the exact lead recorded passes from the projects root" pass "$out"
   local srfull srtwin; srfull=$(_mg_id 1006); srtwin="${srfull:0:8}-ffff-4fff-8fff-ffffffffffff"
-  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key srfull --plan srfull --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srfull:0:8} worker-ship-srfull $srfull"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key srfull --plan $SR_PLAN --note '$SR_NOTE' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srfull:0:8} worker-ship-srfull $srfull"
   _mg_worker "$MG_TMP/wsrfull/$srfull.jsonl" "$SR_NOTE" "$up"
   # This grant case runs on a fixed clock, so machine load cannot change its outcome.
   mkdir -p "$MG_TMP/clock" && printf '#!/bin/sh\necho 1000\n' > "$MG_TMP/clock/date"
@@ -492,7 +563,7 @@ STUB
   _mg_check "several repos: the cd form naming the second repo's recorded worktree reads that worktree's branch and passes" pass "$out"
   _mg_head main
   out="$(_mg_hook "$sw" "cd '$SR_MAIN1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: the cd form naming a checkout the plan note does not record is denied" "the plan note records no checkout at $SR_MAIN1" "$out"
+  _mg_deny_reason "several repos: the cd form naming a checkout that the lead recorded nothing for is denied by name" "$nofact $SR_MAIN1" "$out"
   _mg_head "$SR_BRANCH1"
   out="$(_mg_hook "$sw" "cd '$SR_WT1' && $MG_GH_LINE --admin" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: the cd form with an extra flag is denied by shape" "$shape" "$out"
@@ -500,12 +571,30 @@ STUB
   _mg_deny_reason "several repos: the cd form followed by another command is denied by shape" "$shape" "$out"
   out="$(_mg_hook "$sw" "cd '$SR_WT1"$'\n'"' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: the cd form whose dir holds a newline is denied by shape" "$shape" "$out"
+  local npsid; npsid=$(_mg_id 1007)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key np --note '$SR_NOTE' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${npsid:0:8} worker-ship-np $npsid"
+  _mg_worker "$MG_TMP/wnp/$npsid.jsonl" "$SR_NOTE" "$up"
+  out="$(_mg_hook "$MG_TMP/wnp/$npsid.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form whose granting spawn call names no --plan is denied by the plan reason" "names no plan, so the checkout $SR_WT1 cannot be checked" "$out"
+  _mg_report "that denial hands the user the cd form to run with !" "$([[ "$out" == *"cd '$SR_WT1' && $MG_GH_LINE yourself with !"* ]] && echo 1 || echo 0)"
+  local realgit; realgit=$(command -v git)
+  mkdir -p "$MG_TMP/gitfail" "$MG_TMP/gitslow"
+  printf '#!/bin/sh\ncase " $* " in *" worktree list "*) exit 1 ;; esac\nexec '\''%s'\'' "$@"\n' "$realgit" > "$MG_TMP/gitfail/git"
+  printf '#!/bin/sh\ncase " $* " in *" worktree list "*) sleep 30 ;; esac\nexec '\''%s'\'' "$@"\n' "$realgit" > "$MG_TMP/gitslow/git"
+  chmod +x "$MG_TMP/gitfail/git" "$MG_TMP/gitslow/git"
+  out="$(PATH="$MG_TMP/gitfail:$PATH" _mg_hook "$sw" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a git worktree list that fails while the record is checked denies the cd form" "a git read failed while the lead's record of $SR_WT1 was checked" "$out"
+  out="$(MERGE_GUARD_FACT_SECONDS=1 PATH="$MG_TMP/gitslow:$PATH" _mg_hook "$sw" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: with MERGE_GUARD_FACT_SECONDS=1 a git worktree list that sleeps 30 s denies the cd form" "the read of the lead's record of the checkout $SR_WT1 did not finish in time" "$out"
+  t0=$SECONDS; out="$(MERGE_GUARD_READ_SECONDS=3 MERGE_GUARD_FACT_SECONDS=9 PATH="$MG_TMP/gitslow:$PATH" _mg_hook "$sw" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"; t1=$SECONDS
+  _mg_deny_reason "several repos: a MERGE_GUARD_FACT_SECONDS above MERGE_GUARD_READ_SECONDS is cut below it, so the sleeping read still denies in time" "did not finish in time" "$out"
+  _mg_report "that denial arrives before the uncut bound of 9 s" "$([[ $((t1 - t0)) -lt 9 ]] && echo 1 || echo 0)"
 
   _mg_worker "$MG_TMP/wsr-nocwd/$MG_SID.jsonl" "$SR_NOTE" "$up"
   out="$(_mg_hook "$MG_TMP/wsr-nocwd/$MG_SID.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: the cd form from a session whose lead spawn named no --cwd and printed no CWD line is denied" "printed no CWD line" "$out"
   local oldsid; oldsid=$(_mg_id 1004)
-  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key old --plan old --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "STARTED ${oldsid:0:8} worker-ship-old $oldsid"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key old --plan old --note '$SR_NOTE' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "STARTED ${oldsid:0:8} worker-ship-old $oldsid"
   _mg_worker "$MG_TMP/wold/$oldsid.jsonl" "$SR_NOTE" "$up"
   out="$(_mg_hook "$MG_TMP/wold/$oldsid.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: the cd form whose granting spawn named --cwd but printed no CWD line is denied" "printed no CWD line" "$out"
@@ -518,7 +607,7 @@ STUB
   _mg_deny_reason "the plain pinned line whose granting spawn printed two CWD lines is denied" "no single absolute CWD line" "$out"
   local fsid rsid sp8="/tmp/claude-0/-mg/$MG_LEAD/scratchpad" ng="no worker-spawn.sh --merge call of the lead started this session"
   # $1 key, $2 the spawn's result. Records a --merge spawn call of the lead with that result.
-  _mg_grant() { _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key $1 --plan $1 --note /n/plan.md --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "$2"; }
+  _mg_grant() { _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key $1 --plan $1 --note '$MG_TMP/plan-ceiling.md' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --merge" "$2"; }
   # $1 the folder an older spawn's scratchpad carry names. Prints that carry's line.
   _mg_moved() { printf 'Scratchpad moved: this session id changed, so the toolkit copied workers from %s into %s. Use %s as the scratchpad.' "$1" "$sp8" "$sp8"; }
   # $1 session id, $2 command. Runs the hook for a worker of that id whose first prompt grants the merge.
@@ -562,12 +651,13 @@ STUB
   _mg_call "$olead" "bash /x/scripts/worker-spawn.sh --type ship --key olead --plan olead --note /n/plan.md --lead-name lead-other --model opus --effort high --task-file /t/task.md --scratchpad /s/$(_mg_id 1099)/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${rsid:0:8} worker-ship-olead $rsid"
   out="$(_mg_as "$rsid" "$MG_GH_LINE")"
   _mg_deny_reason "a full id that only another lead's transcript records grants no merge" "$ng" "$out"
-  printf 'Seat: worktree %s\n' "$MG_TMP/repo" >> "$SR_NOTE"
-  _mg_head feat/x
-  out="$(_mg_hook "$sw" "cd '$MG_TMP/repo' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: the cd form naming a recorded checkout outside the lead spawn's --cwd is denied" "is outside" "$out"
-  mkdir -p "${SR_PROJECTS}2"; printf 'Seat: worktree %s\n' "${SR_PROJECTS}2" >> "$SR_NOTE"
-  out="$(_mg_hook "$sw" "cd '${SR_PROJECTS}2' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  local ow="$MG_TMP/outr/.claude/worktrees/$SR_PLAN" pw="${SR_PROJECTS}2/r/.claude/worktrees/$SR_PLAN"
+  { _sr_repo "$MG_TMP/outr" "$MG_TMP/sr/origins/outr.git" "feature/$SR_PLAN-outr" "$ow" && _sr_repo "${SR_PROJECTS}2/r" "$MG_TMP/sr/origins/r2.git" "feature/$SR_PLAN-r" "$pw"; } >/dev/null 2>&1 \
+    && _mg_rec "$MG_LEAD" "$SR_PLAN" "$ow" "feature/$SR_PLAN-outr" && _mg_rec "$MG_LEAD" "$SR_PLAN" "$pw" "feature/$SR_PLAN-r" \
+    || { echo "FATAL: the outside checkout fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '$ow' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form naming a current record of the exact lead outside the lead spawn's --cwd is denied by the bound" "is outside" "$out"
+  out="$(_mg_hook "$sw" "cd '$pw' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_deny_reason "several repos: a recorded dir whose path only string-prefixes the lead spawn's --cwd is denied" "is outside" "$out"
   _mg_head "$SR_BRANCH1"
   _mg_worker "$MG_TMP/wsr-nogrant/$(_mg_id 1003).jsonl" "$SR_NOTE" "$up"
@@ -582,75 +672,96 @@ STUB
   echo '{"source_branch":"'"$SR_BRANCH1"'","sha":"abc1234def00","target_branch":"main","source_project_id":9,"target_project_id":9}' > "$MG_TMP/gl/view.json"
   out="$(_mg_hook "$sw" "cd '$SR_WT1' && $MG_GL_LINE" "" "$SR_PROJECTS")"
   _mg_check "several repos: the cd form with the pinned GitLab line naming a recorded worktree passes" pass "$out"
-  mkdir -p "$SR_PROJECTS/plain"; printf 'Seat: worktree %s\n' "$SR_PROJECTS/plain" >> "$SR_NOTE"
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/plain' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: the cd form naming a recorded dir that is no checkout is denied" "the plan note records $SR_PROJECTS/plain, which is no checkout" "$out"
+  local stale="no longer matches the checkout there"
+  several_repos_module plain && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" && git -C "$SR_MOD_MAIN" worktree remove "$SR_MOD_WT" && mkdir -p "$SR_MOD_WT" \
+    || { echo "FATAL: the plain dir fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form naming a recorded dir that is no checkout any more is denied as stale" "$stale" "$out"
+  several_repos_module oth && _mg_rec "$(_mg_id 1009)" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" || { echo "FATAL: the other session fixture failed" >&2; return 1; }
+  _mg_head "$SR_MOD_BRANCH"
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form naming a worktree whose current record another session wrote is denied" "was written by a session other than the lead" "$out"
 
-  several_repos_module moda || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
-  printf 'Module checkout: vendor/moda at %s on %s\n' "$SR_MOD_WT" "$SR_MOD_BRANCH" >> "$SR_NOTE"
+  several_repos_module moda && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
   _mg_head "$SR_MOD_BRANCH"
   out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: the cd form naming a dir on a Module checkout line passes" pass "$out"
+  _mg_check "several repos: the cd form naming an external module worktree that the exact lead recorded passes" pass "$out"
   several_repos_module modb || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
-  printf 'Module checkout: vendor/modb at %s on %s (worktree of %s)\n' "$SR_MOD_WT" "$SR_MOD_BRANCH" "$SR_MOD_MAIN" >> "$SR_NOTE"
   _mg_head "$SR_MOD_BRANCH"
   out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: the cd form naming a dir on a Module checkout line with a worktree of part passes" pass "$out"
+  _mg_deny_reason "several repos: the cd form naming an external module worktree with no record is denied by name" "$nofact $SR_MOD_WT" "$out"
+  local mp="$SR_WT1/vendor/acme/pay" mt="$SR_WT1/vendor/acme/tax" my="$SR_WT1/vendor/acme/mody" mb=feature/mod
+  _mg_nested "$mp" "$mb" && _mg_nested "$mt" "$mb" && _mg_nested "$my" "$mb" && _mg_rec "$MG_LEAD" "$SR_PLAN" "$mp" "$mb" acme/pay "$SR_WT1" \
+    || { echo "FATAL: the nested module fixture failed" >&2; return 1; }
+  _mg_head "$mb"
+  out="$(_mg_hook "$sw" "cd '$mp' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_check "several repos: the cd form naming a nested module checkout that the exact lead recorded passes" pass "$out"
+  local ri; ri=$(jq '[.rows[].expect] | index("landed")' "$MG_TABLE")
+  several_repos_module rvw && printf 'MR review bot: %s\n' "$(jq -r ".rows[$ri].asked" "$MG_TABLE")" > "$SR_MOD_MAIN/CLAUDE.md" \
+    && git -C "$SR_MOD_MAIN" add CLAUDE.md && git -C "$SR_MOD_MAIN" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --no-verify -m bot \
+    && git -C "$SR_MOD_MAIN" push -q origin main && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" \
+    || { echo "FATAL: the review table several-repos fixture failed" >&2; return 1; }
+  _mg_row "$ri" "$SR_MOD_BRANCH"
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && gh pr merge 5 --merge --match-head-commit $(jq -r .head "$MG_TABLE")" "" "$SR_PROJECTS")"
+  _mg_landing "several repos: review table on the cd form: $(jq -r ".rows[$ri].name" "$MG_TABLE")" landed "$out"
+  _mg_reset
+  out="$(_mg_hook "$sw" "cd '$mt' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form naming a nested module checkout with no record is denied by name" "$nofact $mt" "$out"
   several_repos_module held || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
   printf 'Seat: worktree %s, holder lead-other (idle) kept the main checkout\n' "$SR_MOD_WT" >> "$SR_NOTE"
   _mg_head "$SR_MOD_BRANCH"
   out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: the cd form naming a dir on a Seat: worktree line with a holder part passes" pass "$out"
-  printf 'Module checkout: vendor/modp at %s on main\n' "$SR_PROJECTS/modp" >> "$SR_NOTE"
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/modp2' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a Module checkout line whose dir only prefixes the cd dir is denied" "the plan note records no checkout at $SR_PROJECTS/modp2" "$out"
+  _mg_deny_reason "several repos: a Seat: worktree note line with no record of the lead is denied" "$nofact $SR_MOD_WT" "$out"
+  several_repos_module modp && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '${SR_MOD_WT}2' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a record whose dir only prefixes the cd dir is denied" "$nofact ${SR_MOD_WT}2" "$out"
   several_repos_module modx || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
-  printf 'Module checkout: vendor/modx at %s on %s extra words\n' "$SR_MOD_WT" "$SR_MOD_BRANCH" >> "$SR_NOTE"
+  printf 'Module checkout: vendor/modx at %s on %s\n' "$SR_MOD_WT" "$SR_MOD_BRANCH" >> "$SR_NOTE"
   _mg_head "$SR_MOD_BRANCH"
   out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a Module checkout line with extra words after the branch is denied" "the plan note records no checkout at $SR_MOD_WT" "$out"
-  several_repos_module mody || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
-  printf 'Module checkout: vendor/mod y at %s on %s\n' "$SR_MOD_WT" "$SR_MOD_BRANCH" >> "$SR_NOTE"
-  _mg_head "$SR_MOD_BRANCH"
-  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a Module checkout line whose package name holds a space is denied" "the plan note records no checkout at $SR_MOD_WT" "$out"
+  _mg_deny_reason "several repos: a Module checkout note line with no record of the lead is denied" "$nofact $SR_MOD_WT" "$out"
+  if _mg_rec "$MG_LEAD" "$SR_PLAN" "$my" "$mb" "acme/mod y" "$SR_WT1"; then echo "FATAL: a package name with a space was recorded" >&2; return 1; fi
+  _mg_head "$mb"
+  out="$(_mg_hook "$sw" "cd '$my' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a nested checkout whose record was refused for a package name with a space is denied" "$nofact $my" "$out"
   several_repos_module modz || { echo "FATAL: the several-repos module fixture failed" >&2; return 1; }
   awk -v l="Seat: worktree $SR_MOD_WT" 'NR == 2 { print l } { print }' "$SR_NOTE" > "$MG_TMP/sr/plan-fm.md"
-  _mg_worker "$MG_TMP/wsrfm/$srsid.jsonl" "$MG_TMP/sr/plan-fm.md" "$up"
+  local fmsid; fmsid=$(_mg_id 1008)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key fm --plan $SR_PLAN --note '$MG_TMP/sr/plan-fm.md' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${fmsid:0:8} worker-ship-fm $fmsid"
+  _mg_worker "$MG_TMP/wsrfm/$fmsid.jsonl" "$MG_TMP/sr/plan-fm.md" "$up"
   _mg_head "$SR_MOD_BRANCH"
-  out="$(_mg_hook "$MG_TMP/wsrfm/$srsid.jsonl" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a Seat: worktree line inside the note's frontmatter is ignored" "the plan note records no checkout at $SR_MOD_WT" "$out"
-  _sr_repo "$SR_PROJECTS/m1" "${SR_PROJECTS%/*}/origins/m1.git" b "$SR_PROJECTS/m1/.claude/worktrees/x" >/dev/null 2>&1 || { echo "FATAL: the one-character branch fixture failed" >&2; return 1; }
-  printf 'Module checkout: vendor/m1 at %s on b\n' "$SR_PROJECTS/m1/.claude/worktrees/x" >> "$SR_NOTE"
+  out="$(_mg_hook "$MG_TMP/wsrfm/$fmsid.jsonl" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a Seat: worktree line inside the note's frontmatter records nothing" "$nofact $SR_MOD_WT" "$out"
+  _sr_repo "$SR_PROJECTS/m1" "${SR_PROJECTS%/*}/origins/m1.git" b "$SR_PROJECTS/m1/.claude/worktrees/x" >/dev/null 2>&1 \
+    && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_PROJECTS/m1/.claude/worktrees/x" b || { echo "FATAL: the one-character branch fixture failed" >&2; return 1; }
   _mg_head b
   out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/m1/.claude/worktrees/x' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: a Module checkout line whose branch is one character passes" pass "$out"
-  printf 'Seat: worktree %s\n' "$SR_PROJECTS/gone" >> "$SR_NOTE"
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/gone' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: the cd form naming a recorded dir that does not exist is denied as missing" "$SR_PROJECTS/gone does not exist" "$out"
+  _mg_check "several repos: a recorded external module worktree whose branch is one character passes" pass "$out"
+  several_repos_module gone && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" && git -C "$SR_MOD_MAIN" worktree remove "$SR_MOD_WT" \
+    || { echo "FATAL: the removed worktree fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form naming a recorded worktree that was removed is denied as stale" "$stale" "$out"
   _mg_head "$SR_BRANCH1"
-  mkdir -p "$SR_WT1/sub" "$MG_TMP/outside" && ln -s "$SR_WT1/sub" "$MG_TMP/outside/lnk" && ln -s "$SR_WT1" "$SR_PROJECTS/wt1-link" \
-    || { echo "FATAL: the canonical path fixture failed" >&2; return 1; }
-  printf 'Seat: worktree %s\n' "$MG_TMP/outside/lnk/.." "$SR_PROJECTS/wt1-link" "$SR_MAIN1/./.claude/worktrees/$SR_PLAN" >> "$SR_NOTE"
   out="$(_mg_hook "$sw" "cd '$MG_TMP/outside/lnk/..' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a recorded dir with a .. component is denied as not canonical" "canonical path" "$out"
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/wt1-link' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a recorded dir with a symlink component is denied as not canonical" "canonical path" "$out"
+  _mg_deny_reason "several repos: a dir with a .. component is denied as not canonical" "canonical path" "$out"
+  several_repos_module lk && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" && mv "$SR_MOD_WT" "$SR_MOD_WT.real" && ln -s "$SR_MOD_WT.real" "$SR_MOD_WT" \
+    || { echo "FATAL: the canonical path fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a recorded dir that became a symlink after its record is denied as not canonical" "canonical path" "$out"
   out="$(_mg_hook "$sw" "cd '$SR_MAIN1/./.claude/worktrees/$SR_PLAN' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a recorded dir with a . component is denied as not canonical" "canonical path" "$out"
-  printf 'Seat: worktree %s\n' "$SR_PROJECTS/gone/.." >> "$SR_NOTE"
+  _mg_deny_reason "several repos: a dir with a . component is denied as not canonical" "canonical path" "$out"
   out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/gone/..' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a recorded dir with a .. component after a missing folder is denied as not canonical" "canonical path" "$out"
+  _mg_deny_reason "several repos: a dir with a .. component after a missing folder is denied as not canonical" "canonical path" "$out"
   local nld="$SR_PROJECTS"$'\n'"$SR_PROJECTS" ccd="$SR_PROJECTS/cc"$'\t'"x"
-  _mg_repo "$nld" "" && ln -s "$nld" "$SR_PROJECTS/nl-link" || { echo "FATAL: the newline checkout fixture failed" >&2; return 1; }
-  printf 'Seat: worktree %s\n' "$SR_PROJECTS/nl-link" >> "$SR_NOTE"
+  several_repos_module nl && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" && mkdir -p "${nld%/*}" && mv "$SR_MOD_WT" "$nld" && ln -s "$nld" "$SR_MOD_WT" \
+    || { echo "FATAL: the newline checkout fixture failed" >&2; return 1; }
   _mg_head feat/x
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/nl-link' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_check "several repos: a recorded symlink to a checkout outside the bound whose real path holds a newline is denied" deny "$out"
-  _mg_repo "$ccd" "" && ln -s "$ccd" "$SR_PROJECTS/cc-link" || { echo "FATAL: the control character checkout fixture failed" >&2; return 1; }
-  printf 'Seat: worktree %s\n' "$SR_PROJECTS/cc-link" >> "$SR_NOTE"
-  out="$(_mg_hook "$sw" "cd '$SR_PROJECTS/cc-link' && $MG_GH_LINE" "" "$SR_PROJECTS")"
-  _mg_deny_reason "several repos: a recorded symlink to a checkout inside the bound whose real path holds a control character is denied" "control character" "$out"
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_check "several repos: a recorded dir that became a symlink to a checkout outside the bound whose real path holds a newline is denied" deny "$out"
+  several_repos_module cc && _mg_rec "$MG_LEAD" "$SR_PLAN" "$SR_MOD_WT" "$SR_MOD_BRANCH" && mv "$SR_MOD_WT" "$ccd" && ln -s "$ccd" "$SR_MOD_WT" \
+    || { echo "FATAL: the control character checkout fixture failed" >&2; return 1; }
+  out="$(_mg_hook "$sw" "cd '$SR_MOD_WT' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: a recorded dir that became a symlink to a checkout inside the bound whose real path holds a control character is denied" "control character" "$out"
   _mg_head "$SR_BRANCH1"
   out="$(_mg_hook "$sw" "$MG_GH_LINE" "" "$SR_WT1")"
   _mg_check "several repos: the plain pinned line from a checkout inside the spawn's CWD line passes" pass "$out"
@@ -658,8 +769,9 @@ STUB
   out="$(_mg_hook "$sw" "$MG_GH_LINE" "" "$MG_REPO")"
   _mg_deny_reason "several repos: the plain pinned line from a checkout outside the spawn's CWD line is denied and names the cd form" "so a merge cannot run there. A merge in another checkout runs as cd '<checkout>' && $MG_GH_LINE" "$out"
 
-  local srdev="$MG_TMP/sr/plan-dev.md" swdev="$MG_TMP/wsrdev/$srsid.jsonl"
+  local srdevsid srdev="$MG_TMP/sr/plan-dev.md" swdev; srdevsid=$(_mg_id 1012); swdev="$MG_TMP/wsrdev/$srdevsid.jsonl"
   awk -v r="repo: $SR_REPO1" '{ print } $0 == r { print "base_branch: develop" }' "$SR_NOTE" > "$srdev"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key srdev --plan $SR_PLAN --note '$srdev' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${srdevsid:0:8} worker-ship-srdev $srdevsid"
   _mg_worker "$swdev" "$srdev" "$up"
   _mg_head "$SR_BRANCH2" main
   out="$(_mg_hook "$swdev" "cd '$SR_WT2' && $MG_GH_LINE" "" "$SR_PROJECTS")"
@@ -670,6 +782,177 @@ STUB
   _mg_head "$SR_BRANCH1" develop
   out="$(_mg_hook "$swdev" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
   _mg_check "several repos: the shop PR on develop passes because the note's repo shop sets base_branch develop" pass "$out"
+  local cnsid; cnsid=$(_mg_id 1013)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key cn --plan $SR_PLAN --note '$srdev' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${cnsid:0:8} worker-ship-cn $cnsid"
+  _mg_worker "$MG_TMP/wsrcn/$cnsid.jsonl" "$SR_NOTE" "$up"
+  _mg_head "$SR_BRANCH1"
+  out="$(_mg_hook "$MG_TMP/wsrcn/$cnsid.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form under a grant whose --note differs from the worker's Plan note line is denied" "is not the --note of the lead's worker-spawn.sh --merge call" "$out"
+  cnsid=$(_mg_id 1014)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key cp --plan Bad_Name --note '$SR_NOTE' --lead-name lead-demo --model opus --effort high --task-file /t/task.md --scratchpad /s/$MG_LEAD/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${cnsid:0:8} worker-ship-cp $cnsid"
+  _mg_worker "$MG_TMP/wsrcp/$cnsid.jsonl" "$SR_NOTE" "$up"
+  out="$(_mg_hook "$MG_TMP/wsrcp/$cnsid.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_deny_reason "several repos: the cd form under a grant whose --plan is no plan name is denied" "for plan Bad_Name could not be read (USAGE" "$out"
+  _mg_reset
+
+  # The grant read covers the transcript's first 200 lines and one window on each side of the worker's offset.
+  local fill="$MG_TMP/fill" wl wb wsid wsr wout off1 off2 pc="$MG_TMP/plan-ceiling.md" gr="no worker-spawn.sh --merge call of the lead started this session"
+  # 512 KiB in 64 lines, so the first 200 lines of the lead transcript stay inside the fixed read.
+  yes "$(printf '{"type":"progress","data":"%s"}' "$(head -c 8192 /dev/zero | tr '\0' a)")" | head -n 64 > "$fill"
+  wl=$(_mg_id 1040) wsid=$(_mg_id 1041) wsr=$(_mg_id 1042) wout=$(_mg_id 1043); wb="$MG_TMP/projects/-mg/$wl.jsonl"
+  _mg_user 'ship the thing' > "$wb"; cat "$fill" "$fill" "$fill" "$fill" "$fill" "$fill" "$fill" >> "$wb"
+  _mg_call "$wb" "bash /x/scripts/worker-spawn.sh --type ship --key other --plan other --note '$pc' --scratchpad /s/$wl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED $(_mg_id 1044 | cut -c1-8) worker-ship-other $(_mg_id 1044)"
+  _mg_call "$wb" "bash /x/scripts/worker-spawn.sh --type ship --key wsr --plan $SR_PLAN --note '$SR_NOTE' --scratchpad /s/$wl/scratchpad --cwd '$SR_PROJECTS' --merge" "CWD $SR_PROJECTS"$'\n'"STARTED ${wsr:0:8} worker-ship-wsr $wsr"
+  _mg_call "$wb" "bash /x/scripts/worker-spawn.sh --type ship --key win --plan win --note '$pc' --scratchpad /s/$wl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${wsid:0:8} worker-ship-win $wsid"
+  off1=$(($(wc -c <"$wb") - $(tail -n 1 "$wb" | wc -c)))
+  cat "$fill" "$fill" "$fill" "$fill" "$fill" "$fill" "$fill" >> "$wb"; off2=$(wc -c <"$wb" | tr -d ' ')
+  cat "$fill" "$fill" "$fill" "$fill" "$fill" >> "$wb"
+  _mg_rec "$wl" "$SR_PLAN" "$SR_WT1" "$SR_BRANCH1" || { echo "FATAL: the grant window lead's worktree record failed" >&2; return 1; }
+  _mg_head feat/x
+  _mg_worker "$MG_TMP/wwin/$wsid.jsonl" "$pc" "$up" "$off1" "$wl"
+  out="$(_mg_hook "$MG_TMP/wwin/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant window: a lead transcript larger than three windows whose spawn call sits just before the offset and whose result just after it passes" pass "$out"
+  jq -nc '{type:"custom-title",customTitle:"worker-ship-x"}' >> "$wb"
+  out="$(_mg_hook "$MG_TMP/wwin/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant window: a customTitle record naming worker- beyond the window leaves the grant passing" pass "$out"
+  _mg_worker "$MG_TMP/wout/$wout.jsonl" "$pc" "$up" "$off1" "$wl"
+  out="$(_mg_hook "$MG_TMP/wout/$wout.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: an older grant inside the window for another worker id does not match" "$gr" "$out"
+  _mg_worker "$MG_TMP/wfar/$wsid.jsonl" "$pc" "$up" "$off2" "$wl"
+  out="$(_mg_hook "$MG_TMP/wfar/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a grant call outside the window denies" "$gr" "$out"
+  _mg_worker "$MG_TMP/wnooff/$wsid.jsonl" "$pc" "$up" - "$wl"
+  out="$(_mg_hook "$MG_TMP/wnooff/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a first prompt with no offset line denies" "holds no lead transcript offset" "$out"
+  _mg_worker "$MG_TMP/wbadoff/$wsid.jsonl" "$pc" "$up" "${off1}x" "$wl"
+  out="$(_mg_hook "$MG_TMP/wbadoff/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a malformed offset denies" "holds no lead transcript offset" "$out"
+  _mg_worker "$MG_TMP/wbigoff/$wsid.jsonl" "$pc" "$up" "$(($(wc -c <"$wb") + 1))" "$wl"
+  out="$(_mg_hook "$MG_TMP/wbigoff/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: an offset past the end of the lead transcript denies" "shorter than the offset recorded at spawn" "$out"
+  _mg_head "$SR_BRANCH1"
+  _mg_worker "$MG_TMP/wwsr/$wsr.jsonl" "$SR_NOTE" "$up" "$off1" "$wl"
+  out="$(_mg_hook "$MG_TMP/wwsr/$wsr.jsonl" "cd '$SR_WT1' && $MG_GH_LINE" "" "$SR_PROJECTS")"
+  _mg_check "grant window: several repos: a windowed grant whose spawn printed the projects root passes the cd form into a top-level worktree" pass "$out"
+  _mg_head feat/x
+
+  local tl tsid fixed="no first user record that ends inside its first 200 lines and the fixed read"; tl=$(_mg_id 1045) tsid=$(_mg_id 1046)
+  _mg_user 'ship the thing' > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  jq -nc '{type:"custom-title",customTitle:"worker-ship-x"}' >> "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_worker "$MG_TMP/wtitle/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wtitle/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a customTitle record naming worker- inside the window denies as a worker transcript" "reads as a worker session" "$out"
+  tl=$(_mg_id 1047) tsid=$(_mg_id 1048)
+  { printf '{"type":"user","message":{"role":"user","content":"'; head -c 2200000 /dev/zero | tr '\0' a; printf '"}}\n'; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wtop/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wtop/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript whose first line is larger than the fixed read denies" "$fixed" "$out"
+  tl=$(_mg_id 1049) tsid=$(_mg_id 1050)
+  mkdir -p "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_worker "$MG_TMP/wunread/$tsid.jsonl" "$pc" "$up" 0 "$tl"
+  out="$(_mg_hook "$MG_TMP/wunread/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript that cannot be read denies" "the lead's transcript could not be read" "$out"
+
+  local big="$MG_TMP/bigfill"
+  # 3.2 MiB in 100 lines, so the first 200 lines of a lead transcript that starts with them pass the fixed read.
+  yes "$(printf '{"type":"progress","data":"%s"}' "$(head -c 32768 /dev/zero | tr '\0' a)")" | head -n 100 > "$big"
+  tl=$(_mg_id 1053) tsid=$(_mg_id 1054)
+  { _mg_user 'ship the thing'; cat "$big"; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wbigtop/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wbigtop/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant window: a lead transcript whose first 200 lines pass the fixed read and whose first user record sits inside it passes" pass "$out"
+  tl=$(_mg_id 1055) tsid=$(_mg_id 1056)
+  { cat "$big"; _mg_user 'ship the thing'; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wlateuser/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wlateuser/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript whose first user record sits past the fixed read denies" "$fixed" "$out"
+  tl=$(_mg_id 1066) tsid=$(_mg_id 1067)
+  { _mg_user 'ship the thing'; printf '{"type":"progress","data":"'; head -c 3200000 /dev/zero | tr '\0' a; printf '"}\n'; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wbigafter/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wbigafter/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant window: a lead transcript with one record larger than the fixed read after its first user record passes" pass "$out"
+  tl=$(_mg_id 1068) tsid=$(_mg_id 1069)
+  { head -n 50 "$big"; _mg_user 'ship the thing'; cat "$big"; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wbigbefore/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wbigbefore/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant window: a lead transcript with 1.6 MiB of records before a first user record that ends inside the fixed read passes" pass "$out"
+  tl=$(_mg_id 1070) tsid=$(_mg_id 1071)
+  { jq -nc '{type:"mode",mode:"normal"}'; printf '{"type":"user","message":{"role":"user","content":"'; head -c 2200000 /dev/zero | tr '\0' a; printf '"}}\n'; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wbiguser/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wbiguser/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript whose first user record is larger than the fixed read denies" "$fixed" "$out"
+  tl=$(_mg_id 1072) tsid=$(_mg_id 1073)
+  { yes '{"type":"mode","mode":"normal"}' | head -n 200; _mg_user 'ship the thing'; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wlateline/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wlateline/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript with no user record in its first 200 lines denies" "$fixed" "$out"
+  tl=$(_mg_id 1057) tsid=$(_mg_id 1058)
+  { _mg_user "$MG_OPEN"; cat "$fill" "$fill" "$fill" "$fill" "$fill"; } > "$MG_TMP/projects/-mg/$tl.jsonl"
+  _mg_call "$MG_TMP/projects/-mg/$tl.jsonl" "bash /x/scripts/worker-spawn.sh --type ship --key t --plan t --note '$pc' --scratchpad /s/$tl/scratchpad --merge" "CWD $MG_REPO"$'\n'"STARTED ${tsid:0:8} worker-ship-t $tsid"
+  _mg_worker "$MG_TMP/wfartop/$tsid.jsonl" "$pc" "$up" "$(wc -c <"$MG_TMP/projects/-mg/$tl.jsonl" | tr -d ' ')" "$tl"
+  out="$(_mg_hook "$MG_TMP/wfartop/$tsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a lead transcript that opens as a worker more than one window before the offset denies as a worker transcript" "reads as a worker session" "$out"
+  mkdir -p "$MG_TMP/shorttail"
+  printf '#!/bin/sh\ncase "$1 $2" in "-c +"*) "%s" "$@" | head -c 10; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v tail)" "$(command -v tail)" > "$MG_TMP/shorttail/tail"
+  chmod +x "$MG_TMP/shorttail/tail"
+  out="$(PATH="$MG_TMP/shorttail:$PATH" _mg_hook "$MG_TMP/wwin/$wsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant window: a window read that returns fewer bytes than the transcript holds past its start denies" "the lead's transcript could not be read" "$out"
+
+  local nsid nwrong="is not the --note of the lead's worker-spawn.sh --merge call"
+  nsid=$(_mg_id 1051)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note '$pc' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wplanb/$nsid.jsonl" "$MG_TMP/plan-dev.md" "$up"
+  out="$(_mg_hook "$MG_TMP/wplanb/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant plan: a grant for plan A whose worker's first prompt names plan B's note denies" "$nwrong" "$out"
+  nsid=$(_mg_id 1052)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note '$pc' --note '$pc' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wnote2/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wnote2/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant plan: a spawn call with --note given twice denies" "$nwrong" "$out"
+  nsid=$(_mg_id 1059)
+  mkdir -p "$MG_TMP/home/notes"; cp "$pc" "$MG_TMP/home/notes/plan-ceiling.md"
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note ~/'notes/plan-ceiling.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wtilde/$nsid.jsonl" "$MG_TMP/home/notes/plan-ceiling.md" "$up"
+  out="$(HOME="$MG_TMP/home" _mg_hook "$MG_TMP/wtilde/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant plan: a spawn call whose --note starts with ~/ matches the expanded Plan note line" pass "$out"
+  nsid=$(_mg_id 1060)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note '$pc' --scratchpad /s/$MG_LEAD/scratchpad --merge # --note '$MG_TMP/plan-dev.md'" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wcomment/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wcomment/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant plan: a --note word inside the spawn call's trailing comment is not read as a second --note" pass "$out"
+  nsid=$(_mg_id 1061)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note '${MG_TMP%/*}//${MG_TMP##*/}/./plan-ceiling.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wnorm/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wnorm/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant plan: a spawn call whose --note holds a double slash and a dot component matches the Plan note line worker-spawn.sh writes" pass "$out"
+  nsid=$(_mg_id 1062)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note './plan-ceiling.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid" false false "$MG_TMP"
+  _mg_worker "$MG_TMP/wrel/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wrel/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_check "grant plan: a relative --note read from the cwd of the lead's call record matches the Plan note line" pass "$out"
+  nsid=$(_mg_id 1063)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note 'plan-dev.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid" false false "$MG_TMP"
+  _mg_worker "$MG_TMP/wrelother/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wrelother/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant plan: a relative --note that names another note denies" "$nwrong" "$out"
+  nsid=$(_mg_id 1064)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note 'plan-ceiling.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wrelnocwd/$nsid.jsonl" "$pc" "$up"
+  out="$(_mg_hook "$MG_TMP/wrelnocwd/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant plan: a relative --note whose call record holds no cwd denies" "records no working directory for that call" "$out"
+  nsid=$(_mg_id 1065)
+  _mg_call "$lead" "bash /x/scripts/worker-spawn.sh --type ship --key a --plan a --note '$MG_TMP/no-such-folder/plan-ceiling.md' --scratchpad /s/$MG_LEAD/scratchpad --merge" "STARTED ${nsid:0:8} worker-ship-a $nsid"
+  _mg_worker "$MG_TMP/wnodir/$nsid.jsonl" "$MG_TMP/no-such-folder/plan-ceiling.md" "$up"
+  out="$(_mg_hook "$MG_TMP/wnodir/$nsid.jsonl" "$MG_GH_LINE")"
+  _mg_deny_reason "grant plan: a --note whose folder cannot be entered denies" "could not be read as the path of a note" "$out"
   _mg_reset
   # The real path: the real worker template rendered by the real worker-spawn.sh against the stub claude, read by the real guard.
   # Each ship worker starts in the plan's worktree on feat/x, a linked worktree of the repo the notes name, and merges there.
@@ -704,7 +987,7 @@ STUB
 
   RLID=$(_mg_id 12); RL="$MG_TMP/projects/-mg/$RLID.jsonl"; _mg_user "$MG_OPEN" > "$RL"
   _mg_spawn "$RLID" "$nm" ship "$(_mg_id 112)" --merge
-  _mg_report "real path spawn: a worker's ship spawn with --merge from its own scratchpad finds no worktree fact of a lead and starts nothing" "$([[ $MG_SPAWN_RC -eq 19 && $MG_SPAWN_OUT == "NOWORKTREE mgpath" && ! -e $MG_TMP/spawned/prompt ]] && echo 1 || echo 0)"
+  _mg_report "real path spawn: a worker's ship spawn with --merge from its own scratchpad, whose fact record is refused, finds only a lead's fact and starts nothing" "$([[ $MG_SPAWN_RC -eq 19 && $MG_SPAWN_OUT == "REREADY mgpath" && ! -e $MG_TMP/spawned/prompt ]] && echo 1 || echo 0)"
   # The guard holds on its own: a lead transcript that reads as a worker grants nothing, whatever STARTED line it holds.
   _mg_real 35 "$nm" ship --merge
   _mg_user "$MG_OPEN" > "$RL"
@@ -829,11 +1112,11 @@ STUB
   MG_SPAWN_DIR=$bd MG_SPAWN_BRANCH=b33 _mg_real 33 "$nb" ship --merge
   _mg_call "$RL" "$MG_SPAWN_CMD" "$MG_SPAWN_OUT"
   { _mg_repo "$bd/co" "" && _mg_repo "$MG_TMP/out33/co" ""; } || { echo "FATAL: the bound fixture repos failed" >&2; return 1; }
-  printf 'Seat: worktree %s\n' "$bd/co" >> "$nb"
+  _mg_rec "$RLID" mgpath "$bd/co" feat/x vendor/co "$bd" || { echo "FATAL: the bound module record failed" >&2; return 1; }
   out="$(_mg_hook "$RW" "cd '$bd/co' && $MG_GH_LINE" "" "$MG_TMP")"
   _mg_check "real path pass: the cd form naming a recorded checkout under the spawn's printed CWD passes" pass "$out"
   mv "$bd" "$bd.real" && ln -s "$MG_TMP/out33" "$bd"
-  out="$(_mg_hook "$RW" "cd '$bd/co' && $MG_GH_LINE" "" "$MG_TMP")"
+  out="$(_mg_hook "$RW" "cd '$bd' && $MG_GH_LINE" "" "$MG_TMP")"
   _mg_deny_reason "real path deny: replacing the spawn cwd with a symlink to outside after the spawn does not widen the cd form's bound" "is outside" "$out"
   out="$(_mg_hook "$RW" "$MG_GH_LINE" "" "$bd/co")"
   _mg_deny_reason "real path deny: replacing the spawn cwd with a symlink to outside after the spawn does not widen the plain form's bound" "is outside" "$out"

@@ -162,7 +162,9 @@ if [ "$type" = investigate ]; then
   [ "$note" = - ] || die "an investigate worker takes --note -"
 else
   [ -f "$note" ] && [[ $(basename "$note") =~ ^plan\ -\ [a-z0-9][a-z0-9-]*\.md$ ]] && ! [[ $note =~ [[:cntrl:]] ]] || die "bad --note: $note"
-  note="$(cd "$(dirname "$note")" && pwd)/$(basename "$note")"  # the worker's working directory differs from the lead's
+  given=$note note="$(cd "$(dirname "$note")" && pwd)/$(basename "$note")"  # the worker's working directory differs from the lead's
+  # A --merge spawn keeps its --note text as the worker's Plan note line.
+  [ "$merge" -eq 0 ] || [ "$given" = "$note" ] || die "bad --note: a --merge spawn takes the plan note's absolute path with no . or .. component and no double slash, here $note"
 fi
 NAME_BAD='["\[:cntrl:]]'  # a backslash inside an ERE bracket is literal
 [ "${#lead_name}" -ge 1 ] && [ "${#lead_name}" -le 80 ] && ! [[ $lead_name =~ $NAME_BAD ]] && [[ $lead_name != *'{{'* ]] || die "bad --lead-name: 1 to 80 characters with no double quote, backslash, control character or {{"
@@ -179,8 +181,9 @@ command -v git >/dev/null 2>&1 || die "git not found"
 
 . "$HERE/lib/agents-list.sh" 2>/dev/null || die "scripts/lib/agents-list.sh not found"
 . "$ROOT/hooks/lib/session-scratchpad.sh" 2>/dev/null || die "hooks/lib/session-scratchpad.sh not found"
+lt="$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl"
 # The carry's own line names folders, which never reach this script's output, because merge-guard.sh reads that output.
-case $(lead_records_carry "$scratchpad" "$(projects_root)/$(basename "$(dirname "$(dirname "$scratchpad")")")/$self.jsonl") in
+case $(lead_records_carry "$scratchpad" "$lt") in
   '') ;;
   'Scratchpad moved:'*) printf 'Scratchpad moved: this session id changed, so the toolkit copied the flow run options of an earlier session of this lead into --scratchpad.\n' >&2 ;;
   *) printf 'Scratchpad carry failed: a record of an earlier session of this lead could not be copied into --scratchpad.\n' >&2 ;;
@@ -210,7 +213,9 @@ if [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; then
   [ "$merge" -eq 0 ] || [ "$ceiling" = merge ] || die "--merge was passed and the plan note records ceiling $ceiling. Pass --merge only on the user's own word, and set the note's ceiling to merge to match"
   # The ship worker's folder bounds its merge, so it comes only from the worktree fact of the lead's chain, or the projects root on a several-repos note.
   command -v python3 >/dev/null 2>&1 || fail "python3 not found, so the plan's worktree fact cannot be read"
-  wf=$(python3 -I "$HERE/worktree-fact.py" of --scratchpad "$scratchpad" --plan "$plan" --note "$note" --cwd "$cwd" --format json 2>/dev/null)
+  # A --merge spawn reads only this session's own facts, because the merge guard reads only the granting lead's.
+  exact=(); [ "$merge" -eq 0 ] || exact=(--exact)
+  wf=$(python3 -I "$HERE/worktree-fact.py" of --scratchpad "$scratchpad" --plan "$plan" --note "$note" --cwd "$cwd" ${exact[@]+"${exact[@]}"} --format json 2>/dev/null)
   wo=$(jq -r '.outcome // empty' <<<"$wf" 2>/dev/null) wd=$(jq -r '.detail // empty' <<<"$wf" 2>/dev/null)
   case $wo in
     WORKTREE) [ "$cwd_set" -eq 0 ] || [ "$cwd" = "$wd" ] || finish 19 "CWDDIFFERS $wd"; cwd=$wd ;;
@@ -218,11 +223,19 @@ if [ "$type" = ship ] && [ "$main_ok" -eq 0 ]; then
     NO_FACT) printf '%s\n' "$wd" >&2; finish 19 "NOWORKTREE $plan" ;;
     STALE) printf '%s\n' "$wd" >&2; case $wd in /*) wd=${wd%%: *} ;; *) wd=$plan ;; esac; finish 19 "STALEWORKTREE $wd" ;;
     WRONG_PLACE) finish 19 "NOTROOT $cwd" ;;
+    OTHER_SESSION) printf '%s. Ready the worktree again, record it from this session and run every owed record --module again.\n' "$wd" >&2; finish 19 "REREADY $plan" ;;
+    READ_FAILED) printf '%s\n' "$wd" >&2; finish 19 "READFAILED $plan" ;;
     *) fail "worktree-fact.py of gave ${wo:-no outcome}: $wd" ;;
   esac
 fi
+# Read before claude --bg starts, so the lead's spawn call sits near this offset in its transcript.
+off=$(wc -c 2>/dev/null <"$lt" | tr -d ' ')
+[[ $off =~ ^[0-9]+$ ]] || off=unknown
+# The merge guard reads the grant only at this offset.
+[ "$merge" -eq 0 ] || [ "$off" != unknown ] || fail "the lead transcript $lt could not be sized, so the merge guard could not read this spawn's merge grant"
 prompt=$(cat "$tmpl")
 fill() { prompt=${prompt//"{{$1}}"/$2}; }
+fill lead_transcript_offset "$off"
 fill lead_name "$lead_name"; fill lead_session_id "$self"; fill key "$key"
 fill plan_note "$note_text"; fill ceiling "$ceiling"; fill run_options "${run_opts:-ceiling: $ceiling}"
 fill plugin_root "$ROOT"; fill task "$(cat "$task_file")"

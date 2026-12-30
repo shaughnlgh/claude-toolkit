@@ -4,7 +4,7 @@ summary: The ship flow's opening is one read-only script that the conductor runs
 type: decision
 status: active
 owner: Shaughn
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-30
 ---
 
 # 0034. Ship opening reads facts and checks worktrees
@@ -17,7 +17,7 @@ Amended by [0043](0043-the-ship-spawn-folder-comes-from-the-leads-worktree-fact.
 
 Amended by [0045](0045-flows-route-on-the-flow-outcome-fact.md): the opening routes on the flow-outcome fact and reads the last summary only to stop with SUMMARY_DIFFERS.
 
-Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the ship opening read the seat-worktree fact on a single-repo note in place of the last Seat: worktree line.
+Amended by [0050](0050-the-worktree-fact-is-the-one-source-of-the-plan-worktree.md), which has the ship opening read the seat-worktree fact on a single-repo note in place of the last Seat: worktree line, and the worktree and module checkout facts on a several-repos note in place of the several-repos root rule.
 
 ## Context
 
