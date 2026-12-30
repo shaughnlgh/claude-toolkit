@@ -534,10 +534,7 @@ check "create: the file made between the check and the move keeps its text and n
 
 fi
 
-# Note lock cases. Every interleave comes from a seam and a signal file, and each wait on a signal file is bounded only as a safety net.
-
-if suite_case lock; then
-
+# Helpers the lock and placeholder sections share.
 BUSY="another writer holds the note, nothing was written, run the same call again"
 # nr_py <code> [args]: runs the python code with nr, the loaded note-record.py with its state module, and the arguments in A.
 nr_py() {
@@ -579,6 +576,10 @@ sk() {
 yes_no() { [ -e "$1" ] && echo "$2" || echo "$3"; }
 DOCS="$TOOLKIT/../../docs/scripts.md"
 lock_name() { nr_py 'print(nr.note_lock_name(A[0]))' "$1" 2>/dev/null; }
+
+# Note lock cases. Every interleave comes from a seam and a signal file, and each wait on a signal file is bounded only as a safety net.
+
+if suite_case lock; then
 
 # Two records on one note: B starts while A holds its temp file, and A goes on only once B is waiting or paused.
 mk; S="$T/sig$N"; mkdir -p "$S"
@@ -729,6 +730,114 @@ printf 'Holder line %s\n' "$N" >> "$NOTE"
 release; reap "$W_PID" "$T/w$N.out"
 check "callers: print lands its block once the lock is released and keeps the line the holder added" \
   "${STATUS%% *} $(heads) $(grep -cx "Holder line $N" "$NOTE")" "PRINTED 1 1"
+
+fi
+
+# Placeholder cases: the spawn's sessions entry edit under the note lock.
+
+if suite_case placeholder; then
+
+PH_BUSY="another writer held the note past the lock wait, no entry was written"
+# ph <op> [name] [date]: the placeholder edit on the case note.
+ph() { nr placeholder --op "$1" --note "$NOTE" --plan "$P" --name "${2-worker-execute-ex-1}" --date "${3-$D}"; }
+
+mk; ph add
+code_ok "placeholder: add on a note with no entry of that name prints PLACED" PLACED
+check "placeholder: the added entry carries the name, the in progress summary and a blank id" "$(sessions)" "|worker-execute-ex-1|worker-execute-ex-1: in progress"
+before="$(sha "$NOTE")"; ph add
+code_ok "placeholder: add when the blank-id entry of that name is there prints UNCHANGED" UNCHANGED
+check "placeholder: that add leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph remove
+code_ok "placeholder: remove of the entry it wrote prints PLACED" PLACED
+check "placeholder: that remove leaves no sessions entry" "$(sessions)" ""
+before="$(sha "$NOTE")"; ph remove
+code_ok "placeholder: remove with no placeholder of that name prints UNCHANGED" UNCHANGED
+check "placeholder: that remove leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+
+mk; edit 's/^sessions:$/sessionz:/'; before="$(sha "$NOTE")"; ph add
+code_ok "placeholder: a note with no sessions key prints REFUSED_NOTE" REFUSED_NOTE
+has "placeholder: that refusal names the sessions key" "$STATUS" "the note has no block-list sessions key in its frontmatter"
+check "placeholder: that refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+
+mk; before="$(sha "$NOTE")"; ph add 'worker-execute-ex"1'
+code_ok "placeholder: a name that holds a double quote prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the double quote refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add $'worker-execute-ex-1\nname: x'
+code_ok "placeholder: a name that holds a newline prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the newline refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add 'worker-execute-ex 1'
+code_ok "placeholder: a name that holds a space prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the space refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add 'worker-execute-ex\1'
+code_ok "placeholder: a name that holds a backslash prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the backslash refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add worker-Execute-x
+code_ok "placeholder: an uppercase name prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the uppercase refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add worker-review-x
+code_ok "placeholder: a name with an unknown worker type prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the unknown type refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+ph add worker-execute-ex-1 2026-02-30
+code_ok "placeholder: a date that is no calendar date prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the date refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+
+mk; before="$(sha "$NOTE")"; hold note "$NOTE"
+TOOLKIT_NOTE_RECORD_TEST_HELD="touch $T/phheld$N" TOOLKIT_NOTE_RECORD_TEST_WAIT=200 ph add
+release
+check "placeholder: an add that waits past the lock wait prints NOTE_CHANGED with its own lock detail" "$STATUS" "NOTE_CHANGED $PH_BUSY"
+check "placeholder: that add found the lock held and waited" "$(yes_no "$T/phheld$N" waited none)" waited
+lacks "placeholder: that stop never asks for the same call again" "$STATUS" "run the same call again"
+check "placeholder: that stop leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+
+mk; hold note "$NOTE"
+TOOLKIT_NOTE_RECORD_TEST_HELD="$(sk ph "printf 'edited while the lock was held\n' >> '$NOTE'; touch '$T/release$N'")" ph add
+wait "$HP"
+code_ok "placeholder: an add that waits on the lock reads the note once it holds the lock and prints PLACED" PLACED
+check "placeholder: that add keeps the edit made while it waited and adds its entry" \
+  "$(grep -c 'edited while the lock was held' "$NOTE") $(sessions | grep -c '^|worker-execute-ex-1|')" "1 1"
+
+mk; before="$(sha "$NOTE")"
+TOOLKIT_NOTE_RECORD_TEST_BETWEEN="$(sk pb "printf 'edited between the read and the write\n' >> '$NOTE'")" ph add
+check "placeholder: a note that changes between the read and the write prints NOTE_CHANGED with its own change detail" \
+  "$STATUS" "NOTE_CHANGED the note changed while the entry was being written, no entry was written"
+check "placeholder: that stop writes no entry" "$(sessions | grep -c '^|worker-execute-ex-1|')" 0
+
+mk; ph add worker-plan-x
+code_ok "placeholder: add places an entry for a plan worker name" PLACED
+ph add worker-build-x-2
+code_ok "placeholder: add places an entry for a build worker name with a number suffix" PLACED
+check "placeholder: both entries carry their own name" "$(sessions | cut -d'|' -f2 | tr '\n' ' ')" "worker-plan-x worker-build-x-2 "
+
+mk; cp "$NOTE" "$T/want$N"; head -c "$(($(wc -c < "$NOTE") - 1))" "$T/want$N" > "$NOTE"; ph remove
+check "placeholder: remove with no placeholder on a note lacking its final newline names the rewrite in its PLACED detail" "$STATUS" \
+  "PLACED the note was rewritten with its final newline and no entry of worker-execute-ex-1 was there"
+check "placeholder: that remove appends the final newline and changes no other byte" "$(sha "$NOTE")" "$(sha "$T/want$N")"
+
+mk; ph add; mkdir "$C/plan - $P.record.tmp.md"; ph remove 2> "$T/pherr$N"
+code_ok "placeholder: a remove whose temp path is a folder prints ENV" ENV
+check "placeholder: that remove prints one status line" "$(printf '%s' "$OUT" | grep -c .) $(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "1 1"
+lacks "placeholder: that remove prints no Python traceback on its stderr" "$(cat "$T/pherr$N")" Traceback
+
+mk; printf 'caf\377\n' >> "$NOTE"; before="$(sha "$NOTE")"; ph add
+code_ok "placeholder: add on a note that is not UTF-8 prints NOTE_UNREADABLE" NOTE_UNREADABLE
+check "placeholder: that add leaves the note that is not UTF-8 byte-identical" "$(sha "$NOTE")" "$before"
+
+mk; before="$(sha "$NOTE")"; ph add worker-execute-ex-1 2026-1-05
+code_ok "placeholder: a date with a one-digit month prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the one-digit month refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+nr placeholder --op add --note "$NOTE" --plan other --name worker-execute-ex-1 --date "$D"
+code_ok "placeholder: a --plan that the note's file name does not carry prints REFUSED_VALUE" REFUSED_VALUE
+check "placeholder: the file name refusal leaves the note byte-identical" "$(sha "$NOTE")" "$before"
+
+mk approved "$(ent "$D" 'worker-execute-ex-1: in progress' '' worker-execute-ex-1)
+$(ent 2026-06-01 'lead plan' s-9 lead-x)
+$(ent "$D" 'worker-execute-ex-1: in progress' '' worker-execute-ex-1)"; ph remove
+code_ok "placeholder: remove with two identical placeholders prints PLACED" PLACED
+check "placeholder: that remove keeps the first placeholder and drops the last" "$(sessions | tr '\n' ' ')" \
+  "|worker-execute-ex-1|worker-execute-ex-1: in progress s-9|lead-x|lead plan "
+
+check "placeholder: --outcomes lists each code placeholder prints with its exit" "$(python3 -I "$NR" --outcomes placeholder | tr '\n' ' ')" \
+  "placeholder PLACED 0 placeholder UNCHANGED 0 placeholder USAGE 2 placeholder ENV 3 placeholder NOTE_UNREADABLE 10 placeholder REFUSED_VALUE 11 placeholder REFUSED_NOTE 12 placeholder NOTE_CHANGED 15 placeholder ENV_OLD 18 "
 
 fi
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # toolkit-outcomes
-# Records a flow outcome on a plan note and prints the note's Run status block from the state file. Usage and codes in docs/scripts.md and on --outcomes.
+# Records a flow outcome on a plan note, prints the note's Run status block from the state file, and adds or removes a worker spawn's placeholder entry. Usage and codes in docs/scripts.md and on --outcomes.
 from __future__ import annotations
 
 import argparse
@@ -22,12 +22,13 @@ import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MIN_PYTHON = (3, 9)
-OUTCOMES = {"RECORDED": 0, "PRINTED": 0, "NO_FACTS": 0, "OUTCOME": 0, "START_WORK": 0, "NONE": 0, "USAGE": 2, "ENV": 3,
+OUTCOMES = {"RECORDED": 0, "PRINTED": 0, "NO_FACTS": 0, "OUTCOME": 0, "START_WORK": 0, "NONE": 0, "PLACED": 0, "UNCHANGED": 0, "USAGE": 2, "ENV": 3,
             "NOTE_UNREADABLE": 10, "REFUSED_VALUE": 11, "REFUSED_NOTE": 12, "STATE_UNREADABLE": 13, "STATE_REFUSED": 14,
             "NOTE_CHANGED": 15, "SUMMARY_DIFFERS": 16, "ENV_OLD": 18}
 SUBCOMMANDS = {"record": ("RECORDED", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_NOTE", "STATE_UNREADABLE", "STATE_REFUSED", "NOTE_CHANGED"),
                "print": ("PRINTED", "NO_FACTS", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_NOTE", "STATE_UNREADABLE", "NOTE_CHANGED"),
-               "outcome": ("OUTCOME", "START_WORK", "NONE", "SUMMARY_DIFFERS", "NOTE_UNREADABLE", "REFUSED_VALUE", "STATE_UNREADABLE")}
+               "outcome": ("OUTCOME", "START_WORK", "NONE", "SUMMARY_DIFFERS", "NOTE_UNREADABLE", "REFUSED_VALUE", "STATE_UNREADABLE"),
+               "placeholder": ("PLACED", "UNCHANGED", "NOTE_UNREADABLE", "REFUSED_VALUE", "REFUSED_NOTE", "NOTE_CHANGED")}
 EVERY = ("USAGE", "ENV", "ENV_OLD")
 SAFE_TEXT_RE = re.compile(r"[^\"'\\\x00-\x1f\x7f]+\Z")  # no double quote, single quote, backslash or control character
 START_WORK = "start-work:"
@@ -46,6 +47,9 @@ AFTER_PUT = "the flow-outcome fact is written and the note is not, run the same 
 NOTE_EXISTS = "a note already sits at this path, nothing was written"
 LOCK_BUSY = "another writer holds the note, nothing was written, run the same call again"
 STATE_IN_VAULT = "the toolkit state folder sits inside the vault, nothing was written"
+# A spawn prints these in a warning, so they never ask for the same call again, which would start the worker twice.
+PLACEHOLDER_BUSY = "another writer held the note past the lock wait, no entry was written"
+PLACEHOLDER_CHANGED = "the note changed while the entry was being written, no entry was written"
 LOCK_WAIT_MS = 10000
 LOCK_POLL_S = 0.05
 HEADING_RE = re.compile(r"##\s")
@@ -94,6 +98,10 @@ def build_parser():
             p.add_argument("--summary", required=True)
             for flag in ("--lines-file", "--session", "--name", "--scratchpad"):
                 p.add_argument(flag)
+        if name == "placeholder":
+            p.add_argument("--op", required=True, choices=("add", "remove"))
+            p.add_argument("--name", required=True)
+            p.add_argument("--date", required=True)
     return parser
 
 
@@ -107,12 +115,15 @@ def notes_root() -> str:
     return os.path.realpath(os.path.join(vault.rstrip("/"), folder))
 
 
-def read_note(path, plan) -> dict:
+def note_bytes(path, plan, before_read=None):
+    """The notes root, the note's real path, its bytes and its UTF-8 text, with before_read(real) run after the path check and before the read."""
     root = notes_root()
     real = os.path.realpath(path)
     folder = os.path.dirname(real)
     if os.path.basename(real) != "plan - %s.md" % plan or not (folder == root or folder.startswith(root + os.sep)):
         raise Stop("REFUSED_VALUE", "%s is not a file named plan - %s.md under the notes root %s" % (path, plan, root))
+    if before_read is not None:
+        before_read(real)
     if not os.path.lexists(real):
         raise Stop("NOTE_UNREADABLE", "%s does not exist" % path)
     if not os.path.isfile(real):
@@ -120,9 +131,13 @@ def read_note(path, plan) -> dict:
     try:
         with open(real, "rb") as f:
             raw = f.read()
-        text = raw.decode("utf-8")
+        return root, real, raw, raw.decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         raise Stop("NOTE_UNREADABLE", "%s: %s" % (path, e))
+
+
+def read_note(path, plan) -> dict:
+    root, real, raw, text = note_bytes(path, plan)
     crlf = "\r\n" in text
     text = text.replace("\r\n", "\n")
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
@@ -580,6 +595,136 @@ def cmd_outcome(args):
     return "NONE", "no flow-outcome fact for %s on this machine and no %s entry: %s" % (args.plan, START_WORK, ST.NO_FACT_CAUSES)
 
 
+def unq(v):
+    v = re.sub(r"[ \t]+\Z", "", re.sub(r"^[ \t]+", "", v))
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v
+
+
+def placeholder_add(a, d, nm):
+    """The note lines with the placeholder of nm added, and 3 when the frontmatter has no block-list sessions key, 4 when a blank-id entry of nm is there."""
+    out, buf = [], []
+    fm, cr, rc, dup, done, ins = 0, "", 0, False, False, False
+
+    def flush():
+        nonlocal dup, done, ins
+        ind, st, cid, cn = "  ", False, "", ""
+        for l in buf:
+            l = l[:-1] if l.endswith("\r") else l
+            if re.match(r"[ \t]*- ", l):
+                if st:
+                    dup = dup or (cid == "" and cn == nm)
+                else:
+                    ind = re.sub(r"-.*", "", l, count=1)
+                st, cid, cn = True, "", ""
+            k = re.sub(r"^[ \t]*(- )?", "", l, count=1)
+            if k.startswith("id:"):
+                cid = unq(k[3:])
+            if k.startswith("name:"):
+                cn = unq(k[5:])
+        if st:
+            dup = dup or (cid == "" and cn == nm)
+        n = len(buf)
+        while n > 0 and re.fullmatch(r"[ \t\r]*", buf[n - 1]):
+            n -= 1
+        out.extend(buf[:n])
+        if not dup:
+            out.extend([ind + "- date: " + d + cr, ind + '  summary: "' + nm + VP.PLACEHOLDER_SUFFIX + '"' + cr, ind + "  id:" + cr,
+                        ind + '  name: "' + nm + '"' + cr])
+        out.extend(buf[n:])
+        ins, done = False, True
+
+    for row, line in enumerate(a, 1):
+        fence = re.fullmatch(r"---\r?", line) is not None
+        if row == 1 and fence:
+            fm, cr = 1, "\r" if line.endswith("\r") else ""
+            out.append(line)
+            continue
+        if fm == 1 and fence:
+            if ins:
+                flush()
+            fm = 2
+            out.append(line)
+            continue
+        if fm == 1 and ins and re.match(r"[A-Za-z_]", line):
+            flush()
+        if fm == 1 and ins:
+            buf.append(line)
+            continue
+        if fm == 1 and line.startswith("sessions:"):
+            if not re.fullmatch(r"sessions:[ \t]*(\[\])?[ \t]*\r?", line):
+                rc = 3
+                break
+            out.append("sessions:" + cr)
+            ins = True
+            continue
+        out.append(line)
+    if not done:
+        rc = 3
+    elif dup:
+        rc = 4
+    return out, rc
+
+
+def placeholder_remove(a, d, nm):
+    """The note lines without the last four-line placeholder of nm dated d inside the frontmatter, and whether one was dropped."""
+    def bare(l):
+        return re.sub(r"^[ \t]*", "", l[:-1] if l.endswith("\r") else l, count=1)
+    a = [None] + a
+    n, fm, drop = len(a) - 1, 0, 0
+    for i in range(2, n + 1):
+        if re.fullmatch(r"---\r?", a[i]):
+            fm = i
+            break
+    for i in range(fm - 4, 1, -1):
+        if (bare(a[i]) == "- date: " + d and bare(a[i + 1]) == 'summary: "' + nm + VP.PLACEHOLDER_SUFFIX + '"' and bare(a[i + 2]) == "id:"
+                and bare(a[i + 3]) == 'name: "' + nm + '"'):
+            drop = i
+            break
+    return [a[i] for i in range(1, n + 1) if not drop or i < drop or i > drop + 3], drop > 0
+
+
+def cmd_placeholder(args):
+    if not ST.WORKER_SESSION_RE.match(args.name):
+        raise Stop("REFUSED_VALUE", "--name must be worker-<type>-<key> as worker-spawn.sh builds it")
+    try:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", args.date):
+            raise ValueError
+        datetime.datetime.strptime(args.date, "%Y-%m-%d")
+    except ValueError:
+        raise Stop("REFUSED_VALUE", "--date must be a calendar date written YYYY-MM-DD") from None
+
+    def locked(real):
+        try:
+            lock_note(real)
+        except Stop as e:
+            raise Stop(e.code, PLACEHOLDER_BUSY if e.code == "NOTE_CHANGED" else e.detail) from None
+    root, real, raw, text = note_bytes(args.note, args.plan, locked)
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    found = True
+    if args.op == "add":
+        out, rc = placeholder_add(lines, args.date, args.name)
+        if rc == 4:
+            return "UNCHANGED", "the blank-id entry of %s is on the note" % args.name
+        if rc:
+            raise Stop("REFUSED_NOTE", "the note has no block-list sessions key in its frontmatter")
+    else:
+        out, found = placeholder_remove(lines, args.date, args.name)
+    new = "".join(l + "\n" for l in out)
+    if new.encode("utf-8") == raw:
+        return "UNCHANGED", "the note is as it was"
+    try:
+        write_note({"rel": os.path.relpath(real, root), "root": root, "sha": hashlib.sha256(raw).hexdigest(), "crlf": False}, new)
+    except Stop as e:
+        raise Stop(e.code, PLACEHOLDER_CHANGED if e.code == "NOTE_CHANGED" else e.detail) from None
+    if not found:
+        return "PLACED", "the note was rewritten with its final newline and no entry of %s was there" % args.name
+    return "PLACED", "%s the entry of %s" % ("added" if args.op == "add" else "removed", args.name)
+
+
 def main(argv=None):
     global ST, VP, STATE_ERRORS, UUID_ANY, MARKER
     argv = sys.argv[1:] if argv is None else argv
@@ -607,7 +752,7 @@ def main(argv=None):
         MARKER = VP.STATUS_HASH_LINE.split(" ")[1]
         if not VP.SLUG_RE.match(args.plan):
             raise Stop("REFUSED_VALUE", "--plan %s is not a plan slug" % args.plan)
-        finish(*{"record": cmd_record, "print": cmd_print, "outcome": cmd_outcome}[args.command](args))
+        finish(*{"record": cmd_record, "print": cmd_print, "outcome": cmd_outcome, "placeholder": cmd_placeholder}[args.command](args))
     except Stop as e:
         finish(e.code, e.detail)
     except ST.Outcome as o:
