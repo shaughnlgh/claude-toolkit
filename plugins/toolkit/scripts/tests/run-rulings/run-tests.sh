@@ -56,6 +56,10 @@ rule() {
 }
 # read_ <session> [args]: the read as the calling session.
 read_() { local me=$1; shift; writenote; run env CLAUDE_CODE_SESSION_ID="$me" python3 -I "$RR" read --note "$NOTE" --plan "$P" --run run-1 "$@"; }
+# threads_ <session> <repo name> [args]: the thread rulings read as the calling session.
+threads_() { local me=$1 repo=$2; shift 2; writenote; run env CLAUDE_CODE_SESSION_ID="$me" python3 -I "$RR" threads --note "$NOTE" --plan "$P" --repo "$repo" "$@"; }
+# trule <session> <writer flag> <repo name> <id> <outcome> <reason> [<direction>]: a ship-thread run-ruling row for one review thread.
+trule() { rule "$1" "$2" "thread:$3:$4" "$5" "$6" "${7:-}" ship-thread; }
 has() { grep -qxF -- "$1" <<<"$OUT"; }
 line_ok() { if has "$2"; then ok "$1"; else no "$1" "$(printf '%s' "$OUT" | tr '\n' '|')"; fi; }
 code_ok() { if [ "${STATUS%% *}" = "$2" ] && want_code "$2"; then ok "$1"; else no "$1" "$STATUS (exit $CODE)"; fi; }
@@ -162,8 +166,9 @@ read_ "$W" --format json
 printf '%s' "$OUT" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); r=d["records"]; sys.exit(0 if d["outcome"]=="RULINGS" and r[0]["row"]=="settled" and r[1]=={"row":"open","key":"src/b.sh: gap","reason":"no-ruling"} else 1)' \
   && ok "--format json prints one object with the settled and open records" || no "json form" "$OUT"
 run python3 -I "$RR" --outcomes
-check_lines="$(printf '%s\n' "$OUT" | awk '{print $2}' | tr '\n' ' ')"
-[ "$check_lines" = "RULINGS USAGE ENV NOTE_UNREADABLE REFUSED_BLOCKED NO_HELD STATE_UNREADABLE CHAIN_BROKEN NO_OUTCOME " ] && ok "--outcomes lists every code" || no "--outcomes" "$OUT"
+check_lines="$(printf '%s\n' "$OUT" | awk '{print $1 ":" $2}' | tr '\n' ' ')"
+[ "$check_lines" = "read:RULINGS read:USAGE read:ENV read:NOTE_UNREADABLE read:REFUSED_BLOCKED read:NO_HELD read:STATE_UNREADABLE read:CHAIN_BROKEN read:NO_OUTCOME threads:RULINGS threads:USAGE threads:ENV threads:NOTE_UNREADABLE threads:REFUSED_BLOCKED threads:STATE_UNREADABLE threads:CHAIN_BROKEN threads:NO_OUTCOME threads:NO_RULINGS " ] \
+  && ok "--outcomes lists every code of both subcommands" || no "--outcomes" "$OUT"
 
 # Key cases
 FPR="- Finding for the PR: $K1 [important, score 0.7, final 0.7] (ruled by $S): move the check into the guard"
@@ -226,6 +231,49 @@ read_ "$W2"; line_ok "woken: after a woken worker-entry row for the new id, as r
 case_; SESS="$(entry "$L" lead-p1 'execute-flow adjudicating: 2 findings')"; rule "$X" --by-user "$K1" intentional "by design"
 read_ "$W"; line_ok "mode: a calling session with no sessions entry on a note with no worker- entry reads pending and prints worker-record-missing for a person row" \
   "OPEN${TAB}$K1${TAB}worker-record-missing"
+
+# Thread cases
+R=fixture-repo
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test for the empty input"
+threads_ "$W" "$R"; line_ok "threads: a lead for-the-pr row on a thread of this repo prints SETTLED with its direction" \
+  "SETTLED${TAB}thread:$R:T1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}add a test for the empty input"
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" "T1/x" for-the-pr "real" "add a test"
+threads_ "$W" "$R"; line_ok "threads: an id outside the thread id pattern prints id-malformed" "OPEN${TAB}thread:$R:T1/x${TAB}id-malformed"
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 did-not-matter "fine"
+threads_ "$W" "$R"; line_ok "threads: an outcome other than for-the-pr prints not-for-the-pr" "OPEN${TAB}thread:$R:T1${TAB}not-for-the-pr"
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "use x]: then y"
+threads_ "$W" "$R"; line_ok "threads: a direction holding ]: prints direction-malformed" "OPEN${TAB}thread:$R:T1${TAB}direction-malformed"
+case_; wentry "$W" "$L"; trule "$W" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; line_ok "threads: a worker's own row prints own-session" "OPEN${TAB}thread:$R:T1${TAB}own-session"
+case_; wentry "$W" "$L"; succ "$L2" "$L"; trule "$L2" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; line_ok "threads: a row from a later session on the lead chain prints SETTLED" \
+  "SETTLED${TAB}thread:$R:T1${TAB}for-the-pr${TAB}script${TAB}22222222${TAB}add a test"
+case_; SESS="$(entry "$L" lead-p1 'ship-flow in progress')"; trule "$X" --by-user "$R" T1 for-the-pr "real" "add a test"
+threads_ "$L" "$R"; line_ok "threads: a person row from another session in a session that is not a worker prints other-session" "OPEN${TAB}thread:$R:T1${TAB}other-session"
+case_; wentry "$W" "$L"; trule "$L" "--writer script" other-repo T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; code_ok "threads: a plan with thread rulings only for another repo prints NO_RULINGS" NO_RULINGS
+case_; SESS="$SESS"$'\n'"$(entry "$L" lead-p1 'execute-flow blocked: the fix stage died')"; wentry "$W" "$L"; fo execute-blocked
+trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; code_ok "threads: a run whose latest flow outcome is execute-blocked prints REFUSED_BLOCKED" REFUSED_BLOCKED
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "acme:pay"; code_ok "threads: a --repo holding a colon prints USAGE" USAGE
+case_; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+read_ "$W"
+{ ! grep -qF "thread:" <<<"$OUT" && has "RULINGS 0 2"; } && ok "threads: a ship-thread row is absent from a read of a run id of the same plan" || no "ship-thread row in read" "$OUT"
+case_; CHANGES="$CHANGES"$'\n'"- Carried fix: abc1234 for src/a.py: Ruled thread T1"; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; line_ok "threads: a settled ruling whose id a one-repo Carried fix: line names prints done" "OPEN${TAB}thread:$R:T1${TAB}done"
+case_; CHANGES="$CHANGES"$'\n'"- Carried fix: abc1234 for src/a.py: Ruled thread T2"; wentry "$W" "$L"; trule "$L" "--writer script" "$R" T1 for-the-pr "real" "add a test"
+threads_ "$W" "$R"; line_ok "threads: a Carried fix: line naming another id leaves the ruling settled" \
+  "SETTLED${TAB}thread:$R:T1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}add a test"
+case_; CHANGES="$CHANGES"$'\n'"- acme/module-ship: Carried fix: abc1234 for src/a.py: Ruled thread T1"; wentry "$W" "$L"
+trule "$L" "--writer script" acme/module-pay T1 for-the-pr "real" "add a test"
+threads_ "$W" acme/module-pay --several; pay="$OUT"
+threads_ "$W" acme/module-ship --several
+{ grep -qxF "SETTLED${TAB}thread:acme/module-pay:T1${TAB}for-the-pr${TAB}script${TAB}$S${TAB}add a test" <<<"$pay" && [ "${STATUS%% *}" = NO_RULINGS ]; } \
+  && ok "threads: on a several-repos note a ruling reaches only its own repo and another repo's Carried fix: line does not mark it done" || no "several repos" "$pay|$OUT"
+case_; CHANGES="$CHANGES"$'\n'"- acme/module-pay: Carried fix: abc1234 for src/a.py: Ruled thread T1"; wentry "$W" "$L"
+trule "$L" "--writer script" acme/module-pay T1 for-the-pr "real" "add a test"
+threads_ "$W" acme/module-pay --several; line_ok "threads: on a several-repos note the repo's own Carried fix: line marks its ruling done" "OPEN${TAB}thread:acme/module-pay:T1${TAB}done"
 
 fi
 

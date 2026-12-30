@@ -170,6 +170,7 @@ both_add worker-watch "$ROOT" "$P/scripts/tests/worker-watch/run-tests.sh"
 both_add lead-next "$ROOT" "$P/scripts/tests/lead-next/run-tests.sh"
 both_add brief-items "$ROOT" "$P/scripts/tests/brief-items/run-tests.sh"
 both_add run-rulings "$ROOT" "$P/scripts/tests/run-rulings/run-tests.sh"
+both_add ship-wait "$ROOT" "$P/scripts/tests/ship-wait/run-tests.sh"
 if [ -n "$HAVE_NODE" ]; then
   for w in plan-builder execute-runner ship-runner review-mr; do bg_add "$w" "$ROOT" bash "$P/workflows/tests/$w/run-tests.sh"; done
 fi
@@ -299,7 +300,7 @@ for f in hooks/hooks.json CLAUDE.md README.md workflows/review-mr.js workflows/p
          skills/grill/SKILL.md skills/plan-flow/SKILL.md skills/execute-flow/SKILL.md \
          skills/ship-flow/SKILL.md \
          scripts/vault-fs.sh scripts/plan-index.py scripts/run-checkpoint.py scripts/git-ro.sh scripts/seat-check.sh scripts/seat-queue.sh scripts/watch-mr.sh \
-         scripts/ship-opening.py scripts/lib/observe.py scripts/run-options.py scripts/run-files.py \
+         scripts/ship-opening.py scripts/ship-wait.py scripts/lib/observe.py scripts/run-options.py scripts/run-files.py \
          scripts/plan-naming.py scripts/plan-note.py scripts/tests/plan-naming/run-tests.sh scripts/tests/plan-note/run-tests.sh \
          scripts/direct-steps.py scripts/compact-state.py scripts/tests/direct-steps/run-tests.sh scripts/tests/compact-state/run-tests.sh \
          scripts/lead-next.py scripts/brief-items.py scripts/tests/lead-next/run-tests.sh scripts/tests/brief-items/run-tests.sh \
@@ -371,10 +372,10 @@ else
   no "CI path drift -> ship-runner.js CI_CONFIG: [${ci_sr:-<missing>}] ship-flow section 6: [${ci_s6:-<missing>}] lib/observe.py CI_PATHS: [${ci_op:-<missing>}] CI_PATHS missing:${ci_miss:- none} review-threads missing:${rtci_miss:- none}"
 fi
 nm_sr="$(sed -nE 's/^const NONE_MINUTES = ([0-9]+)$/\1/p' "$P/workflows/ship-runner.js")"
-nm_7b="$(sed -n '/^## 7b\. /,/^## 8\. /p' "$sf_md" | grep -oE -- '--none [0-9]+' | cut -d' ' -f2 | sort -u | tr '\n' ' ')"
-nm_7b_pm="$(sed -n '/^## 7b\. /,/^## 8\. /p' "$sf_md" | grep -oE 'post-merge --sha [^`]* --none [0-9]+' | grep -oE '[0-9]+$' | sort -u | tr '\n' ' ')"
+nm_sw="$(sed -nE 's/^NONE_MINUTES = ([0-9]+)$/\1/p' "$P/scripts/ship-wait.py")"
+nm_sw_pm="$(sed -n '/argv = base + \["post-merge"/,/return " "\.join/p' "$P/scripts/ship-wait.py" | grep -cF '"--none", str(NONE_MINUTES)')"
 nm_pg="$(grep -oE 'post-merge --sha [^`]* --none [0-9]+' "$P/skills/plan-guide/SKILL.md" | grep -oE '[0-9]+$' | sort -u | tr '\n' ' ')"
-if [ -n "$nm_sr" ] && [ "$nm_7b" = "$nm_sr " ] && [ "$nm_7b_pm" = "$nm_sr " ] && [ "$nm_pg" = "$nm_sr " ]; then ok "ship-flow section 7b and the plan-guide closing step pass --none as ship-runner's NONE_MINUTES, on the post-merge watcher too"; else no "no-check window drift -> ship-runner.js NONE_MINUTES: [${nm_sr:-<missing>}] ship-flow section 7b --none: [${nm_7b:-<missing>}] post-merge watcher --none: [${nm_7b_pm:-<missing>}] plan-guide closing step --none: [${nm_pg:-<missing>}]"; fi
+if [ -n "$nm_sr" ] && [ "$nm_sw" = "$nm_sr" ] && [ "$nm_sw_pm" = 1 ] && [ "$nm_pg" = "$nm_sr " ]; then ok "ship-wait.py NONE_MINUTES equals ship-runner's, its post-merge watcher passes --none NONE_MINUTES, and the plan-guide closing step passes the same --none"; else no "no-check window drift -> ship-runner.js NONE_MINUTES: [${nm_sr:-<missing>}] ship-wait.py NONE_MINUTES: [${nm_sw:-<missing>}] ship-wait.py post-merge builder --none NONE_MINUTES lines: [${nm_sw_pm:-0}] plan-guide closing step --none: [${nm_pg:-<missing>}]"; fi
 cp_txt="$(awk '/^const CAPTURE_PROMPT = /{f=1; print; next} f && /^const /{exit} f' "$P/workflows/execute-runner.js")"
 if [[ "$cp_txt" == *'slice-capture.py'* ]] && grep -qF 'REPO_FLAGS' "$P/skills/execute-flow/SKILL.md" && grep -qF 'REPO_FLAGS' "$sf_md"; then ok "execute-runner's CAPTURE_PROMPT runs slice-capture.py, and execute-flow and ship-flow name REPO_FLAGS in their capture brief"; else no "CAPTURE_PROMPT no longer runs slice-capture.py, or execute-flow or ship-flow no longer names REPO_FLAGS"; fi
 ef_s11="$(sed -n '/^## 11\. Seat run/,/^## /p' "$P/skills/execute-flow/SKILL.md")"
@@ -1068,7 +1069,8 @@ if lead_scoped $'---\nname: x\ndescription: >-\n  Use run it here in a session\n
 both_take "worker-watch behavior suite" worker-watch 121
 both_take "worker-remove behavior suite" worker-remove 56
 both_take "worker-records behavior suite" worker-records 401
-both_take "run-rulings behavior suite" run-rulings 58
+both_take "run-rulings behavior suite" run-rulings 77
+both_take "ship-wait behavior suite" ship-wait 66
 both_take "lead-next behavior suite" lead-next 315
 both_take "brief-items behavior suite" brief-items 63
 
@@ -1076,7 +1078,7 @@ echo "== resolve-models layering =="
 take "resolve-models behavior suite" resolve-models 37
 
 echo "== watch-mr watcher =="
-take "watch-mr behavior suite" watch-mr 184
+take "watch-mr behavior suite" watch-mr 228
 
 echo "== test clock =="
 take "test-clock behavior suite" test-clock 26
@@ -1097,10 +1099,205 @@ fi
 
 echo "== ship-runner control flow =="
 if [ -n "$HAVE_NODE" ]; then
-  take "ship-runner control-flow suite" ship-runner 842
+  take "ship-runner control-flow suite" ship-runner 917
 else
   skip "skipped: node not found; ship-runner control-flow suite"
 fi
+
+echo "== ship result codes =="
+# sc_checks: repo root, plugin root. Prints one "<key>\t<problem>" line per problem, so a key with no line passed.
+sc_checks() {
+  python3 -I - "$@" <<'PY'
+import ast, json, os, re, sys
+root, plug = sys.argv[1], sys.argv[2]
+def read(p):
+    with open(p, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+out = []
+def bad(key, msg):
+    out.append("%s\t%s" % (key, msg))
+sr = read(os.path.join(plug, "workflows", "ship-runner.js"))
+sw_p = os.path.join(plug, "scripts", "ship-wait.py")
+sw = read(sw_p)
+wm = read(os.path.join(plug, "scripts", "watch-mr.sh"))
+rr = read(os.path.join(plug, "scripts", "run-rulings.py"))
+sf = read(os.path.join(plug, "skills", "ship-flow", "SKILL.md"))
+def py_const(text, name):
+    for n in ast.parse(text).body:
+        if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == name for t in n.targets):
+            return list(ast.literal_eval(n.value))
+    return []
+def js_table(name):
+    m = re.search(r"^const %s = Object\.freeze\(\[\n(.*?)^\]\)$" % name, sr, re.S | re.M)
+    return (m.group(0) if m else ""), ([re.sub(r"^\s*'([^']*)',?\s*$", r"\1", l) for l in m.group(1).splitlines() if l.strip()] if m else [])
+codes_txt, codes = js_table("CODES")
+labels_txt, labels = js_table("STAGE_LABELS")
+# CODES and STAGE_LABELS drift between the runner and ship-wait.py.
+for name, js in (("CODES", codes), ("STAGE_LABELS", labels)):
+    if not js:
+        bad("tables", "ship-runner.js has no %s table" % name)
+    elif js != py_const(sw, name):
+        bad("tables", "ship-runner.js %s differs from ship-wait.py %s" % (name, name))
+def section(head, end):
+    m = re.search(r"^## %s.*?\n(.*?)(?=^## %s)" % (head, end), sf, re.S | re.M)
+    return m.group(1) if m else ""
+# Every block, reason and settle call names a CODES literal, apart from the two named variable arguments.
+body = sr.replace(codes_txt, "").replace(labels_txt, "")
+lines = sr.split("\n")
+settle_m = re.search(r"^const settle = .*?\n(?=^const )", sr, re.S | re.M)
+for m in re.finditer(r"(?<![\w.$])(block|reason|settle)\(\s*([^,)]*)", sr):
+    arg = m.group(2).strip()
+    line = lines[sr.count("\n", 0, m.start())]
+    lit = re.fullmatch(r"'([^']*)'", arg)
+    if lit and lit.group(1) in codes:
+        continue
+    if arg == "held.blockedCodes[i]" and line.startswith("const joinBlocks = "):
+        continue
+    if arg == "redCode" and m.group(1) == "block" and settle_m and settle_m.start() <= m.start() < settle_m.end():
+        continue
+    bad("literal", "%s(%s) at ship-runner.js:%d" % (m.group(1), arg, sr.count("\n", 0, m.start()) + 1))
+for c in codes:
+    if "'%s'" % c not in body:
+        bad("literal", "CODES entry %s appears nowhere outside the table" % c)
+# Every run( label traces to a literal stem in STAGE_LABELS.
+FORMS = (r"'([^']+)'", r"roundLabel\('([^']+)'.*", r"`([^`$]*:)\$\{.*")
+def stem(arg):
+    for f in FORMS:
+        m = re.fullmatch(f, arg)
+        if m:
+            return re.sub(r":\d+$", "", m.group(1).rstrip(":") if f.startswith("`") else m.group(1))
+    return None
+# TODO(toolkit): the ruled-thread path names its check and push labels checkLabel and pushLabel, so both count as label. Upgrade: rename them in the runner and accept label alone.
+IDENT = r"label|checkLabel|pushLabel"
+runs = 0
+for m in re.finditer(r"(?<![\w.$])run\(\s*'[a-z]+',\s*([^,]+),", sr):
+    runs += 1
+    arg = m.group(1).strip()
+    if re.fullmatch(IDENT, arg):
+        continue
+    s = stem(arg)
+    if s is None:
+        bad("labels", "run( label %s at ship-runner.js:%d" % (arg, sr.count("\n", 0, m.start()) + 1))
+    elif s not in labels:
+        bad("labels", "stem %s at ship-runner.js:%d is not in STAGE_LABELS" % (s, sr.count("\n", 0, m.start()) + 1))
+for i, l in enumerate(lines, 1):
+    m = re.match(r"\s*const (%s) = (.*?)\s*$" % IDENT, l)
+    if not m:
+        continue
+    s = stem(m.group(2))
+    if s is None:
+        bad("labels", "const %s at ship-runner.js:%d assigns %s" % (m.group(1), i, m.group(2)))
+    elif s not in labels:
+        bad("labels", "stem %s at ship-runner.js:%d is not in STAGE_LABELS" % (s, i))
+if not runs:
+    bad("labels", "ship-runner.js holds no run( call")
+# One writer each for blocked and blockedCodes.
+for t in ("blocked.push(", "blockedCodes.push(", "blocked.splice(", "blockedCodes.splice("):
+    if sr.count(t) != 1:
+        bad("writers", "%s appears %d times" % (t, sr.count(t)))
+assigns = [l.strip() for l in lines if re.search(r"(?<![\w.$])blocked(Codes)? =(?!=)", l)]
+if sorted(assigns) != ["const blocked = []", "const blockedCodes = []"]:
+    bad("writers", "blocked or blockedCodes assigned outside the declarations: %s" % "; ".join(assigns))
+# Every backticked result code in the prose is a CODES entry.
+for rel in ("plugins/toolkit/skills/ship-flow/SKILL.md", "plugins/toolkit/skills/plan-guide/SKILL.md", "plugins/toolkit/doctrine/orchestration.md",
+            "docs/workflows.md", "docs/scripts.md", "docs/context/context-ship-flow-constraints.md"):
+    for i, l in enumerate(read(os.path.join(root, rel)).split("\n"), 1):
+        for tok in re.findall(r"result codes? `([^`]+)`", l):
+            if tok not in codes:
+                bad("prose", "%s:%d names result code %s" % (rel, i, tok))
+# Section 8 prose writes the line that spends a ruling and the carried verify lines.
+s8 = section(r"8\. ", r"9\. ")
+for t in ("Ruled thread <id>", "verify.fresh", "carried.verify.fresh"):
+    if t not in s8:
+        bad("s8", "ship-flow section 8 lacks %s" % t)
+# Section 9's Codes: line and the orchestration Review stop bullet.
+s9 = section(r"9\. ", r"\S")
+if not any("Codes: <repo name> <host> <remotePath>" in l and "<other review shas" in l for l in s9.split("\n")):
+    bad("codes", "ship-flow section 9 holds no Codes: <repo name> <host> <remotePath> line that names <other review shas")
+orch = [l for l in read(os.path.join(plug, "doctrine", "orchestration.md")).split("\n") if l.startswith("- Review stop.")]
+for t in ("Codes:", "review-not-landed", "--also-sha"):
+    if not orch or t not in orch[0]:
+        bad("codes", "the orchestration Review stop bullet lacks %s" % t)
+# Section 7 and 7b launch tokens.
+s7 = section(r"7\. ", r"7b\. ").split("\n")
+s7b = section(r"7b\. ", r"8\. ")
+cv = [l for l in s7 if l.startswith("- `carriedVerify`:")]
+rt = [l for l in s7 if l.startswith("- `ruledThreads`:")]
+if not cv or "ruledThreads" not in cv[0]:
+    bad("launch", "the section 7 carriedVerify bullet lacks ruledThreads")
+for t in ("run-rulings.py threads", "--several"):
+    if not rt or t not in rt[0]:
+        bad("launch", "the section 7 ruledThreads bullet lacks %s" % t)
+if not any("ship-wait.py decide" in l and "--plugin-root" in l for l in s7b.split("\n")):
+    bad("launch", "section 7b holds no line that names ship-wait.py decide with --plugin-root")
+rb = [s for s in re.split(r"\.\s+|\n", s7b) if "rebuilt from the note" in s]
+if not rb:
+    bad("launch", "section 7b holds no sentence that names rebuilt from the note")
+for t in ("noThreadReplies", "ruledThreads"):
+    if rb and t not in rb[0]:
+        bad("launch", "the section 7b rebuild sentence lacks %s" % t)
+# The receipt and completion marks and the reviews query hold one text in the runner, the watch and the shared table.
+def js_str(name):
+    m = re.search(r"^const %s = '([^'\\]*)'$" % name, sr, re.M)
+    return m.group(1) if m else None
+def sh_str(name):
+    m = re.search(r"^%s='([^']*)'$" % name, wm, re.M)
+    return m.group(1) if m else None
+table = json.loads(read(os.path.join(plug, "scripts", "tests", "lib", "review-landing.json")))
+receipt = js_str("RECEIPT_MARKER")
+cm = re.search(r"^const COMPLETION_MARKS = Object\.freeze\((\[.*\])\)$", sr, re.M)
+try:
+    sr_marks = json.loads(re.sub(r"'([^'\\]*)'", lambda x: json.dumps(x.group(1)), cm.group(1)).replace("RECEIPT_MARKER", json.dumps(receipt))) if cm and receipt else None
+    wm_marks = json.loads(sh_str("COMPLETION") or "null")
+except ValueError as e:
+    sr_marks, wm_marks = None, "unparsed: %s" % e
+if not receipt or len({receipt, sh_str("RECEIPT"), table.get("receiptMarker")}) != 1:
+    bad("marks", "RECEIPT_MARKER, RECEIPT and receiptMarker differ: %r %r %r" % (receipt, sh_str("RECEIPT"), table.get("receiptMarker")))
+if not sr_marks or sr_marks != wm_marks or sr_marks != table.get("completionMarks"):
+    bad("marks", "COMPLETION_MARKS, COMPLETION and completionMarks differ: %r %r %r" % (sr_marks, wm_marks, table.get("completionMarks")))
+if not js_str("GH_REVIEWS_QUERY") or js_str("GH_REVIEWS_QUERY") != sh_str("REVIEWS_Q"):
+    bad("marks", "GH_REVIEWS_QUERY differs from REVIEWS_Q")
+# The watch's bound def and the runner's hit def keep one rule: the 7 character floor on the review's sha, then either side as the prefix of a lowercased commit $c.
+FLOOR = r'\(\(\. // ""\) \| ascii_downcase\) as \$(\w+) \| \(\$\1 \| length\) >= 7 and [^\n]*?\(\$c \| startswith\(\$\1\)\) or \(\$\1 \| startswith\(\$c\)\)'
+for what, text, d in (("ship-runner.js hit", sr, "def hit: "), ("watch-mr.sh bound", wm, "def bound: ")):
+    if not re.search(re.escape(d) + FLOOR, text):
+        bad("floor", "the %s def lacks the 7 character floor or the either-side prefix binding on the review's sha" % what)
+# One thread id class in the runner, run-rulings.py THREAD_ID and RULED_KEY.
+ID = r"(\[[^\]]+\]\{\d+,\d+\})"
+ids = [re.search(r"^const RULED_ID = /\^%s\$/$" % ID, sr, re.M), re.search(r'^THREAD_ID = re\.compile\(r"%s\\Z"\)$' % ID, rr, re.M),
+       re.search(r'^RULED_KEY = re\.compile\(r".*\(\?P<id>%s\)' % ID, rr, re.M)]
+if not all(ids) or len({m.group(1) for m in ids}) != 1:
+    bad("ids", "RULED_ID, THREAD_ID and RULED_KEY differ: %s" % [m.group(1) if m else None for m in ids])
+# ship-wait.py stays read-only under its allow rule.
+for t in ("subprocess", "os.system", "os.replace", "os.rename", ".write(", "state.py"):
+    if t in sw:
+        bad("readonly", "ship-wait.py names %s" % t)
+for n in ast.walk(ast.parse(sw)):
+    if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "open":
+        mode = n.args[1] if len(n.args) > 1 else next((k.value for k in n.keywords if k.arg == "mode"), None)
+        if mode is not None and not (isinstance(mode, ast.Constant) and not set("wax+") & set(str(mode.value))):
+            bad("readonly", "ship-wait.py:%d opens a file in a write or append mode" % n.lineno)
+print("\n".join(out))
+PY
+}
+sc_out="$(sc_checks "$ROOT" "$P")"; sc_rc=$?
+# sc_report: key, pass sentence. Reports the problems that one pass found under that key.
+sc_report() {
+  local hits; hits="$(printf '%s\n' "$sc_out" | awk -F '\t' -v k="$1" '$1 == k { print $2 }')"
+  if [ "$sc_rc" -eq 0 ] && [ -z "$hits" ]; then ok "$2"; else no "$2 -> $(printf '%s' "${hits:-the check exited $sc_rc}" | tr '\n' ';')"; fi
+}
+sc_report tables "ship-runner.js CODES and STAGE_LABELS equal the same tables in ship-wait.py"
+sc_report literal "every block(, reason( and settle( call in ship-runner.js names a CODES literal, apart from held.blockedCodes[i] in joinBlocks and redCode in settle, and every CODES entry appears outside the table"
+sc_report labels "every run( label in ship-runner.js is a literal, a roundLabel literal, a template ending in a colon or a label, checkLabel or pushLabel identifier assigned one of those, and every stem is in STAGE_LABELS"
+sc_report writers "ship-runner.js writes blocked and blockedCodes through one push and one splice each and assigns them only at their declarations"
+sc_report prose "every backticked result code in ship-flow, plan-guide, orchestration, docs/workflows.md, docs/scripts.md and the ship flow constraints doc is a CODES entry"
+sc_report s8 "ship-flow section 8 names Ruled thread <id>, verify.fresh and carried.verify.fresh"
+sc_report codes "ship-flow section 9 holds the Codes: line that names <other review shas, and the orchestration Review stop bullet names Codes:, review-not-landed and --also-sha"
+sc_report launch "ship-flow section 7 carriedVerify names ruledThreads, ruledThreads names run-rulings.py threads and --several, section 7b names ship-wait.py decide with --plugin-root, and its rebuild sentence names noThreadReplies and ruledThreads"
+sc_report marks "the receipt marker, the completion marks and the reviews query hold one text in ship-runner.js, watch-mr.sh and review-landing.json"
+sc_report floor "the watch's bound def and the runner's hit def both bind no review sha shorter than 7 characters"
+sc_report ids "ship-runner.js RULED_ID, run-rulings.py THREAD_ID and RULED_KEY hold one thread id class"
+sc_report readonly "ship-wait.py names no subprocess, os.system, os.replace, os.rename, .write( or state.py and opens no file to write or append"
 
 echo "== review-mr control flow =="
 if [ -n "$HAVE_NODE" ]; then
@@ -1445,6 +1642,7 @@ rf_miss=""; grep -qF '"kind": "workflow-run", "key": [family]' "$P/scripts/note-
 for t in 'run-files.py record --family execute' 'run-files.py record --family seat'; do grep -qF "$t" "$P/skills/execute-flow/SKILL.md" || rf_miss="$rf_miss execute-flow:'$t'"; done
 [ -z "$rf_miss" ] && ok "note-record.py names the workflow-run kind it reads the run id from, and execute-flow records it through run-files.py record --family execute and --family seat" || no "the workflow-run run id source is not named by note-record.py or recorded by execute-flow through run-files.py record:$rf_miss"
 if grep -qF 'scripts/ship-opening.py *)' "$P/commands/setup.md" && ! grep -qF 'ship-opening.py open' "$P/commands/setup.md"; then ok "setup offers the ship opening allow rule and never names ship-opening.py open"; else no "setup lacks the ship opening allow rule or names ship-opening.py open"; fi
+if grep -qF 'scripts/ship-wait.py *)' "$P/commands/setup.md"; then ok "setup offers the ship wait allow rule"; else no "setup lacks the ship wait allow rule ending scripts/ship-wait.py *)"; fi
 # The ship opening is a script with no agent, so the public pages must not describe a verifier reading the host.
 if [ ! -f "$ROOT/docs/skills.md" ]; then no "docs/skills.md is missing"; elif [ ! -f "$ROOT/site/walkthrough-ship.html" ]; then no "site/walkthrough-ship.html is missing"; elif ! grep -qF 'through one verifier' "$ROOT/docs/skills.md" && ! grep -qF 'One verifier reads the host' "$ROOT/site/walkthrough-ship.html"; then ok "docs/skills.md and the ship walkthrough name no verifier for the ship opening reads"; else no "docs/skills.md or site/walkthrough-ship.html still says a verifier makes the ship opening reads"; fi
 

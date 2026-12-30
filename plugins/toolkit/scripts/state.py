@@ -203,6 +203,7 @@ KINDS: dict = {
                          "session": "uuid", "withdraw": "never", "forms": {1: {"lead_session": U, "unowned": {"type": "uuid list", "optional": True},
                                                           "self_reset": {"type": "token", "optional": True}, "succession_checked": T}}},
     # A ruling settles one held finding for execute-flow section 8 and is never a permission. finding is the runner's <file>: <title> key.
+    # Under run_id ship-thread, finding is thread:<repo name>:<id>, one review thread the ship runner may fix on the ruling's direction.
     "run-ruling": {"label": "Ruling on a held finding", "writers": ["script", "person"], "plan": "required", "repo": "empty", "key": ["run_id", "finding"],
                    "timed": False, "version": 1, "session": "env",
                    "requires": {"outcome": {"for-the-pr": ["direction"]}},

@@ -97,6 +97,7 @@ Line kind is the literal a line begins with, up to and including its colon. Writ
 | `Module checkout:` | `plugins/toolkit/skills/execute-flow/SKILL.md` | `plugins/toolkit/skills/execute-flow/SKILL.md`, `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md`, `plugins/toolkit/hooks/merge-guard.sh` | none | seat run and worktree |
 | `Reviewed by user:` | `plugins/toolkit/doctrine/orchestration.md`, `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | reviewed-by-user | ship flow |
 | `Thread verdict:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | none | ship flow |
+| `Thread human reply:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/doctrine/orchestration.md` | none | ship flow |
 | `Pushed back:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | none | ship flow |
 | `Review refused:` | `plugins/toolkit/skills/ship-flow/SKILL.md` | `plugins/toolkit/skills/ship-flow/SKILL.md` | none | ship flow |
 | `Post-merge state:` | `plugins/toolkit/skills/ship-flow/SKILL.md`, `plugins/toolkit/skills/plan-guide/SKILL.md` | `plugins/toolkit/skills/plan-guide/SKILL.md` | ship-post-merge-state | ship flow |

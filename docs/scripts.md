@@ -44,7 +44,8 @@ Each entry below assumes `$PLUGIN_ROOT` is already resolved.
 | `compact-state.py` | Prints the state header of a compact handoff: repo, branch, plan note, git ceiling and the uncommitted paths | Stdlib only, reads only and writes no file. Runs git only through the read lists in `lib/observe.py`, reads the ceiling from the run options cache in the caller's own scratchpad through `run-options.py`, and holds what it prints under the 3,000-byte handoff cap with 1,000 bytes left for the session's own lines |
 | `read-back.py` | Prints the user's own typed turns and answered question forms from the calling session's own transcript after a compaction, and marks slash commands, `!` inputs, session prompts and turns whose pasted text cannot be set apart as items that never count | Stdlib only, writes nothing, reads only the calling session's own transcript under the Claude config dir's projects folder, runs only as one plain call, which `block-dangerous-commands.sh` enforces, and grants nothing |
 | `ship-opening.py` | The ship flow's opening: reads where a ship resumes for every repo of a plan note and prints one status line with one record per repo in ship order | Stdlib only, changes no git state, no host state and no note. Runs git, `gh`, `glab` and `state.py get` only through the read lists in `lib/observe.py`, checks every value from the note, the remote or a `CLAUDE.md` line before a command names it, and strips any user or token part of a URL before anything prints |
-| `run-rulings.py` | Reads which run-ruling facts settle the held findings of one execute run, for execute-flow section 8 and, with `--key`, for ship-flow section 7 | Stdlib only, read-only: reads the plan note, the run-ruling facts through `state.py` and the worker-entry and lead-succession facts through `worker-records.py`, and writes no note and no fact. Runs no git. Reads only `Finding held:` keys, so a ruling never settles a blocked reason or a Validation Step |
+| `ship-wait.py` | Decides ship-flow section 7b's wait, stop, relaunch and round budget for one ship-runner result from its result codes and from the `watch-mr.sh` exit code | Stdlib only, reads only the files it is handed, writes no file, puts no state and runs no host or git command, which a `verify.sh` check holds. Fails closed on a result whose `blocked` and `blockedCodes` differ, that lacks `blockedCodes`, or that holds a code or stage label its tables lack |
+| `run-rulings.py` | Reads which run-ruling facts settle the held findings of one execute run, for execute-flow section 8 and, with `--key`, for ship-flow section 7, and with `threads` which review thread rulings of one repo the ship runner may fix | Stdlib only, read-only: reads the plan note, the run-ruling facts through `state.py` and the worker-entry and lead-succession facts through `worker-records.py`, and writes no note and no fact. Runs no git. `read` reads only `Finding held:` keys, so a ruling never settles a blocked reason or a Validation Step |
 | `topic-recall.py` | Lexical topic search over the vault index, with a frontmatter fallback and an optional repo `docs/` source | Read-only against the vault and the repo, stdlib only, skips symlinks and non-regular files, INDEX.md included, reads at most 64 KiB of each scanned note or doc, stops at a 3-second deadline |
 | `vault-index.py` | Writes the topic index `INDEX.md` at the vault root from the `type: topic` notes, run through `vault-fs.sh topic-index` | Stdlib only, reuses the scan and row parser of `topic-recall.py`, writes only `INDEX.md` through a temporary file and a rename, refuses an `INDEX.md` that is not a regular file, and leaves an `INDEX.md` without its marker line untouched |
 | `toolkit-vault.json.template` | Vault config template `setup` instantiates to `~/.claude/toolkit-vault.json` | n/a — config, not an executable |
@@ -412,13 +413,14 @@ Tests: `bash plugins/toolkit/scripts/tests/worker-records/run-tests.sh` (401 beh
 
 ## run-rulings.py
 
-Reads which run-ruling facts settle the held findings of one execute run. Execute-flow section 8 runs it, and ship-flow section 7 runs it with `--key` to read the direction of a for-the-pr ruling. It loads `state.py`, `worker-records.py` and `validate-plan.py` beside it through `importlib`. [context-state-file.md](context/context-state-file.md) holds the `run-ruling` kind.
+Reads which run-ruling facts settle the held findings of one execute run. Execute-flow section 8 runs it, and ship-flow section 7 runs it with `--key` to read the direction of a for-the-pr ruling and with `threads` to build the runner's `ruledThreads`. It loads `state.py`, `worker-records.py` and `validate-plan.py` beside it through `importlib`. [context-state-file.md](context/context-state-file.md) holds the `run-ruling` kind.
 
 Invoke:
 
 ```bash
 python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" read --note <plan note path> --plan <planName> --run <runId> [--key <key>] [--format text|json]
-python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" --outcomes [read]
+python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" threads --note <plan note path> --plan <planName> --repo <repo name> [--several] [--format text|json]
+python3 -I "$PLUGIN_ROOT/scripts/run-rulings.py" --outcomes [read|threads]
 ```
 
 The candidates are the open `Finding held:` keys under Plan Changes During Execution. With `--key`, the one candidate is that key when the note holds a `Finding held:` line for it, open or settled. The rows are the latest non-withdrawn run-ruling fact per finding of the plan whose `run_id` is `--run`.
@@ -435,6 +437,8 @@ A row stays open with one reason, checked in this order: `own-session` for a row
 
 Output: the status line `RULINGS <settled> <open>`, then one line per candidate, `SETTLED<TAB><key><TAB><outcome><TAB><writer><TAB><session8><TAB><direction or reason>` or `OPEN<TAB><key><TAB><reason>`, then, without `--key`, one `UNUSED<TAB><finding>` line per row that names no open held key. With `--format json` the output is one JSON object on one line with `outcome`, `exit`, `detail` and `records`, each record carrying a `row` field of `settled`, `open` or `unused`.
 
+`threads` reads the thread rulings of one repo. A thread ruling is a run-ruling fact with the fixed `run_id` `ship-thread` and the finding `thread:<repo name>:<id>`, where `<repo name>` is the ship opening record's `name` and `<id>` the thread id the runner's `threads.verdicts` reported. The repo name sits in the finding because a module repo's name holds a slash, which a token refuses, and a repo name holds no colon, so the read takes the latest non-withdrawn rows whose finding starts with `thread:<--repo>:` and reads the rest as the id. `read` keeps only rows of the run it reads, so a `ship-thread` row never reaches a held finding read. A row stays open with the first reason that holds: `id-malformed` for an id outside `[A-Za-z0-9_=:-]{1,128}`, any reason of the `read` rule above, `not-for-the-pr` for another outcome, and `done` when a `Carried fix: <sha> for <file>: Ruled thread <id>` line of that repo names the id, so a spent ruling is never passed again. On a one-repo note the `done` read takes the unprefixed line, and with `--several` only the line whose `<name>: ` prefix is the `--repo` value. A settled row prints `SETTLED<TAB><finding><TAB>for-the-pr<TAB><writer><TAB><session8><TAB><direction>`, and its JSON record also carries `id` and the direction as `text`. A repo with no thread ruling row prints `NO_RULINGS`.
+
 Status lines and exit codes:
 
 | Line | Exit | Meaning |
@@ -444,17 +448,18 @@ Status lines and exit codes:
 | `ENV` | 3 | no `CLAUDE_CODE_SESSION_ID`, Python below 3.9, or a file beside the script could not load |
 | `NOTE_UNREADABLE` | 10 | the note is missing, is not UTF-8, or has no frontmatter the validator parses |
 | `REFUSED_BLOCKED` | 11 | the latest `flow-outcome` fact is `execute-blocked` or `seat-blocked` |
-| `NO_HELD` | 12 | no open `Finding held:` line, or with `--key` no `Finding held:` line for that key |
+| `NO_HELD` | 12 | `read`: no open `Finding held:` line, or with `--key` no `Finding held:` line for that key |
 | `STATE_UNREADABLE` | 13 | the state file could not be read |
 | `CHAIN_BROKEN` | 14 | the lead chain of a row's session loops or runs past 32 links |
 | `NO_OUTCOME` | 15 | no `flow-outcome` fact for the plan on this machine, and the detail quotes `NO_FACT_CAUSES` from `state.py` |
+| `NO_RULINGS` | 16 | `threads`: no `ship-thread` row whose finding starts with `thread:<repo name>:` |
 
 Guardrails:
 
 - A ruling is never a permission. No guard reads a run-ruling fact, and `verify.sh` keeps `run-rulings` out of `merge-grant.sh`, `merge-guard.sh` and `session-scratchpad.sh`.
-- The script writes nothing, with or without `--key`.
+- The script writes nothing, with or without `--key`, and `threads` writes nothing either.
 
-Tests: `bash plugins/toolkit/scripts/tests/run-rulings/run-tests.sh` (62 behavior cases that run the script for real against fixture notes and a temporary state folder, one case per refusal reason, mode and wake rule. `verify.sh` also runs it under both bashes).
+Tests: `bash plugins/toolkit/scripts/tests/run-rulings/run-tests.sh` (77 behavior cases that run the script for real against fixture notes and a temporary state folder, one case per refusal reason, mode and wake rule, and the `threads` cases for each open reason, `done` and the several-repos scope. `verify.sh` also runs it under both bashes).
 
 ## resolve-models.sh
 
@@ -493,7 +498,7 @@ Waits on one MR or PR, or on the runs that the push of its merge commit started,
 Invoke:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review|post-merge> --sha <sha> [--branch <ref>] [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested] [--rerun <id>:<attempt>]...
+bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <pipeline|threads|review|post-merge> --sha <sha> [--branch <ref>] [--bound <n>] [--stuck <n>] [--settle <n>] [--none <n>] [--interval <seconds>] [--bot <login>]... [--review-status <name>]... [--pipeline <id>] [--requested] [--also-sha <sha>]... [--rerun <id>:<attempt>]...
 ```
 
 - `remotePath` is `owner/repo` or `group/sub/repo`. The script URL-encodes the whole path once for the GitLab API. `glab` resolves the GitLab host from the git remote of the working directory, or uses its default host when run elsewhere, so run the script from the repo.
@@ -508,13 +513,14 @@ bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <p
 - `--bot` names a login whose review or note counts and can repeat. With one or more `--bot` logins, only those logins count, compared with any trailing `[bot]` removed from both sides, so `coderabbitai` matches `coderabbitai[bot]`. Without `--bot`, GitHub threads and review modes count an author whose `user.type` is `Bot`. GitLab threads mode requires `--bot`, because the GitLab notes API carries no bot flag on its basic user object. GitLab review mode without `--bot` counts the in-progress marker from any author and never reads `LANDED`, so the ship runner passes its `botAuthors` as `--bot` to review mode.
 - `--review-status` names an external commit status that a GitLab pipeline watch does not wait on, and can repeat. It applies to pipeline mode only, and GitHub pipeline mode accepts and ignores it.
 - `--pipeline` names a GitLab pipeline id that the pipeline watch reads in place of the MR's head pipeline. It applies to GitLab pipeline mode only and takes a number. A pipeline whose `sha` is not `--sha` reads as no pipeline.
-- `--requested` takes no value and applies to review mode only. It floors the settle window at ten minutes, so a wait for a review the run just requested does not end `QUIET` early. On GitHub, with `--bot <login>`, it lands on that login's review on the head or on its issue comment that names the head in prose, and without `--bot` only a review on the head lands.
+- `--requested` takes no value and applies to review mode only. It floors the settle window at ten minutes, so a wait for a review the run just requested does not end `QUIET` early. On GitHub it needs exactly one `--bot`, the asked account, and lands only by the ship runner's review rule, which [context-watch-mr.md](context/context-watch-mr.md) states: a counting review of that account from the GraphQL reviews read on a bound commit, else that account's issue comment that carries the receipt marker and names a bound commit in prose. When neither exists and a review or marked comment on a bound commit comes from an account of the same name and the other account type, it exits 17 `MISMATCH` at once. Threads mode and plain review mode keep their own landing, because those waits only time the thread fetch and prove no merge. On GitLab it keeps the username match.
+- `--also-sha <sha>` applies with `--requested` only and can repeat. It takes 7 to 64 lowercase hex characters and binds a review or a marked comment to that commit as well as to `--sha`, so the watch and the ship runner read one commit set, the runner's `reviewShas`.
 - Review mode is busy while a comment carries the marker `review in progress by coderabbit.ai`: on GitHub an issue comment by a bot, and on GitLab a non-system note, from a `--bot` login when any are given. Issue comments count only in review mode.
 
 | Exit | Line | Meaning |
 |---|---|---|
 | 0 | `GREEN <sha>` | post-merge mode: every run of the push completed green. Pipeline mode: on GitLab the pipeline for `<sha>` is `success`, or every own job and bridge finished green and every external commit status finished too, except the names given with `--review-status`. External statuses come from the commit statuses API filtered by pipeline with `all=true`, as the latest entry per name that matches no own job or bridge. On GitHub every check passed or was skipped |
-| 0 | `LANDED <sha> <author>` | threads mode, and review mode while no comment carries the marker: on GitHub, the first bot review whose commit is `<sha>` and whose body does not say it did not review; on GitLab, a non-system note from a `--bot` login created at or after the anchor, which is the head pipeline's creation time or, without a pipeline, the commit date. A note with a `position.head_sha`, such as a diff note, counts only when that sha is the head, and a note that carries the marker never counts. In review mode on GitLab only a `--bot` login lands. |
+| 0 | `LANDED <sha> <author>` | threads mode, and review mode while no comment carries the marker: on GitHub, the first bot review whose commit is `<sha>` and whose body does not say it did not review, or under `--requested` the asked account's counting review or marked comment on a bound commit; on GitLab, a non-system note from a `--bot` login created at or after the anchor, which is the head pipeline's creation time or, without a pipeline, the commit date. A note with a `position.head_sha`, such as a diff note, counts only when that sha is the head, and a note that carries the marker never counts. In review mode on GitLab only a `--bot` login lands. |
 | 10 | `RED <sha> <names>` | post-merge mode: every run completed and the named workflows, or on GitLab the failing job names, concluded otherwise. Pipeline mode: a job or bridge failed, was cancelled, or timed out; on GitLab a finished blocking failure among the own jobs and bridges reads RED once every own job finished, whatever an external status shows, and a finished failed unlisted external status reads RED too; a failed pipeline whose only failed status is one named with `--review-status` reads GREEN. `<names>` is the comma-joined list of those entries |
 | 11 | `STUCK <sha> <minutes>` | pipeline mode: for `--stuck`, at least one job exists and every job is terminal while the pipeline status is not. On GitHub the jobs are the Actions runs for `<sha>`, so a repo whose checks come only from another CI never reads as stuck. On GitLab the entries are the own jobs and bridges plus the unlisted external statuses, so an empty list while the pipeline is being created never reads as stuck, and an unlisted external status that still runs holds the watch. |
 | 12 | `BOUND <sha> <minutes>` | `--bound` elapsed in any mode, with a run still going or, in post-merge mode, with no run and no `--none`, unless the last read showed no pipeline for `<sha>` (13) or a refusal on `<sha>` with no review in progress (16) |
@@ -522,16 +528,17 @@ bash "$PLUGIN_ROOT/scripts/watch-mr.sh" <github|gitlab> <remotePath> <number> <p
 | 14 | `MOVED <sha> <newHeadSha>` | the MR or PR head is no longer `<sha>`, and the script exits on the first round that sees it. Post-merge mode: a short `<sha>` resolved to `<newHeadSha>`, a commit that does not start with it |
 | 15 | `QUIET <sha> <minutes>` | review mode: for the whole `--settle` window no comment carried the marker, no review landed, and no bot review on `<sha>` said it did not review |
 | 16 | `UNREVIEWED <sha> <author> <text>` | threads and review modes: no bot review on `<sha>` landed and one said it did not review, on GitHub a Copilot refusal review and on GitLab a listed bot's note that carries CodeRabbit's `rate limited by coderabbit.ai` marker. Threads mode exits on the round that reads a refusal from every `--bot` login, else at the bound. Review mode exits when the settle window ends, or at the bound after a round with no marker. `<author>` is the first refusing bot and `<text>` its refusal sentence: for Copilot the sentence that opens its body, with whitespace joined to single spaces, cut at the first period after `this pull request`, and for CodeRabbit the sentence that holds `has exceeded the limit for the number of commits or files that can be reviewed`. |
-| 2 | (stderr message) | usage error: missing arguments, unknown host, unknown mode, bad number, missing or bad `--sha`, bad remotePath, bad duration, bad interval, unknown option, missing option value, `--none` outside pipeline and post-merge modes, `--branch` outside post-merge mode or missing in it, `--rerun` outside post-merge mode or not in the form `<id>:<attempt>`, a flag post-merge mode refuses, or GitLab threads mode without `--bot` |
+| 17 | `MISMATCH <sha> <login> <type>` | review mode under `--requested` on GitHub: no counting review or marked comment from the asked account exists, and a review or marked comment on a bound commit comes from an account whose login equals the asked one with `[bot]` removed and whose type is the other one, `Bot` or `User` |
+| 2 | (stderr message) | usage error: missing arguments, unknown host, unknown mode, bad number, missing or bad `--sha`, bad remotePath, bad duration, bad interval, unknown option, missing option value, `--none` outside pipeline and post-merge modes, `--branch` outside post-merge mode or missing in it, `--rerun` outside post-merge mode or not in the form `<id>:<attempt>`, a flag post-merge mode refuses, GitLab threads mode without `--bot`, `--also-sha` without `--requested` or not 7 to 40 hex characters, or `--requested` on GitHub without exactly one `--bot` |
 | 3 | (stderr message) | tool error: `scripts/lib/test-clock.sh` is not found beside the script, checked before any argument, `jq` is not on PATH, checked before any API call, or `gh` or `glab` failed five rounds in a row, which includes a GitLab commit statuses reply that lacks an own job or bridge of the pipeline; the last error text goes to stderr |
 
-The script never exits 1. Codes 0 and 10 to 16 are outcomes, and codes 2 and 3 are failures of the script itself. `<minutes>` is the whole minutes elapsed: since the start for `BOUND`, since the stuck condition first held for `STUCK`, and for `QUIET` since the first round with no marker, counted again after any round that sees one.
+The script never exits 1. Codes 0 and 10 to 17 are outcomes, and codes 2 and 3 are failures of the script itself. `<minutes>` is the whole minutes elapsed: since the start for `BOUND`, since the stuck condition first held for `STUCK`, and for `QUIET` since the first round with no marker, counted again after any round that sees one.
 
-The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and its post-merge verifier runs it in post-merge mode with `--bound 9 --none 2`. The ship-flow conductor runs it as a background command with `--bound 180` to wait out a pending pipeline, review or post-merge run.
+The ship-runner pipeline and threads verifiers run it as one blocking call with `--bound 9`, plus `--none 2` on the pipeline watch when the repo carries no CI configuration, and its post-merge verifier runs it in post-merge mode with `--bound 9 --none 2`. The ship-flow conductor runs the command that `ship-wait.py decide` prints, a background command with `--bound 180`, to wait out a pending pipeline, review or post-merge run.
 
 `TOOLKIT_TEST_CLOCK` is the test seam for the watch's clock, read by `scripts/lib/test-clock.sh`: when it names a `test-clock` file inside a test's temp folder and the script does not run from a plugin install, the interval waits move that clock and `SECONDS` forward without sleeping, so the bound, stuck, settle and none windows pass with no real wait, as [ADR 0041](decisions/0041-watcher-scripts-take-a-test-clock.md) records.
 
-Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (184 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures; also run by `verify.sh`).
+Tests: `bash plugins/toolkit/scripts/tests/watch-mr/run-tests.sh` (228 behavior cases against stub `gh` and `glab` executables that answer from per-round fixtures, every row of the shared review table `scripts/tests/lib/review-landing.json` among them. `verify.sh` also runs it).
 
 ## override.sh
 
@@ -1432,7 +1439,7 @@ The read lists. `lib/observe.py` holds `READS`, one tuple of argument shapes per
 
 `lib/observe.py` also holds `CI_PATHS`, the seat path rule, the worktree observation from `git worktree list --porcelain` and execute-flow section 2b's module derivation, so the execute side can call the same functions.
 
-`COPY_SET` in the script names the eight files that must work after the ship runner's cleanup removes the plan's worktree: `scripts/state.py`, `scripts/validate-plan.py`, `scripts/ship-opening.py`, `scripts/lib/observe.py`, `hooks/lib/vault-config.sh`, `skills/plan-guide/SKILL.md`, `scripts/vault-fs.sh` and `scripts/note-record.py`. When the conductor follows a ship-flow skill file read by path from inside the plan's worktree, section 1 copies them under their relative paths to `<scratchpad>/toolkit-copy-<planName>/`. From that copy the conductor calls `ship-opening.py`, `state.py`, `validate-plan.py`, `note-record.py` and `vault-fs.sh`, which load `lib/observe.py` and run `hooks/lib/vault-config.sh`, and section 8 follows the copied plan-guide. Every other script runs from the plugin root. From the copy every `vault-fs.sh` subcommand works except `index` and `topic-index`, which run `plan-index.py` and `vault-index.py`, scripts the copy does not hold. `verify.sh` fails when `ship-opening.py`, `lib/observe.py`, `state.py`, `validate-plan.py`, `note-record.py` or `vault-fs.sh` names a `.py`, `.sh` or `SKILL.md` file that `COPY_SET` lacks, apart from the `plan-index.py` and `vault-index.py` that `vault-fs.sh` runs for `index` and `topic-index`.
+`COPY_SET` in the script names the nine files that must work after the ship runner's cleanup removes the plan's worktree: `scripts/state.py`, `scripts/validate-plan.py`, `scripts/ship-opening.py`, `scripts/lib/observe.py`, `hooks/lib/vault-config.sh`, `skills/plan-guide/SKILL.md`, `scripts/vault-fs.sh`, `scripts/note-record.py` and `scripts/ship-wait.py`. When the conductor follows a ship-flow skill file read by path from inside the plan's worktree, section 1 copies them under their relative paths to `<scratchpad>/toolkit-copy-<planName>/`. From that copy the conductor calls `ship-opening.py`, `ship-wait.py`, `state.py`, `validate-plan.py`, `note-record.py` and `vault-fs.sh`, which load `lib/observe.py` and run `hooks/lib/vault-config.sh`, and section 8 follows the copied plan-guide. Every other script runs from the plugin root. From the copy every `vault-fs.sh` subcommand works except `index` and `topic-index`, which run `plan-index.py` and `vault-index.py`, scripts the copy does not hold. `verify.sh` fails when `ship-opening.py`, `lib/observe.py`, `state.py`, `validate-plan.py`, `note-record.py` or `vault-fs.sh` names a `.py`, `.sh` or `SKILL.md` file that `COPY_SET` lacks, apart from the `plan-index.py` and `vault-index.py` that `vault-fs.sh` runs for `index` and `topic-index`.
 
 Guardrails:
 
@@ -1443,6 +1450,62 @@ Guardrails:
 - `TOOLKIT_OPENING_TEST_CALL` makes one extra call through `read()` for the suite's refusal case, and works only when `state.py`'s `test_seams_on()` holds, which needs `TOOLKIT_STATE_DIR` set. `verify.sh` fails when another shipped file names it or a line of `ship-opening.py` names it without that gate.
 
 Tests: `bash plugins/toolkit/scripts/tests/ship-opening/run-tests.sh` (386 behavior cases that run the script for real on fixture repos under a temporary HOME, with recording `git`, `gh` and `glab` stubs first on `PATH` and the several-repos fixture. Its two Python 3.8 cases skip with their reason when no Python 3.8 is installed, and the `verify.sh` floor leaves them out).
+
+## ship-wait.py
+
+Decides ship-flow section 7b's waits, relaunches and round budgets, which section 7b runs with the Bash tool in place of matching runner sentences. It reads only the result and launch files the conductor wrote, keys every decision on the result's result codes and on the `watch-mr.sh` exit code, and prints one status line. [context-ship-flow-constraints.md](context/context-ship-flow-constraints.md) holds the invariants it keeps.
+
+Invoke:
+
+```bash
+python3 -I "$PLUGIN_ROOT/scripts/ship-wait.py" decide --result <result file> --launch <launch file> --count <n> --plugin-root <pluginRoot> [--format text|json]
+python3 -I "$PLUGIN_ROOT/scripts/ship-wait.py" after --mode pipeline|threads|review|requested|post-merge --exit <exit code> --status '<status line>' --launch <launch file> [--format text|json]
+python3 -I "$PLUGIN_ROOT/scripts/ship-wait.py" budgets --first-launch <launch file> --result <result file>... [--format text|json]
+python3 -I "$PLUGIN_ROOT/scripts/ship-wait.py" --outcomes [decide|after|budgets]
+```
+
+- `decide` reads one runner result and the launch args that produced it. `--plugin-root` is required, and a missing one or one that holds no `scripts/watch-mr.sh` prints `USAGE`, because the first launch's cleanup may have removed the worktree, so the script never takes a plugin root from the launch file. `--count` is the watchers and read relaunches the ask has started.
+- `after` reads the exit code and status line of the watcher that `decide` started, with the `mode` that `decide` printed. It reads the status line only on exit 11 for the `STUCK` minutes and on exit 17 for the `MISMATCH` login and type, so section 7b passes `--status ''` on every other exit and never puts host or bot text in a shell word.
+- `budgets` takes `--first-launch`, the launch file of the ask's first launch, and one `--result` per result of the ask. It prints `maxFixRounds` as the first launch's value less the pipeline fix rounds every result spent, and `maxThreadRounds` as 3 less the thread rounds every result spent, each at least 0, because a later launch already carries a reduced value.
+
+The fail-closed rule. `decide` and `budgets` first check every result they read and stop with their own code, never with a wait or a relaunch: `CODES_MISSING` for a result that lacks `blocked`, `incomplete` or `handoff`, holds a list field that is not a list, or holds `blocked` entries and no `blockedCodes`, `LISTS_DIFFER` when `blocked` and `blockedCodes` differ in length, `UNKNOWN_CODE` for a `blockedCodes`, `mergeReasonCodes` or `rulingsSkipped` code that `CODES` lacks or that is the result code `unknown-code`, and `UNKNOWN_LABEL` for an `incomplete` label whose stem, the label less a trailing `:<n>`, `STAGE_LABELS` lacks. The result code `unknown-code`, which the runner writes for a code its own table lacks, is in `CODES` and still gives `UNKNOWN_CODE`.
+
+The decision. A result whose `threads.fixed` holds an entry with `ruled` true gives `REPORT`, because a same-ask relaunch keeps the ceiling and rebuilds no ruled shas, so a ruled fix merges only on a later ask. A result with no `handoff`, no `incomplete` label and exactly one result code waits when that code is `pipeline-pending`, `bot-review-missing`, `bot-review-in-progress`, `requested-review-pending` or `post-merge-pending`, and gives `READ_HOLD` for `carried-read-pending`, unless `--count` is already 3, which gives `CAP`. Every other result gives `REPORT` with its result codes and merge reason codes in the detail. `WAIT` prints the watch mode, `pipeline`, `threads`, `review`, `requested` or `post-merge` in that order of codes, and the `watch-mr.sh` command under `--plugin-root` with `--bound 180`: the pipeline watch on `pipeline.sha` with `--none 2` under `noCiConfig`, the pipeline id and each `reviewStatuses` name, the threads watch with each `botAuthors` login, the review watch with each `botAuthors` and `botLogins` login, the requested watch with `reviewBot`, else `reviewer`, as its one `--bot`, `--requested` and one `--also-sha` per `reviewShas` entry other than the head, and the post-merge watch on `merged.sha` with `baseBranch`, else `defaultBranch`, and `--none 2`. A value the command needs and neither file holds gives `REPORT`.
+
+The watch exit. In post-merge mode exits 0, 10 and 13 give `RELAUNCH_RELEASE`. In every other mode exits 0, 10, 15 and 16, and exit 13 under `noCiConfig`, give `RELAUNCH_MERGE`, exit 11 gives `STOP_STUCK` with the minutes of its `STUCK` line, and exit 17 gives `STOP_MISMATCH` with the login and account type of its `MISMATCH` line. Every other exit gives `STOP_WAIT`.
+
+Output: one status line, an outcome code then detail, and after `WAIT` in the text form the command on a second line. With `--format json` the output is one JSON object on one line with `outcome`, `exit` and `detail`, plus `codes` from `decide`, `mode` and `command` on `WAIT`, `minutes` on `STOP_STUCK`, `login` and `type` on `STOP_MISMATCH`, and `maxFixRounds` and `maxThreadRounds` on `BUDGETS`.
+
+Status lines and exit codes:
+
+| Line | Exit | Meaning |
+|---|---|---|
+| `WAIT <detail>` | 0 | `decide`: start the printed watcher |
+| `RELAUNCH_MERGE <detail>` | 0 | `after`: relaunch at merge per section 7b |
+| `BUDGETS <detail>` | 0 | `budgets`: the round budgets of the relaunch |
+| `READ_HOLD <detail>` | 10 | `decide`: a strict carried commit waits for a read |
+| `RELAUNCH_RELEASE <detail>` | 10 | `after`: relaunch at release after the post-merge watch |
+| `REPORT <detail>` | 11 | `decide`: no wait applies, so the conductor records and reports |
+| `STOP_STUCK <detail>` | 11 | `after`: the pipeline is stuck |
+| `CAP <detail>` | 12 | `decide`: the ask already started three watchers or read relaunches |
+| `STOP_WAIT <detail>` | 12 | `after`: the watch ended in a way no relaunch follows |
+| `LISTS_DIFFER <detail>` | 13 | a result's `blocked` and `blockedCodes` differ in length |
+| `STOP_MISMATCH <detail>` | 13 | `after`: the review came from an account of the other type |
+| `CODES_MISSING <detail>` | 14 | a result lacks a field the rule needs, or `blockedCodes` beside its `blocked` entries |
+| `UNKNOWN_CODE <detail>` | 15 | a result holds a code that `CODES` lacks, or the result code `unknown-code` |
+| `UNKNOWN_LABEL <detail>` | 16 | a result holds a stage label whose stem `STAGE_LABELS` lacks |
+| `ENV_OLD <detail>` | 17 | Python is below 3.9 |
+| `USAGE <detail>` | 2 | a bad subcommand, option or value, a missing `--plugin-root`, or a file that is not a JSON object |
+| `ENV <detail>` | 3 | a file cannot be read, or an unexpected error |
+
+`CODES`, `STAGE_LABELS` and `NONE_MINUTES` in the script hold the same values as in `ship-runner.js`, and `verify.sh` holds them equal. The script is in `COPY_SET`, because section 7b runs it from the copy root after the cleanup removed the worktree.
+
+Guardrails:
+
+- No file write, no state put, no host or git command, and no subprocess, which a `verify.sh` check holds, so the setup allow rule names the script whole.
+- The script never relaunches or starts a watcher itself. It prints the decision and the command, and the conductor runs it.
+
+Tests: `bash plugins/toolkit/scripts/tests/ship-wait/run-tests.sh` (66 behavior cases that run the script for real on result and launch fixtures: each wait code and its watcher command, each fail-closed code, the cap, the ruled fix report, the required `--plugin-root`, the watch exits of each mode, the `--first-launch` budgets and the results of a several-repos ask. `verify.sh` also runs it under both bashes).
 
 ## vault-index.py
 
